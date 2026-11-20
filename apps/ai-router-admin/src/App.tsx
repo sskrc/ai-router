@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { BookOpen, Box, Gauge, KeyRound, LayoutDashboard, LogOut, Moon, Sun, Waypoints } from 'lucide-react'
+import { BookOpen, Box, Gauge, History, KeyRound, LayoutDashboard, LogOut, Moon, Sun, Waypoints } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { ThemeProvider } from './theme/ThemeProvider'
 import { useTheme } from './theme/ThemeContext'
@@ -12,6 +12,7 @@ import { MAIN_TABS, TABS, hrefOf, useTab } from './hashTab'
 import type { Tab } from './hashTab'
 import { readToken, writeToken } from './session'
 import SignIn from './screens/SignIn'
+import ActivityScreen from './screens/activity/ActivityScreen'
 import StatusScreen from './screens/status/StatusScreen'
 import TokensScreen from './screens/tokens/TokensScreen'
 import ModelsScreen from './screens/models/ModelsScreen'
@@ -23,6 +24,7 @@ const TAB_ICONS: Record<Tab, LucideIcon> = {
   status: LayoutDashboard,
   models: Box,
   tokens: KeyRound,
+  activity: History,
   benchmark: Gauge,
   docs: BookOpen,
 }
@@ -86,6 +88,7 @@ const Shell: React.FC<{ signOut: () => void }> = ({ signOut }) => {
         <main className={styles.main}>
           {tab === 'status' && <StatusScreen />}
           {tab === 'tokens' && <TokensScreen />}
+          {tab === 'activity' && <ActivityScreen />}
           {tab === 'docs' && <DocsScreen />}
           {tab === 'benchmark' && <BenchmarkScreen />}
           {tab === 'models' && <ModelsScreen />}
@@ -96,7 +99,7 @@ const Shell: React.FC<{ signOut: () => void }> = ({ signOut }) => {
 
 /**
  * The admin screen: asks for the admin's token, keeps it for the tab, and
- * shows the screens (the status, the models, the tokens, the benchmark, the docs). A call the
+ * shows the screens (the status, the models, the tokens, the activity, the benchmark, the docs). A call the
  * router answers 401 signs out: the token was revoked or is not one.
  */
 const SignedIn: React.FC = () => {

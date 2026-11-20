@@ -9,13 +9,14 @@ import { useLoad } from '../../components/useLoad'
 import { useSession } from '../../SessionContext'
 import SecretDialog from './SecretDialog'
 import TokenDialog from './TokenDialog'
+import { kindOfPolicy } from './policyForm'
 import { whenText } from './tokenText'
 import styles from './TokensScreen.module.css'
 
 type Open = { kind: 'new' } | { kind: 'edit'; token: TokenRow } | { kind: 'revoke'; token: TokenRow } | { kind: 'secret'; made: MadeToken }
 
 /**
- * The tokens: who may call the router and with what policy. A token is made
+ * The tokens: who may call the router and with what permissions. A token is made
  * here with its policy and shown once; its policy can be changed while it is
  * live, and it can be revoked at once. A revoked token stays in the list, with
  * when it was revoked.
@@ -86,12 +87,16 @@ const TokensScreen: React.FC = () => {
                   <span className={`${styles.state} ${revoked ? styles.stateRevoked : styles.stateLive}`}>
                     {revoked ? t('admin.tokens.revokedAt', { when: whenText(token.revoked_at, i18n.language) }) : t('admin.tokens.live')}
                   </span>
+                  <span className={styles.chip}>{t(`admin.tokens.kinds.${kindOfPolicy(token.policy)}`)}</span>
                   {token.policy.admin && (
                     <span className={`${styles.chip} ${styles.chipWarn}`}><ShieldAlert size={12} aria-hidden="true" /> {t('admin.tokens.adminChip')}</span>
                   )}
                   {token.policy.external_providers && <span className={`${styles.chip} ${styles.chipWarn}`}>{t('admin.tokens.externalChip')}</span>}
-                  {token.policy.services.map((kind) => <span key={kind} className={styles.chip}>{t(`admin.policy.services.kinds.${kind}`)}</span>)}
+                  <span className={styles.chip}>{token.policy.models.includes('*') ? t('admin.tokens.modelsAll') : t('admin.tokens.modelsSome', { count: token.policy.models.length })}</span>
                   <span className={styles.chip}>{t('admin.tokens.classChip', { class: t(`admin.policy.classes.${token.policy.max_class}.label`) })}</span>
+                  <span className={styles.lastUsed}>
+                    {token.last_used_at === undefined ? t('admin.tokens.lastUsedUnknown') : token.last_used_at === null ? t('admin.tokens.neverUsed') : t('admin.tokens.lastUsed', { when: whenText(token.last_used_at, i18n.language) })}
+                  </span>
                 </div>
                 {!revoked && (
                   <div className={styles.rowActions}>

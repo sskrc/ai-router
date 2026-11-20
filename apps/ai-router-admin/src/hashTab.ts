@@ -1,10 +1,10 @@
 import { useCallback, useSyncExternalStore } from 'react'
 
 /** The screens of the signed-in page, in the order the navigation lists them. The first is where the page opens. */
-export const TABS = ['status', 'models', 'tokens', 'benchmark', 'docs'] as const
+export const TABS = ['status', 'models', 'tokens', 'activity', 'benchmark', 'docs'] as const
 
 /** The ones the navigation lists first; the rest are the tools under them. */
-export const MAIN_TABS: readonly Tab[] = ['status', 'models', 'tokens']
+export const MAIN_TABS: readonly Tab[] = ['status', 'models', 'tokens', 'activity']
 export type Tab = (typeof TABS)[number]
 
 const subscribe = (onChange: () => void): (() => void) => {

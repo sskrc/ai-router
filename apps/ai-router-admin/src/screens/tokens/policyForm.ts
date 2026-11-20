@@ -108,3 +108,39 @@ export const policyOf = (draft: PolicyDraft): PolicyResult => {
     },
   }
 }
+
+/** What a token is made for: the three the screen starts a token from, then the one that fits none of them. */
+export const PRESETS = ['app', 'index', 'admin'] as const
+export type Preset = (typeof PRESETS)[number]
+export type TokenKind = Preset | 'custom'
+
+/** In the router's order, as a policy lists them. */
+const inOrder = (kinds: readonly ServiceKind[]): ServiceKind[] => SERVICE_KINDS.filter((kind) => kinds.includes(kind))
+const APP_SERVICES = inOrder(['llm', 'tts', 'image-gen', 'video-gen', 'mesh-gen', 'music', 'search', 'separation', 'upscale'])
+const INDEX_SERVICES = inOrder(['embedding', 'ocr', 'whisper', 'faces', 'clip'])
+
+/**
+ * The policy a token starts from. An app that talks to people (chat, generating) may use every model, asks urgently
+ * and may use jobs and remembered results; an indexer (embeddings, OCR, transcription) runs in the background and
+ * uses no job and keeps no result; an admin token is for this screen and the `/admin` API.
+ */
+export const presetPolicy = (preset: Preset): Policy => {
+  const base = emptyPolicy()
+  switch (preset) {
+    case 'app':
+      return { ...base, models: ['*'], services: [...APP_SERVICES], jobs: true, memo: true }
+    case 'index':
+      return { ...base, models: ['*'], services: [...INDEX_SERVICES], default_class: 'batch', max_class: 'batch', jobs: false, memo: false }
+    case 'admin':
+      return { ...base, models: ['*'], services: [...SERVICE_KINDS], jobs: true, memo: true, admin: true }
+  }
+}
+
+/** Which of the three a policy is, or `custom` when it is none (a token a person set by hand). */
+export const kindOfPolicy = (policy: Policy): TokenKind => {
+  if (policy.admin) return 'admin'
+  const only = (kinds: readonly ServiceKind[]) => policy.services.length > 0 && policy.services.every((kind) => kinds.includes(kind))
+  if (only(INDEX_SERVICES)) return 'index'
+  if (only(APP_SERVICES)) return 'app'
+  return 'custom'
+}

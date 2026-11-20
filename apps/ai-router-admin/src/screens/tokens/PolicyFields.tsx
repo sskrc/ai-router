@@ -4,7 +4,10 @@ import RowField from '../../components/RowField'
 import SelectMenu from '../../components/SelectMenu'
 import type { SelectMenuOption } from '../../components/SelectMenu'
 import { CLASSES, SERVICE_KINDS } from '../../api/types'
+import ModelChoice from './ModelChoice'
+import type { Choice } from './ModelChoice'
 import type { LeaseClass, ServiceKind } from '../../api/types'
+import { listOf } from './policyForm'
 import type { FieldProblem, PolicyDraft, PolicyField } from './policyForm'
 import styles from './PolicyFields.module.css'
 
@@ -16,7 +19,7 @@ type Problems = Partial<Record<PolicyField, FieldProblem>>
  * fields that cannot be read at all are marked here, each with its own
  * sentence.
  */
-const PolicyFields: React.FC<{ draft: PolicyDraft; onChange: (draft: PolicyDraft) => void; problems: Problems }> = ({ draft, onChange, problems }) => {
+const PolicyFields: React.FC<{ draft: PolicyDraft; onChange: (draft: PolicyDraft) => void; problems: Problems; choices?: readonly Choice[] }> = ({ draft, onChange, problems, choices }) => {
   const { t } = useTranslation()
   const prefix = useId()
   const id = (name: string) => `${prefix}-${name}`
@@ -40,7 +43,11 @@ const PolicyFields: React.FC<{ draft: PolicyDraft; onChange: (draft: PolicyDraft
         <h3 id={id('access')} className={styles.heading}>{t('admin.policy.sections.access')}</h3>
         <div className={styles.grid}>
           <RowField wide label={t('admin.policy.models.label')} htmlFor={id('models')} hint={t('admin.policy.models.hint')}>
-            <textarea id={id('models')} className={`ui-input ${styles.lines}`} rows={3} spellCheck={false} placeholder="*" value={draft.models} onChange={(event) => set({ models: event.target.value })} />
+            {choices ? (
+              <ModelChoice value={listOf(draft.models)} choices={choices} onChange={(value) => set({ models: value.join('\n') })} />
+            ) : (
+              <textarea id={id('models')} className={`ui-input ${styles.lines}`} rows={3} spellCheck={false} placeholder="*" value={draft.models} onChange={(event) => set({ models: event.target.value })} />
+            )}
           </RowField>
           <RowField wide label={t('admin.policy.services.label')} hint={t('admin.policy.services.hint')}>
             <div className={styles.checks} role="group" aria-label={t('admin.policy.services.label')}>

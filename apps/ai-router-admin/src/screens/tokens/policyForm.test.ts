@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { draftOf, emptyPolicy, listOf, policyOf } from './policyForm'
+import { PRESETS, draftOf, emptyPolicy, kindOfPolicy, listOf, policyOf, presetPolicy } from './policyForm'
 import type { Policy } from '../../api/types'
 
 const wide = (): Policy => ({
@@ -60,5 +60,18 @@ describe('the policy form', () => {
     const draft = draftOf(emptyPolicy())
     expect(policyOf({ ...draft, defaultClass: 'interactive', maxClass: 'batch' })).toEqual({ ok: false, problems: { defaultClass: 'class_order' } })
     expect(policyOf({ ...draft, defaultClass: 'batch', maxClass: 'interactive' }).ok).toBe(true)
+  })
+
+  it('starts a token from a preset that the form reads back, and knows which preset a policy is', () => {
+    for (const preset of PRESETS) {
+      const policy = presetPolicy(preset)
+      const result = policyOf(draftOf(policy))
+      expect(result.ok && result.policy, preset).toEqual(policy)
+      expect(kindOfPolicy(policy), preset).toBe(preset)
+    }
+    expect(presetPolicy('index')).toMatchObject({ jobs: false, memo: false, max_class: 'batch' })
+    expect(presetPolicy('app')).toMatchObject({ jobs: true, memo: true, admin: false })
+    expect(kindOfPolicy({ ...presetPolicy('app'), services: ['llm', 'ocr'] })).toBe('custom')
+    expect(kindOfPolicy(emptyPolicy())).toBe('custom')
   })
 })

@@ -118,6 +118,11 @@
   color: var(--warning);
 }
 
+.lastUsed {
+  font-size: var(--text-2);
+  color: var(--text-muted);
+}
+
 .rowActions {
   display: flex;
   gap: var(--space-2);

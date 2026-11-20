@@ -22,7 +22,8 @@
       "models": "Models",
       "tokens": "Access tokens",
       "benchmark": "Benchmark",
-      "docs": "API guide"
+      "docs": "API guide",
+      "activity": "Activity"
     },
     "errors": {
       "invalid_token": "The token is wrong or has been revoked.",
@@ -52,13 +53,13 @@
     },
     "tokens": {
       "title": "Access tokens",
-      "lead": "Make one for each app or script that calls AI-Router. Its permissions set the models and features it may use, its priority, how many requests it may run at once, and its temporary files.",
+      "lead": "Make one for each app or script. Pick what it is for and name it, and it is made. The fine permissions are under \"Settings in detail\".",
       "new": "New token",
       "newTitle": "New token",
       "editTitle": "Permissions of {{name}}",
       "name": "Name",
       "namePlaceholder": "e.g. RAG-System",
-      "nameHint": "The list and the status screen show this name. Two tokens that are not revoked cannot share one.",
+      "nameHint": "The list and the activity screen show this name. Two tokens that are not revoked cannot share one.",
       "create": "Create",
       "savePolicy": "Save the permissions",
       "created": "Made {{when}}",
@@ -79,7 +80,34 @@
       "copy": "Copy",
       "copied": "Copied",
       "secretUse": "Give it to the caller as the value of Authorization: Bearer.",
-      "secretDone": "I have it"
+      "secretDone": "I have it",
+      "presets": {
+        "legend": "What is it for?",
+        "app": {
+          "label": "For an app (chat, generating)",
+          "meta": "Chat, making images and sound, search, at the speed a person waits for."
+        },
+        "index": {
+          "label": "For indexing (embeddings, OCR, transcription)",
+          "meta": "Only the embeddings, text recognition and transcription that run in bulk in the background."
+        },
+        "admin": {
+          "label": "For admin",
+          "meta": "This admin screen and the /admin API. Not for an app."
+        }
+      },
+      "kinds": {
+        "app": "App",
+        "index": "Indexing",
+        "admin": "Admin",
+        "custom": "Custom"
+      },
+      "detail": "Settings in detail",
+      "modelsAll": "Models: all",
+      "modelsSome": "Models: {{count}}",
+      "lastUsed": "Last used: {{when}}",
+      "neverUsed": "Never used",
+      "lastUsedUnknown": "Last use not known"
     },
     "policy": {
       "sections": {
@@ -89,7 +117,13 @@
       },
       "models": {
         "label": "Models it may use",
-        "hint": "Server ids or model-set names, one per line. * means all of them. Empty means none."
+        "hint": "Only the models you check, and model sets.",
+        "all": "All models",
+        "some": "Only the models I pick",
+        "set": "set",
+        "missing": "This model is not found (removed, or named wrongly)",
+        "none": "There is no model to use. Add one on the Models screen.",
+        "setMembers": "A name for {{count}} models"
       },
       "services": {
         "label": "Features it may use",
@@ -902,6 +936,29 @@
         "gpuLead": "Pick the GPU this model is loaded on. Models on the same GPU share its memory. You can also name a new GPU.",
         "add": "Add {{count}} models"
       }
+    },
+    "activity": {
+      "title": "Activity",
+      "lead": "The calls AI-Router answered lately, newest first. What the callers sent and what came back is not recorded.",
+      "allModels": "All models",
+      "allTokens": "All tokens",
+      "failedOnly": "Failed only",
+      "model": "Narrow to a model",
+      "token": "Narrow to a token",
+      "none": "Nothing is recorded yet. Calls show here as they come.",
+      "noMatch": "No record matches.",
+      "unavailable": "This AI-Router has no record of calls yet. Update AI-Router to use it.",
+      "columns": {
+        "at": "Time",
+        "token": "Token",
+        "model": "Model",
+        "result": "Result",
+        "took": "Took",
+        "waited": "Waited"
+      },
+      "ok": "OK",
+      "failed": "Failed ({{status}})",
+      "foot": "Kept in AI-Router's memory only. A restart empties it (at most 1,000 calls)."
     }
   },
   "rowEditor": {
