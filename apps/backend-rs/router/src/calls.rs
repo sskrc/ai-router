@@ -250,6 +250,14 @@ impl Call {
         engaged
     }
 
+    /// [`Self::engage_noting`] with the slot's wait and the GPU group's told apart ([`Waiting`]).
+    pub async fn engage_staged(&self, state: &AppState, wait: Duration, on_wait: impl FnMut(Waiting) + Send) -> Result<Engaged, ApiError> {
+        let started = std::time::Instant::now();
+        let engaged = engage_row_staged(state, &self.row, &self.owner, self.class, self.window.is_some(), wait, on_wait).await;
+        self.waited_ms.store(started.elapsed().as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+        engaged
+    }
+
     /// What the answer says of the row that served the call (`activity::Served`), for the admin's screen of the
     /// latest calls; the caller is told nothing of it by this.
     pub fn served(&self) -> crate::activity::Served {
@@ -286,15 +294,34 @@ pub async fn engage_row(state: &AppState, row: &AiEndpoint, owner: &str, class: 
 
 /// [`engage_row`] that says how it waits ([`Call::engage_noting`]).
 pub async fn engage_row_noting(state: &AppState, row: &AiEndpoint, owner: &str, class: LeaseClass, windowed: bool, wait: Duration, mut on_wait: impl FnMut(ModelWait) + Send) -> Result<Engaged, ApiError> {
+    engage_row_staged(state, row, owner, class, windowed, wait, |waiting| match waiting {
+        Waiting::Slot { ahead } => on_wait(ModelWait::Queued { ahead }),
+        Waiting::Gpu(wait) => on_wait(wait),
+    })
+    .await
+}
+
+/// What [`engage_row_staged`] says of its wait: where it is in the row's slot queue (`Slot`), or what
+/// the GPU group's turn is doing (`Gpu`: `Queued` ahead of it, `Loading` the room it makes). The
+/// two stages are told apart here, where [`engage_row_noting`] folds both into `ModelWait::Queued`
+/// (a dialogue tells `slot`, `queue` and `loading`, as the chat's `ai_router_wait` does).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Waiting {
+    Slot { ahead: usize },
+    Gpu(ModelWait),
+}
+
+/// [`engage_row_noting`] with the slot's wait and the GPU group's told apart ([`Waiting`]).
+pub async fn engage_row_staged(state: &AppState, row: &AiEndpoint, owner: &str, class: LeaseClass, windowed: bool, wait: Duration, mut on_wait: impl FnMut(Waiting) + Send) -> Result<Engaged, ApiError> {
     let serving = &state.serving;
     let busy = || ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_busy").retry_after(5);
     let slots = row.max_parallel.unwrap_or(1) as usize;
     // The row's slot: said at once and when the place in the queue changes.
     let patience = Patience { give_up_after: wait, notice_after: Duration::ZERO };
-    let slot = serving.engines.acquire_for(&queue_key(row), slots, owner, class, patience, |ahead| on_wait(ModelWait::Queued { ahead })).await.map_err(|_| busy())?;
+    let slot = serving.engines.acquire_for(&queue_key(row), slots, owner, class, patience, |ahead| on_wait(Waiting::Slot { ahead })).await.map_err(|_| busy())?;
     let used = row_takes_gpu(row).then(|| serving.choice.use_row(row));
     let held = match (windowed, row_takes_gpu(row)) {
-        (false, true) => Some(use_key_noting(serving.gpu, &endpoint_key(row), class, wait, &mut on_wait).await.map_err(|_| busy())?),
+        (false, true) => Some(use_key_noting(serving.gpu, &endpoint_key(row), class, wait, |wait| on_wait(Waiting::Gpu(wait))).await.map_err(|_| busy())?),
         _ => None,
     };
     Ok(Engaged { _slot: slot, _held: held, _used: used })

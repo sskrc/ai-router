@@ -1,6 +1,6 @@
 //! What the engines that speak their own API have in common
 //! (new-backends-2026-11-15.md section 1): the VOICEVOX/COEIROINK wrapper
-//! (`tts-wrapper`), TripoSR (`triposr`) and HyperFlow (`hyperflow`).
+//! (`tts-wrapper`), TripoSR (`triposr`), HyperFlow (`hyperflow`) and haru-server (`haru-server`).
 //!
 //! Each is another protocol than `docs/ai-service-protocols.md`'s, so each has
 //! a client of its own beside [`super::AiService`]: [`super::tts_wrapper`],
@@ -48,6 +48,7 @@ pub async fn state_of(client: &reqwest::Client, row: &AiEndpoint, timeout: Durat
         Family::TtsWrapper => super::tts_wrapper::TtsWrapper::for_row(client.clone(), row).state(timeout).await,
         Family::Triposr => super::triposr::Triposr::for_row(client.clone(), row).state(timeout).await,
         Family::Hyperflow => super::hyperflow::Hyperflow::for_row(client.clone(), row).state(timeout).await,
+        Family::HaruServer => super::haru_server::HaruServer::for_row(client.clone(), row).state(timeout).await,
         _ => return None,
     })
 }
@@ -59,6 +60,7 @@ pub async fn unload(client: &reqwest::Client, row: &AiEndpoint, timeout: Duratio
         Family::TtsWrapper => super::tts_wrapper::TtsWrapper::for_row(client.clone(), row).unload(timeout).await,
         Family::Triposr => super::triposr::Triposr::for_row(client.clone(), row).unload(timeout).await,
         Family::Hyperflow => super::hyperflow::Hyperflow::for_row(client.clone(), row).unload(timeout).await,
+        Family::HaruServer => super::haru_server::HaruServer::for_row(client.clone(), row).unload(timeout).await,
         _ => return None,
     })
 }
@@ -104,6 +106,9 @@ mod tests {
         let row = AiEndpoint::new("triposr", "http://127.0.0.1:9", "gpu1");
         assert!(matches!(state_of(&client, &row, quick).await, Some(Err(error)) if error != NOT_YET));
         assert!(matches!(unload(&client, &row, quick).await, Some(Err(error)) if error != NOT_YET));
+        let row = AiEndpoint::new("haru-server", "http://127.0.0.1:9", "gpu1");
+        assert!(state_of(&client, &row, quick).await.is_some_and(|state| state.is_err_and(|error| error.contains("did not answer"))));
+        assert!(unload(&client, &row, quick).await.is_some_and(|result| result.is_err_and(|error| error.contains("did not answer"))));
         for service in ["kokoro", "image-gen", "music-gen", "yue2-turbo", "whisper", "ollama", "embedding", "nope"] {
             let row = AiEndpoint::new(service, "http://127.0.0.1:9", "gpu1");
             assert!(state_of(&client, &row, quick).await.is_none(), "{service}");

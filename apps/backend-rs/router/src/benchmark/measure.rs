@@ -273,6 +273,8 @@ async fn work(state: &AppState, row: &AiEndpoint, family: Family, cancel: &Cance
         Family::MusicGen | Family::Yue2Turbo => music(state, row, cancel).await,
         Family::Hyperflow => video(state, row, cancel).await,
         Family::Triposr => mesh(state, row, cancel).await,
+        // A dialogue is a session of frames in real time, not a job with a time to measure.
+        Family::HaruServer => Err(Fail::new("not_measurable", "対話の行は測定しません (実時間のセッションで、ジョブではありません)。")),
     };
     drop(turn);
     let_go(state, row, was_loaded).await;

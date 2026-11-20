@@ -8,7 +8,7 @@ AI-Router は、自分では推論をしません。呼び手 (アプリ・チ�
 
 ## 全種類の一覧
 
-「種類」は、管理画面でバックエンドの行を足すときに選ぶ `service` の名前です。17 種類のうち、`search` だけは表の行ではなく設定ファイルの `[search]` で指します (そのほかの 16 種類は [../../deploy/ai-services.json](../../deploy/ai-services.json) の `services`)。
+「種類」は、管理画面でバックエンドの行を足すときに選ぶ `service` の名前です。18 種類のうち、`search` だけは表の行ではなく設定ファイルの `[search]` で指します (そのほかの 17 種類は [../../deploy/ai-services.json](../../deploy/ai-services.json) の `services`)。
 
 話し方は 3 つに分かれます。
 
@@ -33,13 +33,14 @@ AI-Router は、自分では推論をしません。呼び手 (アプリ・チ�
 | `separator` | 音 | 共通の約束 (ジョブ) | 録音を声と伴奏などに分ける | [separator.md](separator.md) |
 | `music-gen` | 音 | 共通の約束 (ジョブ) | タグと歌詞から音楽・楽譜 | [music-gen.md](music-gen.md) |
 | `yue2-turbo` | 音 | 独自 API (YuE2-Turbo) | 音楽・楽譜・カバー | [yue2-turbo.md](yue2-turbo.md) |
+| `haru-server` | 音 | 独自 API (haru-server。HTTP と WebSocket) | 全二重の音声対話 (Haru-4B) | [haru-server.md](haru-server.md) |
 | `hyperflow` | 動画と 3D | 独自 API (HyperFlow H3 Flash) | プロンプト (と先頭の画像) から動画 | [hyperflow.md](hyperflow.md) |
 | `triposr` | 動画と 3D | 独自 API (TripoSR) | 画像から 3D のメッシュ | [triposr.md](triposr.md) |
 | `search` (表の行ではない) | 検索 | 標準 (SearXNG の JSON) | Web 検索 | [search.md](search.md) |
 
 表にない 1 つ: 画像の高解像度化 (`upscale`) は、この機械のプログラム (`realesrgan-ncnn-vulkan`) を AI-Router が直接動かすもので、バックエンドの API は求めません ([../ai-router.md](../ai-router.md#高解像度化-upscale))。
 
-用途ごとの数: 文章 4・画像 4・音 6・動画と 3D 2・検索 1 (計 17)。
+用途ごとの数: 文章 4・画像 4・音 7・動画と 3D 2・検索 1 (計 18)。
 
 ## AI エージェントへ: 新しいバックエンドを作るとき
 
@@ -63,7 +64,7 @@ AI-Router は、自分では推論をしません。呼び手 (アプリ・チ�
 - **プロトコル**: HTTP の要求と応答。本文は特記なければ UTF-8 の JSON (`Content-Type: application/json`)。ファイルは `multipart/form-data` か、生のバイト列。
 - **URL**: 行の `url` が根です。`http://host:port` の形 (LLM の `openai` だけは `/v1` を含める: [openai.md](openai.md))。末尾の `/` は付いても付かなくてもかまいません。
 - **リダイレクト**: 辿りません。`3xx` は誤りです。
-- **届く範囲**: URL のホストが、この機械 (`127.0.0.1`・`localhost`)・私的なアドレス (`10.x`・`192.168.x`・`172.16-31.x` などのアドレス、ドットの無い名前、`.local`・`.lan`・`.internal`・`.home.arpa`・`.localdomain`・`.ts.net` で終わる名前)・公開アドレスのどれかを、AI-Router は URL だけから推測します (名前の引き当てはしない)。公開アドレスの行は「公開 API」として扱い、GPU の順番待ちに入れません。独自 API の 3 種類 (`tts-wrapper`・`triposr`・`hyperflow`) は、公開アドレスの URL を設定の検査が断ります ([独自 API の種類の共通](#独自-api-の種類の共通))。
+- **届く範囲**: URL のホストが、この機械 (`127.0.0.1`・`localhost`)・私的なアドレス (`10.x`・`192.168.x`・`172.16-31.x` などのアドレス、ドットの無い名前、`.local`・`.lan`・`.internal`・`.home.arpa`・`.localdomain`・`.ts.net` で終わる名前)・公開アドレスのどれかを、AI-Router は URL だけから推測します (名前の引き当てはしない)。公開アドレスの行は「公開 API」として扱い、GPU の順番待ちに入れません。独自 API の 4 種類 (`tts-wrapper`・`triposr`・`hyperflow`・`haru-server`) は、公開アドレスの URL を設定の検査が断ります ([独自 API の種類の共通](#独自-api-の種類の共通))。
 - **死活**: 裏の巡回が 15 秒ごとに、まとめて 2 秒の待ちで行ごとに調べます (要求の中では調べません)。答えれば `up`、答えなければ `down` で、行は使われません。何を呼ぶかは種類ごとです (一覧は下の表)。
 - **GPU のグループ**: 同じ `group` の行は 1 つの GPU を分け合います。AI-Router は、別のモデルを載せるとき、同じグループの載っているモデルを下ろします (下ろす操作は種類ごと)。**下ろせない種類** (`yue2-turbo`) は、グループを 1 つで独占します。
 
@@ -78,6 +79,7 @@ AI-Router は、自分では推論をしません。呼び手 (アプリ・チ�
 | `yue2-turbo` | `GET /internal/load` (`ready` が `true` なら `up`) |
 | `tts-wrapper` | `GET /health` と `GET /engines` |
 | `triposr` | `GET /status` |
+| `haru-server` | `GET /health` (モデルは読まない。会話は WebSocket の `GET /v1/dialogue`) |
 | `hyperflow` | `GET /api/status` |
 | `search` | SearXNG の `GET /healthz` (`OK` なら `up`) |
 
@@ -218,7 +220,7 @@ AI-Router は、応答を信じません。どの応答も上限まで読み、�
 
 ## 独自 API の種類の共通
 
-`tts-wrapper`・`triposr`・`hyperflow` は、エンジンの API そのもので話します。3 つに共通の決めです。
+`tts-wrapper`・`triposr`・`hyperflow`・`haru-server` は、エンジンの API そのもので話します。4 つに共通の決めです。
 
 - キーは **`X-API-Key`** で、行の URL にだけ送ります。
 - 行の URL は**ループバックか私的アドレス**だけです。キーがあっても、公開アドレスの URL は設定の検査が断ります (`needs_private_address`)。TLS のプロキシを置くなら、その私的な名前を書きます。

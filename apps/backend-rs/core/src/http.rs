@@ -25,7 +25,7 @@ pub fn with_api_key(builder: reqwest::RequestBuilder, api_key: Option<&str>) -> 
 }
 
 /// The header the engines of their own API (the VOICEVOX/COEIROINK wrapper, TripoSR,
-/// HyperFlow) read a key from: all three take it (new-backends-2026-11-15.md).
+/// HyperFlow, haru-server) read a key from: all take it (new-backends-2026-11-15.md).
 pub const ENGINE_KEY_HEADER: &str = "X-API-Key";
 
 /// The server of an endpoint row: where it is, the client that reaches it,

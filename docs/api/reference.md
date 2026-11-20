@@ -34,7 +34,7 @@ x-api-key: air_…                    (Anthropic の SDK 向け。Authorization 
 | 欄 | 中身 | 既定 |
 | --- | --- | --- |
 | `models` | 使える行の id と束の名前。`"*"` で全部 | なし |
-| `services` | 使える系統: `llm`・`embedding`・`whisper`・`ocr`・`faces`・`clip`・`tts`・`separation`・`upscale`・`image-gen`・`video-gen`・`mesh-gen`・`music`・`search` | なし |
+| `services` | 使える系統: `llm`・`embedding`・`whisper`・`ocr`・`faces`・`clip`・`tts`・`separation`・`upscale`・`image-gen`・`video-gen`・`mesh-gen`・`dialogue`・`music`・`search` | なし |
 | `external_providers` | 公開 API (OpenAI・Anthropic・公開ホスト) の行を使ってよいか。使うと送った内容が運用者のネットワークの外へ出る | `false` |
 | `default_class` | 要求がクラスを言わないときのクラス | `max_class` (書かなければ `interactive`) |
 | `max_class` | 指定できる一番急なクラス (それより急なものは下げて受ける) | `interactive` |
@@ -124,6 +124,7 @@ GPU と行の枠は、要求のクラスの順に割り当てます。
 | `POST /v1/clip/text` | トークン | `clip` | 文のベクトル (画像と同じ空間) | [3.11](#311-画像の読み取り-ocr顔clip) |
 | `POST /v1/search` | トークン | `search` | Web 検索 | [3.13](#313-web-検索-post-v1search) |
 | `POST /v1/jobs` | トークン | 種類ごと (`separation`・`upscale`・`music`・`video-gen`・`mesh-gen`) + `jobs` | 長い仕事を頼む。入力を本文で送り、進み具合と出力を同じ接続で受ける | [3.15](#315-ジョブ-v1jobs) |
+| `GET /v1/dialogue` | トークン | `dialogue` | 全二重の音声対話 (WebSocket) | [3.16](#316-音声対話-get-v1dialogue) |
 | `POST /v1/windows` | トークン | (`concurrency.batch` > 0) | 裏の処理の許可 (窓) を求める | [3.14](#314-窓-v1windows) |
 | `POST /v1/windows/{id}/renew` | トークン | — | 窓の更新 | [3.14](#314-窓-v1windows) |
 | `DELETE /v1/windows/{id}` | トークン | — | 窓を返す | [3.14](#314-窓-v1windows) |
@@ -172,6 +173,7 @@ curl -fsS -H "Authorization: Bearer $AI_ROUTER_TOKEN" $AI_ROUTER_URL/v1/capabili
 | `upscale` | `models` (`id`・`scale`・`label`・`description`)・`max_megapixels` |
 | `video-gen` | `modes` (`t2v`・`i2v`)・`steps`・`frames`・`resolutions`・`fps`・`max_seconds`・`max_prompt_chars` |
 | `mesh-gen` | `formats`・`min_mc_resolution`・`max_mc_resolution` |
+| `dialogue` | `rows` (答えている行の数)・`sample_rate` (24000)・`frame_samples` (3200)・`max_seconds` (答えている行の `max_session_seconds` の最大)・`voices` (声の名前)・`default_voice` |
 
 方針が系統を挙げていなければ、その項目はありません。まだ尋ねていない (起動の直後) とき・どの行も答えないときは、項目はあっても中は空です (呼び手は何も出さず、ジョブは AI-Router が断ります)。
 
@@ -435,6 +437,29 @@ curl -sS -N $AI_ROUTER_URL/v1/jobs -H "Authorization: Bearer $AI_ROUTER_TOKEN" \
 - 順番: ジョブはトークンとクラスごとの同時実行数に数え、行の枠をクラスの順で待ちます。エンジンは 1 つずつしか受けないので、2 件目は `queued` のまま待ちます (最長 30 分で `failed` / `model_busy`)。`upscale` は `batch` と窓を受けません (`400 batch_not_supported`・`window_not_supported`)。
 - `failed` の `error.code` (最後の出来事): `engine_failed`・`conversion_failed`・`unreadable_image`・`image_too_large`・`out_of_memory` (メッシュ: 呼び手が `mc_resolution` を下げて頼み直す。動画: エンジンのジョブが `code: out_of_memory` で失敗した。短く・小さくして頼み直す)・`audio_too_long`・`model_busy`・`file_too_large` (出力が 1 ファイルの上限に収まらない)・`internal`。出力は残りません。
 - 別の機械のエンジン (`tts-wrapper`・`triposr`・`hyperflow`) の行で動くもの (読み上げの声・`mesh`・`video`) の仕様と注意は [ai-router.md の「別の機械のエンジン」](../ai-router.md#別の機械のエンジン-tts-wrappertriposrhyperflow) にあります。
+
+### 3.16 音声対話 GET /v1/dialogue
+
+全二重の speech-to-speech の対話 (行の系統 `haru-server`、モデルは Haru-4B。バックエンドの仕様は [../backends/haru-server.md](../backends/haru-server.md))。**WebSocket** です。AI-Router は呼び手とバックエンドの間で、メッセージを作り替えずに中継します。
+
+- つなぎ方: `GET /v1/dialogue` に `Authorization: Bearer <トークン>` と WebSocket の upgrade の頭を付けます (HTTP/1.1)。任意の `?model=<行の id>`。トークンを知らなければ upgrade の前に `401 invalid_token`。方針の `services` に `dialogue` が要ります (無ければ upgrade の**後**に `error` `not_allowed`)。クラスは `X-AI-Priority` (対話は `interactive` が前提で、窓は取りません)。
+- 順序: upgrade が先。そのあと呼び手が `start` を送り (10 秒以内)、AI-Router が方針・トークンの同時の数・行を調べて、行の枠 (`max_parallel`) と GPU のグループのモデルの利用を待ちます。待つ間 `wait` を送ります。取れたらバックエンドへ張り、`start` をそのまま送って中継を始めます。枠とモデルの利用は会話の間ずっと持ち、どちらかが閉じる・落ちるとすぐ返します。
+- **音声** (binary): ちょうど 1 枠 = PCM16 little-endian・mono・24,000 Hz・3,200 サンプル = **6,400 バイト**。両方向。呼び手 → モデル: 利用者のマイクの枠 (実時間)。モデル → 呼び手: `ready` の直後に枠 0、その後は呼び手の枠 1 つにつきモデルの枠 1 つ。`ready` の前に呼び手が送った枠は捨てます。
+- **制御** (text、JSON で `type` 付き):
+
+| type | 向き | 中身 |
+| --- | --- | --- |
+| `start` | 呼び手 → | 最初のメッセージ。`{"type":"start","card":{...},"voice":null,"guidance_scale":1.5,"speak_first":false}`。`card` の欄 (どれも任意・文字列・1,000 字まで): `language` (`ja`・`en`・`zh`・`ko`・`es`・`fr`・`de`・`pt`・`ru`)・`persona`・`name`・`gender` (`female`・`male`)・`backchannel` (`low`・`mid`・`high`)・`other_name`・`relationship`・`situation`。`voice` は `GET /v1/engines` の `dialogue.voices` の名前 (null は既定の声)。`guidance_scale` は 1〜2 に丸められる |
+| `wait` | ← | `{"type":"wait","stage":"slot"\|"queue"\|"loading","ahead":n}`。行の枠 (`slot`)・GPU の順番 (`queue`)・モデルの読み込み (`loading`) を待つ間。0 回以上 |
+| `ready` | ← | `{"type":"ready","sample_rate":24000,"frame_samples":3200,"max_seconds":N}`。この後に音声が流れる |
+| `text` | ← | `{"type":"text","text":"..."}`。モデルの文字の差分 (その枠の音声の後)。利用者の声は文字になりません |
+| `error` | ← | `{"type":"error","code":"...","message":"..."}` の後に閉じる。`code`: `invalid`・`unauthorized`・`not_allowed`・`busy`・`model_down`・`no_voice`・`engine_failed`・`timeout` |
+| `end` | 両方 | `{"type":"end","reason":"client"\|"time_limit"\|"idle"\|"done"}` の後に閉じる。呼び手が切るときは `end` (`client`) を送るか、ただ閉じる |
+
+- 検査: binary は 6,400 バイトちょうど、text は `type` の分かる JSON。そうでなければ `error` `invalid` で閉じます (作り直し・つなぎ直しはしません)。1 メッセージは 64 KiB まで。
+- 上限: `ready` から、行の `max_session_seconds` (既定 1,800 秒) で `end` `time_limit`、呼び手の枠が 15 秒来なければ `end` `idle`。バックエンドも自分の上限を持ちます。
+- `busy`: 待ちの上限 (`model_wait`) を過ぎた・トークンの同時の数を超えた。`model_down`: 行が無い・止まっている・繋げない。`engine_failed`: バックエンドが落ちた・断った。`timeout`: バックエンドが `ready` を言わない (5 分)。
+- 呼び手の型は Rust の `ai-router-client` (`RouterClient::dialogue`)。呼び手の `reqwest::Client` の upgrade で張ります。
 
 ## 4. エラー code 一覧
 

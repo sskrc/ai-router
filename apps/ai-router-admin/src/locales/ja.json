@@ -141,6 +141,7 @@
           "image-gen": "画像の生成",
           "video-gen": "動画の生成",
           "mesh-gen": "3D モデルの生成",
+          "dialogue": "音声対話",
           "music": "音楽の生成",
           "search": "Web 検索"
         }
@@ -337,6 +338,10 @@
         "tts-wrapper": {
           "label": "読み上げ (VOICEVOX・COEIROINK)",
           "meta": "日本語のキャラクターの声で読み上げる。別の機械の専用サーバーにつなぐ"
+        },
+        "haru-server": {
+          "label": "音声対話 (Haru)",
+          "meta": "全二重の音声対話モデルと話す。別の機械の haru-server につなぐ"
         },
         "separator": {
           "label": "音源の分離",
@@ -993,6 +998,7 @@
       "routerMode": "モデルの入れ替えに対応 (llama-server のルーターモード)",
       "maxImages": "1 回の最大枚数",
       "maxImageSide": "最大の辺 (px)",
+      "maxSessionSeconds": "最長のセッション (秒)",
       "maxDuration": "最大の長さ (秒)",
       "licenseNote": "サーバーと版・ライセンス",
       "allowedModels": "許したモデル"
@@ -1089,6 +1095,7 @@
     "limits": {
       "maxImages": "1 回の要求で作らせる枚数の上限です。空なら 4。",
       "maxImageSide": "画像の長い辺の上限です。空なら 1024。",
+      "maxSessionSeconds": "対話 1 回の最長の長さ (秒)。空なら 1800 秒。",
       "maxDuration": "1 曲の長さの上限です。空なら 120 秒。",
       "maxDurationVideo": "1 本の動画の長さの上限です (秒)。空なら 6 秒。",
       "licenseNote": "サーバーと版・ライセンスです。出力の使い方はサーバーごとに違います。",

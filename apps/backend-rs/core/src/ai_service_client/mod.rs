@@ -12,6 +12,9 @@
 //! YuE2-Turbo through its own API ([`yue2_turbo`], [`mock_turbo`]); [`music`]
 //! is the one face of both.
 //!
+//! haru-server ([`haru_server`], the full-duplex dialogue over a WebSocket,
+//! dialogue-haru-2026-11-21.md; [`mock_haru_server`] for the tests) speaks one too.
+//!
 //! Three more engines speak an API of their own (new-backends-2026-11-15.md):
 //! the VOICEVOX/COEIROINK wrapper ([`tts_wrapper`], speech: [`speech`] is the
 //! one face of it and the protocols' `tts`), TripoSR ([`triposr`], a 3D mesh from a
@@ -22,10 +25,13 @@
 //! router mode, which an `openai` row that says `router_mode` is unloaded
 //! through, has a stand-in too ([`mock_llama_router`]).
 
+pub mod haru_server;
 pub mod heavy;
 pub mod hyperflow;
 #[cfg(any(test, feature = "test-support"))]
 pub mod mock;
+#[cfg(any(test, feature = "test-support"))]
+pub mod mock_haru_server;
 #[cfg(any(test, feature = "test-support"))]
 pub mod mock_hyperflow;
 #[cfg(any(test, feature = "test-support"))]

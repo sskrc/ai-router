@@ -10,7 +10,7 @@ import type { AiEndpoint } from '@sskrc/ai-router-types/aiSettings'
 export type { LeaseClass }
 
 /** The kinds of service a policy lists (`ServiceKind`). */
-export const SERVICE_KINDS = ['llm', 'embedding', 'whisper', 'ocr', 'faces', 'clip', 'tts', 'separation', 'upscale', 'image-gen', 'video-gen', 'mesh-gen', 'music', 'search'] as const
+export const SERVICE_KINDS = ['llm', 'embedding', 'whisper', 'ocr', 'faces', 'clip', 'tts', 'separation', 'upscale', 'image-gen', 'video-gen', 'mesh-gen', 'dialogue', 'music', 'search'] as const
 export type ServiceKind = (typeof SERVICE_KINDS)[number]
 
 /** Most urgent first, as the router orders the classes. */

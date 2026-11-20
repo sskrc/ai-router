@@ -20,7 +20,7 @@ AI-Router の API・設定・ログに出てくる語と、その意味の対応
 | `app` | セットアップが作るトークンの型。アプリのサーバーが自分の仕事で呼ぶ。全 14 系統を許し、ファイルの容量がある | 画面には出ない (セットアップが作る、ふつうのアクセストークンとして並ぶ) | セットアップの `AI_ROUTER_APP_TOKENS` |
 | `index` | 同じく型。インデックスの裏方のワーカー用。`llm`・`embedding`・`whisper`・`ocr`・`faces`・`clip` だけで、ファイルの容量なし | 画面には出ない (同上) | 同上 |
 | 管理トークン (`admin`) | 方針に `admin: true` があるトークン。`/admin/*` を呼べる。アプリには付けない | 管理の権限 (権限のチェック。一覧では「管理」の札) | [admin-api.md](admin-api.md) |
-| 系統 (`services` / `kind`) | 仕事の種類。`llm`・`embedding`・`whisper` (文字起こし)・`ocr`・`faces`・`clip`・`tts` (読み上げ)・`separation` (音源の分離)・`upscale` (高解像度化)・`image-gen`・`video-gen`・`mesh-gen`・`music`・`search` の 14。トークンの方針が挙げた系統だけ呼べる | 使える機能 (「チャット (LLM)」「文字起こし」「画像の生成」など) | 方針の `services`・`/v1/capabilities` の `services[].kind` |
+| 系統 (`services` / `kind`) | 仕事の種類。`llm`・`embedding`・`whisper` (文字起こし)・`ocr`・`faces`・`clip`・`tts` (読み上げ)・`separation` (音源の分離)・`upscale` (高解像度化)・`image-gen`・`video-gen`・`mesh-gen`・`dialogue` (音声対話)・`music`・`search` の 15。トークンの方針が挙げた系統だけ呼べる | 使える機能 (「チャット (LLM)」「文字起こし」「画像の生成」など) | 方針の `services`・`/v1/capabilities` の `services[].kind` |
 | 行 (row) | エンドポイントの表の 1 行。「ある種類のバックエンドの、ある URL の、(LLM なら) ある 1 モデル」。`id` を持つ。LLM は **1 行 = 1 モデル** | モデル (1 行 = 1 つのモデル。モデルの詳細で、その行のサーバーと、サーバーのほかのモデルを直す) | `/admin/endpoints`・`/v1/capabilities` の `rows[]` |
 | 行の id | 行の識別子。チャットの `model`・窓の `work.row`・埋め込みの `model` に書く。無ければ種類・URL・モデルから決まる | モデルの id | 同上 |
 | 束 (bundle) | 同じモデルを動かす複数の LLM の行を、1 つの名前にまとめたもの。呼び手は束の名前を `model` に書き、AI-Router が空いている行を選ぶ | モデルのまとめ | `/admin/bundles` (呼び手には 1 つのモデルに見える。`GET /v1/models`・`/v1/capabilities` の `rows[]` では行と同じ形) |

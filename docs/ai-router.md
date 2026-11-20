@@ -163,7 +163,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 | 欄 | 中身 | 既定 |
 | --- | --- | --- |
 | `models` | 使える行の id と束の名前。`"*"` で全部 | なし |
-| `services` | 使えるサービスの系統: `llm`・`embedding`・`whisper`・`ocr`・`faces`・`clip`・`tts`・`separation`・`upscale`・`image-gen`・`video-gen`・`mesh-gen`・`music`・`search` | なし |
+| `services` | 使えるサービスの系統: `llm`・`embedding`・`whisper`・`ocr`・`faces`・`clip`・`tts`・`separation`・`upscale`・`image-gen`・`video-gen`・`mesh-gen`・`dialogue`・`music`・`search` | なし |
 | `external_providers` | 公開 API の行 (OpenAI・Anthropic・公開のホスト) を使ってよいか。利用者のデータが外へ出る | `false` |
 | `default_class` | 要求が指定しないときのクラス: `interactive`・`user_job`・`batch` | `max_class` (書かなければ `interactive`) |
 | `max_class` | 指定してよい一番急なクラス。`default_class` は、これより急にはできない | `interactive` |
@@ -848,6 +848,7 @@ AI-Router は、死活の巡回 (15 秒ごと) で、**答えた行の実エン�
 | `clip` | `model` (画像の埋め込み (CLIP) が作るベクトルのモデル名。clip のサービスの状態の `image_embedding.model`)。答えた最初の行のもの。写真のベクトルを持つアプリが、これと記録を突き合わせる (変わると写真を索引し直し、まだ聞けていない間は写真のベクトルを古いとは見ない・検索は字句だけで答える、といった作りにできる) |
 | `upscale` | `models` (`id`・`scale`・`label`・`description`)・`max_megapixels`。この機械にプログラムが無いと、`models` は空 |
 | `video-gen` | `video` ジョブが取る値: `modes` (`t2v`・`i2v`)・`steps`・`frames`・`resolutions`・`fps`・`max_seconds`・`max_prompt_chars`。エンジンは自分の値を答えないので、AI-Router が文書の値を言う (`frames` は行の `max_duration` で切った、行の最大)。行が 1 つも答えていなければ中は空 |
+| `dialogue` | `GET /v1/dialogue` の値: `rows`・`sample_rate` (24000)・`frame_samples` (3200)・`max_seconds`・`voices`・`default_voice` (`haru-server` の `/health` から)。`haru-server` の行は [backends/haru-server.md](backends/haru-server.md) |
 | `mesh-gen` | `mesh` ジョブが取る値: `formats` (`glb`・`obj`)・`min_mc_resolution`・`max_mc_resolution`。同じく文書の値で、行が答えていなければ中は空 |
 
 方針が系統を挙げていなければ、その系統の項目はありません (行の id を `models` で絞ると、見える行も絞られます)。
@@ -870,7 +871,7 @@ let answer = router.capabilities().await?;                                     /
 | 呼び出し | 道 |
 | --- | --- |
 | `capabilities()` | `GET /v1/capabilities` |
-| `engines()` | `GET /v1/engines` (`Engines`: `separation`・`tts`・`music`・`image-gen`・`video-gen`・`mesh-gen`・`upscale`・`clip`) |
+| `engines()` | `GET /v1/engines` (`Engines`: `separation`・`tts`・`music`・`image-gen`・`video-gen`・`mesh-gen`・`dialogue`・`upscale`・`clip`) |
 | `embed(model, inputs, &CallOptions)` | `POST /v1/embeddings` (base64 で受け、`Embedded {model, vectors, prompt_tokens}`) |
 | `open_window`・`renew_window`・`close_window` | 窓 (`Demand {pending, oldest_age_seconds}`。更新で窓が無いのは `None`) |
 | `job(&JobRequest, Vec<JobInput>)` | ジョブ。入力を本文で送り、`JobEvent` の流れ (`Progress {state, stage, progress, ahead}`・`Heartbeat`・`Output {name, filename, content_type, meta, body}`・`Warning`・`Done`・`Failed {code, message}`) を返す。流れが `Done`・`Failed` なしで終わると `Failed { code: "router_restarted" }` |

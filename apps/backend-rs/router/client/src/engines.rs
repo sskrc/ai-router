@@ -42,6 +42,10 @@ pub struct Engines {
     /// What a `mesh` job takes (a `triposr` engine).
     #[serde(default, rename = "mesh-gen", skip_serializing_if = "Option::is_none")]
     pub mesh_gen: Option<MeshEngines>,
+    /// What a dialogue (`GET /v1/dialogue`) is like (a `haru-server` engine). Absent from an answer
+    /// of a router from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dialogue: Option<DialogueEngines>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upscale: Option<UpscaleEngines>,
     /// The picture-embedding (CLIP) engine: the model its vectors are of.
@@ -150,6 +154,25 @@ pub struct VideoEngines {
     pub max_seconds: u32,
     /// The longest prompt (`params.prompt`), in characters.
     pub max_prompt_chars: u32,
+}
+
+/// What a dialogue takes and gives (`GET /v1/dialogue`, `dialogue`): the audio is fixed
+/// (PCM16 mono, `sample_rate`, `frame_samples` per frame), the rows that answer are counted, and
+/// the voices are the engines' own. `rows` is 0 when no engine answers: a caller offers no
+/// dialogue then.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct DialogueEngines {
+    /// How many rows of the engine answer the last round.
+    pub rows: u32,
+    pub sample_rate: u32,
+    pub frame_samples: u32,
+    /// The longest session, in seconds: the longest `max_session_seconds` of the rows that answer.
+    pub max_seconds: u32,
+    /// The voices of the answering engines (`start`'s `voice`), each once.
+    pub voices: Vec<String>,
+    /// The voice a `start` that names none gets, as the first answering engine says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_voice: Option<String>,
 }
 
 /// What a `mesh` job may ask for.

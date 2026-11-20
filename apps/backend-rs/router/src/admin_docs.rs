@@ -70,6 +70,7 @@ const SOURCES: &[Source] = &[
     source!("backend-spec", "backends/clip.md"),
     source!("backend-spec", "backends/embedding.md"),
     source!("backend-spec", "backends/face.md"),
+    source!("backend-spec", "backends/haru-server.md"),
     source!("backend-spec", "backends/hyperflow.md"),
     source!("backend-spec", "backends/image-gen.md"),
     source!("backend-spec", "backends/kokoro.md"),

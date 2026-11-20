@@ -46,8 +46,10 @@ pub enum RowField {
     MaxImageSide,
     /// `music-gen` and `hyperflow`: the longest piece or clip (R).
     MaxDuration,
+    /// `haru-server`: the longest dialogue session (`AiEndpoint::max_session_seconds`).
+    MaxSessionSeconds,
     /// The engine's version and licence, in the admin's words
-    /// (`image-gen`, `music-gen`, `yue2-turbo`, `tts-wrapper`, `triposr`, `hyperflow`).
+    /// (`image-gen`, `music-gen`, `yue2-turbo`, `tts-wrapper`, `triposr`, `hyperflow`, `haru-server`).
     LicenseNote,
     /// `separation`: the models of the engine users may ask for (U).
     AllowedModels,
@@ -156,6 +158,10 @@ pub fn traits(service: &str) -> Option<ServiceTraits> {
                     Family::TtsWrapper => vec![RowField::LicenseNote],
                     Family::Triposr => vec![RowField::LicenseNote],
                     Family::Hyperflow => vec![RowField::LicenseNote, RowField::MaxDuration],
+                    // A dialogue row takes sessions at once as its `max_parallel` says (one
+                    // GPU holds one model, a session is one stream of its frames), for at
+                    // most `max_session_seconds` each (dialogue-haru-2026-11-21.md).
+                    Family::HaruServer => vec![RowField::LicenseNote, RowField::MaxParallel, RowField::MaxSessionSeconds],
                     Family::Separation => vec![RowField::AllowedModels],
                     // The model it serves, in the admin's words (what a reply says it
                     // was made by), and how many calls its server takes at once
@@ -209,7 +215,7 @@ fn llm_row_fields(provider: LlmProvider) -> Vec<RowField> {
 }
 
 /// Whether the engine of `service` speaks an API of its own (`tts-wrapper`,
-/// `triposr`, `hyperflow`), so that a row of it is to be at a loopback or
+/// `triposr`, `hyperflow`, `haru-server`), so that a row of it is to be at a loopback or
 /// private address, key or no key ([`crate::config::check_ai_endpoints`],
 /// `Invalid::NeedsPrivateAddress`). By the family, never by the engine's name.
 pub fn speaks_own_api(service: &str) -> bool {
@@ -336,6 +342,11 @@ mod tests {
         for service in ["kokoro", "image-gen", "music-gen", "yue2-turbo", "openai", "ollama", "embedding", "whisper"] {
             assert!(!speaks_own_api(service), "{service}");
         }
+        // The dialogue backend speaks an API of its own too, and takes sessions at once and for a time.
+        let dialogue = line("haru-server");
+        assert_eq!(dialogue.fields, [LicenseNote, MaxParallel, MaxSessionSeconds]);
+        assert_eq!(dialogue.family, Family::HaruServer);
+        assert!(speaks_own_api("haru-server") && dialogue.can_unload && !dialogue.needs_group_alone(&AiEndpoint::new("haru-server", "http://10.0.0.5:8200", "gpu1")));
         assert!(!speaks_own_api("nope"));
     }
 
@@ -400,7 +411,7 @@ mod tests {
             errors
         };
         let refused = || vec![SettingError::new("ai_endpoints.0.url", Invalid::NeedsPrivateAddress)];
-        for service in ["tts-wrapper", "triposr", "hyperflow"] {
+        for service in ["tts-wrapper", "triposr", "hyperflow", "haru-server"] {
             for url in [
                 "http://1.1.1.1:8000",
                 "http://8.8.8.8:8000",

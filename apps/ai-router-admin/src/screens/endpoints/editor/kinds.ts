@@ -21,7 +21,7 @@ export const kindOf = (kinds: readonly AiServiceKind[], service: string): AiServ
 export const hasField = (kind: AiServiceKind | undefined, field: RowField): boolean => Boolean(kind?.fields.includes(field));
 
 /** The fields of the "上限" block: limits, the engine's version and licence, the models users may ask a separation for. */
-const LIMIT_FIELDS: readonly RowField[] = ['max_images', 'max_image_side', 'max_duration', 'license_note', 'allowed_models'];
+const LIMIT_FIELDS: readonly RowField[] = ['max_images', 'max_image_side', 'max_duration', 'max_session_seconds', 'license_note', 'allowed_models'];
 
 /** Whether the service's row has any of them. */
 export const hasLimitFields = (kind: AiServiceKind | undefined): boolean => LIMIT_FIELDS.some((field) => hasField(kind, field));

@@ -6,7 +6,7 @@ import { parseModelIds } from './modelIds';
 import type { RowField as Field } from './kinds';
 import type { RowEditorProps } from './rowEditor';
 
-type NumberField = Extract<Field, 'max_images' | 'max_image_side' | 'max_duration'>;
+type NumberField = Extract<Field, 'max_images' | 'max_image_side' | 'max_duration' | 'max_session_seconds'>;
 
 /**
  * The numbers a generator row is limited by. `empty` is what the backend uses
@@ -18,6 +18,8 @@ const NUMBER_FIELDS: { field: NumberField; key: string; min: number; empty: numb
     { field: 'max_images', key: 'maxImages', min: 1, empty: 4 },
     { field: 'max_image_side', key: 'maxImageSide', min: 64, empty: 1024 },
     { field: 'max_duration', key: 'maxDuration', min: 1, empty: 120 },
+    // A dialogue row's longest session: the backend's `DEFAULT_MAX_SESSION_SECONDS` (`core/src/config.rs`).
+    { field: 'max_session_seconds', key: 'maxSessionSeconds', min: 1, empty: 1800 },
 ];
 
 /**

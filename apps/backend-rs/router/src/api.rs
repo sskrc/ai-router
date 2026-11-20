@@ -139,6 +139,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/faces", post(crate::vision_api::faces).layer(DefaultBodyLimit::max(crate::vision_api::BATCH_MAX_BYTES as usize + (1 << 20))))
         .route("/v1/clip/image", post(crate::vision_api::clip_image).layer(DefaultBodyLimit::max(crate::vision_api::BATCH_MAX_BYTES as usize + (1 << 20))))
         .route("/v1/clip/text", post(crate::vision_api::clip_text).layer(DefaultBodyLimit::max(crate::vision_api::TEXT_BODY_MAX_BYTES)))
+        .route("/v1/dialogue", get(crate::dialogue::dialogue))
         .route("/v1/search", post(crate::search::search).layer(DefaultBodyLimit::max(crate::search::MAX_BODY_BYTES)))
         .route("/v1/jobs", post(crate::job_api::create).layer(DefaultBodyLimit::max(state.files.config().max_file_bytes() as usize + (1 << 20))))
         .route("/v1/windows", post(crate::window_api::open))

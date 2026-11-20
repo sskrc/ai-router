@@ -22,6 +22,7 @@
 pub mod capabilities;
 mod body;
 mod client;
+pub mod dialogue;
 pub mod engines;
 mod error;
 mod mixed;
@@ -34,6 +35,7 @@ pub mod windows;
 
 pub use capabilities::{Availability, Capabilities, Concurrency, Reach};
 pub use client::{CallOptions, RouterClient};
+pub use dialogue::{Dialogue, DialogueEvents, DialogueOptions, DialogueSender, Event as DialogueEvent, Start as DialogueStart};
 pub use engines::Engines;
 pub use error::{Error, Result};
 pub use ai_contract::lease::LeaseClass;

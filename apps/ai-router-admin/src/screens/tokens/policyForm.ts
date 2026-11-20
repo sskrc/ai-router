@@ -116,7 +116,7 @@ export type TokenKind = Preset | 'custom'
 
 /** In the router's order, as a policy lists them. */
 const inOrder = (kinds: readonly ServiceKind[]): ServiceKind[] => SERVICE_KINDS.filter((kind) => kinds.includes(kind))
-const APP_SERVICES = inOrder(['llm', 'tts', 'image-gen', 'video-gen', 'mesh-gen', 'music', 'search', 'separation', 'upscale'])
+const APP_SERVICES = inOrder(['llm', 'tts', 'image-gen', 'video-gen', 'mesh-gen', 'dialogue', 'music', 'search', 'separation', 'upscale'])
 const INDEX_SERVICES = inOrder(['embedding', 'ocr', 'whisper', 'faces', 'clip'])
 
 /**

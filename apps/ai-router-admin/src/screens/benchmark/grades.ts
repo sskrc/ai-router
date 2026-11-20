@@ -53,7 +53,7 @@ export const limitNumber = (value: number): string => {
 }
 
 /** The services whose rows are heavy: one run is minutes of the GPU, so the default run leaves them out. */
-export const HEAVY_SERVICES: readonly string[] = ['image-gen', 'music-gen', 'yue2-turbo', 'hyperflow', 'triposr']
+export const HEAVY_SERVICES: readonly string[] = ['image-gen', 'music-gen', 'yue2-turbo', 'hyperflow', 'triposr', 'haru-server']
 
 export const isHeavy = (service: string): boolean => HEAVY_SERVICES.includes(service)
 

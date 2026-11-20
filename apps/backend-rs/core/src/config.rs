@@ -132,6 +132,12 @@ pub struct AiEndpoint {
     /// [`DEFAULT_MAX_VIDEO_SECONDS`] for video.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_duration: Option<u32>,
+    /// `haru-server` rows: the longest dialogue session, in seconds, that the
+    /// router lets run (it sends `end` with `time_limit` at the limit). Absent =
+    /// [`DEFAULT_MAX_SESSION_SECONDS`]. A row's `max_parallel` is how many
+    /// sessions it takes at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_session_seconds: Option<u32>,
     /// `image-gen` and `music-gen` rows: which engine, version and licence
     /// the row's server runs, in the admin's words (FLUX.2 [klein] 4B,
     /// Apache-2.0). Shown beside the row and to the admin who assigns it;
@@ -177,6 +183,11 @@ pub const DEFAULT_MAX_MUSIC_SECONDS: u32 = 120;
 pub const DEFAULT_MAX_VIDEO_SECONDS: u32 = 6;
 pub const MIN_MUSIC_SECONDS: u32 = 5;
 pub const MAX_MUSIC_SECONDS_BOUND: u32 = 600;
+/// What a `haru-server` row allows a dialogue session when its admin said nothing: 30 minutes.
+pub const DEFAULT_MAX_SESSION_SECONDS: u32 = 1800;
+/// The bounds of a row's `max_session_seconds`.
+pub const MIN_SESSION_SECONDS: u32 = 1;
+pub const MAX_SESSION_SECONDS_BOUND: u32 = 4 * 3600;
 /// The longest `license_note`, in characters.
 pub const LICENSE_NOTE_MAX_CHARS: usize = 200;
 
@@ -222,6 +233,11 @@ impl AiEndpoint {
     /// The longest piece of music this row makes, in seconds.
     pub fn music_seconds_limit(&self) -> u32 {
         self.max_duration.unwrap_or(DEFAULT_MAX_MUSIC_SECONDS).clamp(MIN_MUSIC_SECONDS, MAX_MUSIC_SECONDS_BOUND)
+    }
+
+    /// The longest dialogue session this row takes, in seconds.
+    pub fn session_seconds_limit(&self) -> u32 {
+        self.max_session_seconds.unwrap_or(DEFAULT_MAX_SESSION_SECONDS).clamp(MIN_SESSION_SECONDS, MAX_SESSION_SECONDS_BOUND)
     }
 
     /// The longest video clip this row makes, in seconds (a `hyperflow` row's
@@ -274,6 +290,7 @@ impl AiEndpoint {
             max_images: None,
             max_image_side: None,
             max_duration: None,
+            max_session_seconds: None,
             license_note: None,
             allowed_models: None,
             router_mode: None,
@@ -350,6 +367,7 @@ pub fn normalize_ai_endpoints(rows: Vec<AiEndpoint>) -> Vec<AiEndpoint> {
             endpoint.max_images = endpoint.max_images.filter(|_| takes(RowField::MaxImages)).map(|_| endpoint.image_count_limit());
             endpoint.max_image_side = endpoint.max_image_side.filter(|_| takes(RowField::MaxImageSide)).map(|_| endpoint.image_side_limit());
             endpoint.max_duration = endpoint.max_duration.filter(|_| takes(RowField::MaxDuration)).map(|_| endpoint.music_seconds_limit());
+            endpoint.max_session_seconds = endpoint.max_session_seconds.filter(|_| takes(RowField::MaxSessionSeconds)).map(|_| endpoint.session_seconds_limit());
             endpoint.license_note = trimmed(endpoint.license_note)
                 .filter(|_| takes(RowField::LicenseNote))
                 .map(|note| note.chars().filter(|ch| !ch.is_control()).take(LICENSE_NOTE_MAX_CHARS).collect());

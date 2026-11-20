@@ -30,7 +30,11 @@ bytes = "1"
 base64 = "0.22"
 # A job's answer is read as it comes (`jobs::job`): by a task, into channels.
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
-futures-util = { version = "0.3", default-features = false }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+# The WebSocket of the dialogue (`dialogue`): its framing over the connection the caller's own
+# HTTP client upgraded (`reqwest::Response::upgrade`), so there is no `connect` feature, no TLS
+# and no client of its own here.
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
 
 [dev-dependencies]
 tokio = { version = "1.42.0", features = ["full", "test-util"] }

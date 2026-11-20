@@ -58,6 +58,10 @@ cp ai-router-deploy.toml.example ai-router-deploy.toml   # PUBLIC_BIND_ADDRESS �
 
 手順・設定・GPU・コンテナの作り方は [docs/setup.md](docs/setup.md)、アプリとのつなぎ方 (URL とトークン) は [docs/connect-apps.md](docs/connect-apps.md) にあります。インストーラの検査は、`cargo test --workspace` (設定の書き出しを読む試験)・`scripts/check-shell.sh` (shellcheck)・`python3 -m unittest discover -s scripts/tests` です。
 
+## 音声対話 (haru-server)
+
+全二重の音声対話 (Haru-4B) の行 `haru-server` と、WebSocket の `GET /v1/dialogue` があります (種類 `dialogue`、別の機械のバックエンド `sskrc/haru-server`)。仕様は [docs/backends/haru-server.md](docs/backends/haru-server.md)、呼び手の Rust のクライアントは `ai-router-client` の `RouterClient::dialogue` (版は v0.7.0 から。先に取り込む側を替えてからサーバーを入れ替える)。
+
 ## 別の機械のエンジン 3 つ (tts-wrapper・triposr・hyperflow)
 
 VOICEVOX・COEIROINK のラッパー (`tts-wrapper`)・TripoSR (`triposr`、画像から 3D のメッシュ)・HyperFlow (`hyperflow`、動画) の行を足せます。**この機械では動かしません**。インストーラは何も入れず、起こさず、既定の行にも載せません。運用者が別の機械で立てたエンジンを、管理画面で行の URL に書いて指します。呼び方と仕様は [docs/ai-router.md の「別の機械のエンジン」](docs/ai-router.md#別の機械のエンジン-tts-wrappertriposrhyperflow)と [docs/ai-service-protocols.md](docs/ai-service-protocols.md)、行の欄は [docs/ai-features.md](docs/ai-features.md) にあります。使う前に次を読んでください。

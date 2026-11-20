@@ -34,6 +34,9 @@ axum = { version = "0.7.5", features = ["multipart", "ws"] }
 tokio = { version = "1.42.0", features = ["full"] }
 tokio-util = { version = "0.7.13", features = ["io"] }
 futures = "0.3"
+# The WebSocket to haru-server (`ai_service_client::haru_server`): the handshake over a
+# connection this crate opens itself (no `connect`: no redirect, no proxy, no TLS to find).
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream", "blocking", "multipart"] }
 url = "2.5.8"
 tracing = { version = "0.1", features = ["attributes"] }

@@ -193,7 +193,7 @@ DELETE /admin/benchmarks
  "error"?: {"code": "…", "message": "…"}}
 ```
 
-- `kind` は呼び出しの種類の名前 (トークンの方針の `services` と同じ): `llm`・`embedding`・`whisper`・`ocr`・`faces`・`clip`・`tts`・`separation`・`image-gen`・`music`・`video-gen`・`mesh-gen`。
+- `kind` は呼び出しの種類の名前 (トークンの方針の `services` と同じ): `llm`・`embedding`・`whisper`・`ocr`・`faces`・`clip`・`tts`・`separation`・`image-gen`・`music`・`video-gen`・`mesh-gen`・`dialogue`。
 - `took_ms` は、その行にかかった全体 (順番待ち・モデルの読み込み・先打ち・測定) で、測った値そのものではありません。測った値は `metrics` です。`measured_at` は測り終えた時刻 (unix 秒)。
 - `status: "ok"` は測れた。`"failed"` は測れず、`error` に理由 (`code` と、エンジンの言葉・こちらの説明の `message`。200 字まで、行の鍵は書かない)。`"skipped"` は測らなかった (`summary` に理由。モデルが空の LLM の行など)。
 - `metrics` の**最初**が段を付けた数です。キーと単位は種類ごとに決まっています:

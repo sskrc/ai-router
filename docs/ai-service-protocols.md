@@ -1,4 +1,4 @@
-# 重い AI サービスの約束 (tts・separation・image-gen・music-gen・yue2-turbo・tts-wrapper・triposr・hyperflow)
+# 重い AI サービスの約束 (tts・separation・image-gen・music-gen・yue2-turbo・tts-wrapper・triposr・hyperflow・haru-server)
 
 バックエンドが、読み上げ・音源の分離・画像の生成・音楽の生成のエンジンと話す約束です。
 エンジンを替える人は、この文書だけを読めば足りるように書いています。
@@ -19,6 +19,7 @@
 | `tts-wrapper` | VOICEVOX・COEIROINK で文から音声 | ラッパーの API そのもの (下の「自分の API で話すエンジン」) | 無い。別の機械に用意する |
 | `triposr` | 画像から 3D のメッシュ | TripoSR の API そのもの。ジョブで包む | 無い。別の機械に用意する |
 | `hyperflow` | プロンプト (と先頭の画像) から動画 | HyperFlow の API そのもの | 無い。別の機械に用意する |
+| `haru-server` | 全二重の音声対話 (Haru-4B) | haru-server の API そのもの (HTTP と WebSocket。[backends/haru-server.md](backends/haru-server.md)) | 無い。別の機械に用意する |
 
 音楽には系統が 2 つあります。
 
@@ -271,11 +272,11 @@ YuE2 が書き、読む ABC 記譜法の方言です。正本は YuE2 のスキ�
 - **下ろさない**: Turbo には重みを下ろす道がありません。バックエンドは `yue2-turbo` の行の GPU のグループを下ろさず、共有で並べて送ります。そのため、`yue2-turbo` の行のグループに他のサービスを置くと、設定の検査で断ります。
 - **消さない**: Turbo にはジョブを消す道がありません。作ったものと受けた音は、Turbo の設定 (既定 24 時間・5 GiB) で片づきます。
 
-## 自分の API で話すエンジン (tts-wrapper・triposr・hyperflow)
+## 自分の API で話すエンジン (tts-wrapper・triposr・hyperflow・haru-server)
 
-次の 3 つの系統は、この文書の約束ではなく、**エンジンの API そのもの**で話します (`yue2-turbo` と同じ考え方。方針は new-backends-2026-11-15.md)。3 つとも別の機械で動かし、このリポジトリは入れも起こしもしません。共通の決めは次のとおりです。節は、段 T1・M1・V1 が書きました。呼び手から見た使い方は [ai-router.md の「別の機械のエンジン」](ai-router.md#別の機械のエンジン-tts-wrappertriposrhyperflow)です。
+次の 4 つの系統は、この文書の約束ではなく、**エンジンの API そのもの**で話します (`yue2-turbo` と同じ考え方。方針は new-backends-2026-11-15.md)。4 つとも別の機械で動かし、このリポジトリは入れも起こしもしません。共通の決めは次のとおりです。節は、段 T1・M1・V1 が書きました。呼び手から見た使い方は [ai-router.md の「別の機械のエンジン」](ai-router.md#別の機械のエンジン-tts-wrappertriposrhyperflow)です。
 
-- 行の「API キー」があれば、**`X-API-Key`** で行の URL にだけ送ります (3 つのエンジンはどれもこれを読みます。ほかの系統の `Authorization: Bearer` は変わりません)。
+- 行の「API キー」があれば、**`X-API-Key`** で行の URL にだけ送ります (4 つのエンジンはどれもこれを読みます。ほかの系統の `Authorization: Bearer` は変わりません)。
 - 行の URL は**ループバックか私的アドレス**だけです。鍵があっても、公開アドレスの URL は設定の検査が断ります (`needs_private_address`)。TLS のプロキシを置くなら、その私的な名前を書きます。
 - エンジンからの応答は信じません (上限まで読み、形を確かめます)。
 
@@ -375,6 +376,15 @@ YuE2 が書き、読む ABC 記譜法の方言です。正本は YuE2 のスキ�
 **向こうに残るもの**: 動画を取ったあと、AI-Router は `DELETE /api/jobs/<id>` を送ります (最善。道が無い古い版 (`404`・`405`) では `out/<id>.webm` が向こうの機械に増え続け、片づけは向こうの運用者の仕事です)。
 
 **ライセンス**: 重みは **MiniMax H3 Community License** です。EU・英国・韓国・米国での利用には事前の許諾が要る、公開した生成物は AI 生成と明示する、年商 2,000 万ドルを超えると許諾が要る、**この重みで作った製品の UI に "MiniMax H3" を目立つように表示する**、ホストして出す場合は安全策・利用者を縛る規約・出力で他の AI を訓練しない、などの条件があります。**AI-Router はこれを判断せず、出力に AI 生成の印も付けません**。地域の制限・AI 生成の明示・表示の義務・ホストの条件は**運用者と呼び手の責任**です。管理者は行の `license_note` に自分の言葉で書けます (`GET /v1/engines` には出ません)。重みのライセンスの全文は、ここでは読んでいません。
+
+### `haru-server`: 全二重の音声対話
+
+種類は `dialogue`、呼び出しは **`GET /v1/dialogue`** (WebSocket) です。ほかの系統と違い、1 つの要求が会話の間ずっと続き、行の枠とモデルの利用を持ち続けます。仕様の全部 (メッセージ・時計・誤り・実装依頼のプロンプト) は [backends/haru-server.md](backends/haru-server.md) と [api/reference.md](api/reference.md#316-音声対話-get-v1dialogue) にあります。ここには、この文書の他の系統との違いだけを書きます。
+
+- **鍵**: 行の「API キー」を **`X-API-Key`** で行の URL にだけ送ります (`GET /health`・`POST /unload`・WebSocket の upgrade に)。行の URL は私的アドレスの **`http://`** だけです (WebSocket は `ws://` で張る)。リダイレクトは辿らず、環境の proxy は使いません。
+- **使う道**: `GET /health` (死活・状態・声。モデルを読まない)・`POST /unload` (会話中は `409`)・`GET /v1/dialogue`。
+- **状態**: `/health` の `ready` を `loaded`、`busy` を `busy`、`vram_bytes` (`ready` のときだけ) をモデルの大きさとして読みます。`voices`・`default_voice` は `GET /v1/engines` の `dialogue` に出ます (64 個・1 つ 64 字まで)。
+- **行の欄**: `max_parallel` (同時の会話)・`max_session_seconds` (1 会話の最長。既定 1,800 秒)・`license_note`。
 
 ## 1 回で返す要求 (tts)
 

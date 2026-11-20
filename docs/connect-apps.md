@@ -15,10 +15,12 @@ AI-Router は、AI の機能 (LLM (チャットサーバーも呼び手の 1 つ
 
 | 型 | 使い道 | 範囲 |
 | --- | --- | --- |
-| `app` | アプリのサーバーが、自分の仕事で AI-Router を呼ぶ | 全部の種類のサービス (llm・embedding・whisper・ocr・faces・clip・tts・separation・upscale・image-gen・video-gen・mesh-gen・music・search)、緊急度の高い順の枠 (背景の仕事は枠を取る)、ファイルの置き場 (AI-Router の置き場全体の半分まで) |
+| `app` | アプリのサーバーが、自分の仕事で AI-Router を呼ぶ | 全部の種類のサービス (llm・embedding・whisper・ocr・faces・clip・tts・separation・upscale・image-gen・video-gen・mesh-gen・dialogue・music・search)、緊急度の高い順の枠 (背景の仕事は枠を取る)、ファイルの置き場 (AI-Router の置き場全体の半分まで) |
 | `index` | アプリの背景のワーカー (インデックスなど) が呼ぶ。信頼の低いプロセスに渡す短い範囲 | モデル・埋め込み・OCR・顔・CLIP・文字起こしだけ。ファイルの置き場は持てない |
 
 どちらも管理者ではありません。管理 (トークンの発行・エンドポイントの表・束) は管理トークンで行います。方針は [setup/lib/ai-services.sh](../setup/lib/ai-services.sh) の `ai_router_app_policy` と `ai_router_index_policy` にあります。
+
+**音声対話** (`GET /v1/dialogue`、WebSocket。別の機械の `haru-server` の行が要る。[backends/haru-server.md](backends/haru-server.md)): `app` の型の方針は `dialogue` を許します (`index` は許しません。**すでに作ったトークンの方針は `apply-config` で当て直すまで変わりません**)。呼ぶ側は Rust の `ai-router-client` の `RouterClient::dialogue` が、呼び手の `reqwest::Client` で upgrade して張ります。メッセージの形・上限・エラーは [api/reference.md](api/reference.md#316-音声対話-get-v1dialogue)。
 
 **動画と 3D のメッシュ** (`POST /v1/jobs` の `kind: "video"`・`"mesh"`。別の機械のエンジン `hyperflow`・`triposr` の行が要る。[docs/ai-router.md](ai-router.md#別の機械のエンジン-tts-wrappertriposrhyperflow)): `app` の型の方針は `video-gen`・`mesh-gen` を許します (`index` は許しません)。トークンの方針にこの 2 つが無ければ、その種類のジョブは `403 service_not_allowed` で、`GET /v1/capabilities` の `services` にも出ません。**すでに作ったトークンの方針は、型の方針を書き換えても変わりません**。`./ai-router-setup.sh apply-config` を流して当て直します (秘密はそのまま。下の「方針を変える・作り直す・無くしたとき」)。自分で作ったトークンは、方針の `services` に `video-gen`・`mesh-gen` を足して `ai_router token set-policy` で当て直します ([docs/ai-router.md](ai-router.md#token-set-policy))。呼び手が古い `ai-router-client` (v0.4.0 以前) のままだと、この 2 つが入った `capabilities` を読めません。先に呼び手を替えてください ([README の「v0.5.0 の変更」](../README.md#v050-の変更-v040-から))。
 

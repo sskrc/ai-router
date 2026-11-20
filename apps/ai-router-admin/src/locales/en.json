@@ -141,6 +141,7 @@
           "image-gen": "Image generation",
           "video-gen": "Video generation",
           "mesh-gen": "3D model generation",
+          "dialogue": "Voice dialogue",
           "music": "Music generation",
           "search": "Web search"
         }
@@ -337,6 +338,10 @@
         "tts-wrapper": {
           "label": "Speech (VOICEVOX, COEIROINK)",
           "meta": "Read aloud in Japanese character voices, through a dedicated server on another machine"
+        },
+        "haru-server": {
+          "label": "Voice dialogue (Haru)",
+          "meta": "Talk with a full-duplex speech-to-speech model, through haru-server on another machine"
         },
         "separator": {
           "label": "Source separation",
@@ -993,6 +998,7 @@
       "routerMode": "Model switching (llama-server router mode)",
       "maxImages": "Images per request",
       "maxImageSide": "Longest side (px)",
+      "maxSessionSeconds": "Longest session (s)",
       "maxDuration": "Longest piece (s)",
       "licenseNote": "Server, version and licence",
       "allowedModels": "Allowed models"
@@ -1089,6 +1095,7 @@
     "limits": {
       "maxImages": "The most images one request may ask for. Empty: 4.",
       "maxImageSide": "The longest side of an image. Empty: 1024.",
+      "maxSessionSeconds": "The longest dialogue session, in seconds. Empty: 1800.",
       "maxDuration": "The longest piece, in seconds. Empty: 120.",
       "maxDurationVideo": "The longest video, in seconds. Empty: 6.",
       "licenseNote": "The server, version and licence. What may be done with the output differs between servers.",

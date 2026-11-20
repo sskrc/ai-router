@@ -17,9 +17,10 @@
 use crate::api::AppState;
 use crate::liveness::{Probes, Reach};
 use crate::policy::{Policy, ServiceKind};
-use ai_router_client::engines::{ClipEngines, Engines, ImageEngines, MeshEngines, MusicEngine, MusicEngines, SeparationEngines, SpeechEngines, UpscaleEngines, UpscaleModel, VideoEngines};
+use ai_router_client::engines::{ClipEngines, DialogueEngines, Engines, ImageEngines, MeshEngines, MusicEngine, MusicEngines, SeparationEngines, SpeechEngines, UpscaleEngines, UpscaleModel, VideoEngines};
 use ai_router_core::ai_service_client::heavy::{EngineAbout, ImageCapabilities, SeparationModel, Voice, JOB_OUTPUTS_MAX};
 use ai_router_core::ai_service_client::music::{MusicCapabilities, MusicEngine as MusicClient};
+use ai_router_core::ai_service_client::haru_server::{self, HaruServer};
 use ai_router_core::ai_service_client::speech::SpeechEngine;
 use ai_router_core::ai_service_client::{hyperflow, triposr, tts_wrapper, AiService};
 use ai_router_core::ai_services::{family_of, Family};
@@ -50,6 +51,8 @@ pub enum Known {
     Mesh,
     /// The model the picture-embedding engine's vectors are of (its status).
     Clip { model: String },
+    /// A dialogue engine (`haru-server`): the voices of its configuration, from its `/health`.
+    Dialogue { voices: Vec<String>, default_voice: Option<String> },
 }
 
 /// What the last round found, by row id: the rows of the kinds that have
@@ -130,7 +133,7 @@ fn mesh_engines() -> MeshEngines {
 
 /// Whether the engines of `kind` have anything to say.
 fn is_asked(kind: ServiceKind) -> bool {
-    matches!(kind, ServiceKind::Separation | ServiceKind::Tts | ServiceKind::Music | ServiceKind::ImageGen | ServiceKind::VideoGen | ServiceKind::MeshGen | ServiceKind::Clip)
+    matches!(kind, ServiceKind::Separation | ServiceKind::Tts | ServiceKind::Music | ServiceKind::ImageGen | ServiceKind::VideoGen | ServiceKind::MeshGen | ServiceKind::Clip | ServiceKind::Dialogue)
 }
 
 /// Ask the engine of `row` what it can do.
@@ -162,6 +165,10 @@ async fn ask(probes: &Probes, row: &AiEndpoint) -> Option<Known> {
         // and what they can do is written in the client of each.
         ServiceKind::VideoGen => Some(Known::Video),
         ServiceKind::MeshGen => Some(Known::Mesh),
+        ServiceKind::Dialogue => {
+            let health = HaruServer::for_row(probes.ai.clone(), row).health(ASK_TIMEOUT).await.ok()?;
+            Some(Known::Dialogue { voices: health.voices, default_voice: health.default_voice })
+        }
         ServiceKind::Clip => match AiService::for_row(probes.ai.clone(), row).probe(ASK_TIMEOUT).await.outcome {
             ai_router_core::http::ProbeOutcome::Answered(status) => {
                 let model = status.pointer("/image_embedding/model").and_then(serde_json::Value::as_str).map(str::trim).filter(|model| !model.is_empty())?;
@@ -267,6 +274,26 @@ pub fn build(policy: &Policy, rows: &[AiEndpoint], register: &Register, upscale:
     if policy.allows_service(ServiceKind::MeshGen) {
         let answering = known(ServiceKind::MeshGen).any(|(_, known)| matches!(known, Known::Mesh));
         answer.mesh_gen = Some(if answering { mesh_engines() } else { MeshEngines::default() });
+    }
+    if policy.allows_service(ServiceKind::Dialogue) {
+        // Every answering row counts; the voices are the answering engines', each once, and the default is the first one's.
+        let mut dialogue = DialogueEngines { sample_rate: haru_server::SAMPLE_RATE, frame_samples: haru_server::FRAME_SAMPLES, ..Default::default() };
+        for (row, known) in known(ServiceKind::Dialogue) {
+            let Known::Dialogue { voices, default_voice } = known else {
+                continue;
+            };
+            dialogue.rows += 1;
+            dialogue.max_seconds = dialogue.max_seconds.max(row.session_seconds_limit());
+            for voice in voices {
+                if !dialogue.voices.contains(voice) {
+                    dialogue.voices.push(voice.clone());
+                }
+            }
+            if dialogue.default_voice.is_none() {
+                dialogue.default_voice = default_voice.clone();
+            }
+        }
+        answer.dialogue = Some(dialogue);
     }
     if policy.allows_service(ServiceKind::Clip) {
         // The first row that answered says; rows of one table are one model.

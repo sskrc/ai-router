@@ -106,6 +106,13 @@ max_image_side?: number,
  */
 max_duration?: number, 
 /**
+ * `haru-server` rows: the longest dialogue session, in seconds, that the
+ * router lets run (it sends `end` with `time_limit` at the limit). Absent =
+ * [`DEFAULT_MAX_SESSION_SECONDS`]. A row's `max_parallel` is how many
+ * sessions it takes at once.
+ */
+max_session_seconds?: number, 
+/**
  * `image-gen` and `music-gen` rows: which engine, version and licence
  * the row's server runs, in the admin's words (FLUX.2 [klein] 4B,
  * Apache-2.0). Shown beside the row and to the admin who assigns it;
@@ -147,9 +154,9 @@ label?: string,
  */
 members: Array<string>, };
 
-export type Family = "llm" | "ai-worker" | "whisper" | "tts" | "separation" | "image-gen" | "music-gen" | "yue2-turbo" | "embedding" | "tts-wrapper" | "triposr" | "hyperflow";
+export type Family = "llm" | "ai-worker" | "whisper" | "tts" | "separation" | "image-gen" | "music-gen" | "yue2-turbo" | "embedding" | "tts-wrapper" | "triposr" | "hyperflow" | "haru-server";
 
-export type RowField = "model" | "label" | "temperature" | "context_length" | "images" | "thinking" | "thinking_level" | "thinking_levels" | "thinking_wire" | "max_parallel" | "max_images" | "max_image_side" | "max_duration" | "license_note" | "allowed_models" | "router_mode";
+export type RowField = "model" | "label" | "temperature" | "context_length" | "images" | "thinking" | "thinking_level" | "thinking_levels" | "thinking_wire" | "max_parallel" | "max_images" | "max_image_side" | "max_duration" | "max_session_seconds" | "license_note" | "allowed_models" | "router_mode";
 
 export type ServiceTraits = { service: string, family: Family, 
 /**
@@ -189,7 +196,7 @@ thinking_levels: Array<ThinkingLevel>,
 url_example: string, model_example?: string, };
 
 /** The services an endpoint row may name (`deploy/ai-services.json`). */
-export const AI_ENDPOINT_SERVICES = ['ollama', 'openai', 'anthropic', 'strata', 'whisper', 'yomitoku', 'face', 'clip', 'kokoro', 'separator', 'image-gen', 'music-gen', 'yue2-turbo', 'tts-wrapper', 'triposr', 'hyperflow', 'embedding'] as const;
+export const AI_ENDPOINT_SERVICES = ['ollama', 'openai', 'anthropic', 'strata', 'whisper', 'yomitoku', 'face', 'clip', 'kokoro', 'separator', 'image-gen', 'music-gen', 'yue2-turbo', 'tts-wrapper', 'triposr', 'hyperflow', 'haru-server', 'embedding'] as const;
 
 export type AiServiceName = (typeof AI_ENDPOINT_SERVICES)[number];
 
@@ -458,6 +465,21 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     "fields": [
       "license_note",
       "max_duration"
+    ],
+    "can_pull": false,
+    "can_unload": true,
+    "default_group": "gpu1",
+    "thinking_wires": [],
+    "thinking_levels": [],
+    "url_example": ""
+  },
+  {
+    "service": "haru-server",
+    "family": "haru-server",
+    "fields": [
+      "license_note",
+      "max_parallel",
+      "max_session_seconds"
     ],
     "can_pull": false,
     "can_unload": true,

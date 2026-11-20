@@ -114,16 +114,19 @@ impl RouterClient {
         if response.status().is_success() {
             return Ok(response);
         }
-        let status = response.status().as_u16();
-        let retry_after_seconds = response
-            .headers()
-            .get(reqwest::header::RETRY_AFTER)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.trim().parse::<u64>().ok());
-        let body = read_capped(response, ERROR_BODY_MAX_BYTES).await.map(|body| body.bytes).unwrap_or_default();
-        Err(Error::Status { status, code: code_of(&body), retry_after_seconds })
+        Err(status_error(response).await)
     }
+}
 
+/// The router's error of an answer that was not a success: its status, its code and when to ask again.
+pub(crate) async fn status_error(response: Response) -> Error {
+    let status = response.status().as_u16();
+    let retry_after_seconds = response.headers().get(reqwest::header::RETRY_AFTER).and_then(|value| value.to_str().ok()).and_then(|value| value.trim().parse::<u64>().ok());
+    let body = read_capped(response, ERROR_BODY_MAX_BYTES).await.map(|body| body.bytes).unwrap_or_default();
+    Error::Status { status, code: code_of(&body), retry_after_seconds }
+}
+
+impl RouterClient {
     /// The answer's body read as `T`.
     pub(crate) async fn json<T: DeserializeOwned>(&self, response: Response) -> Result<T> {
         crate::body::read_json_as_capped(response, JSON_MAX_BYTES).await.map_err(Error::Unreadable)
@@ -144,7 +147,7 @@ impl RouterClient {
 /// What went wrong with the connection, without the address in it: the message
 /// goes to a screen or a log, and the router's URL is the operator's. The
 /// causes follow (`connection refused`, `timed out`).
-fn without_url(error: reqwest::Error) -> String {
+pub(crate) fn without_url(error: reqwest::Error) -> String {
     let error = error.without_url();
     let mut text = error.to_string();
     let mut cause = std::error::Error::source(&error);
