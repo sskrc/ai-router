@@ -3,8 +3,8 @@
 利用者の指示 (2026-11-20): 「AI-Router がファイルを保持することをやめる」「VOICEVOX と Whisper のストリーミング生成が端から端まで出来ているか確かめ、出来ていなければ実装する」「『モデル読み込み中』『順番待ち』の状態を出す。API が足りなければ AI-Router に足す。OpenAI 互換の Chat Completions API は維持する」。
 
 事実 (調査):
-- [ai-router-file-holding-2026-11-20.md](../../research/open/ai-router-file-holding-2026-11-20.md)
-- [streaming-audio-and-wait-status-2026-11-20.md](../../research/open/streaming-audio-and-wait-status-2026-11-20.md)
+- [ai-router-file-holding-2026-11-20.md](../../research/done/ai-router-file-holding-2026-11-20.md)
+- [streaming-audio-and-wait-status-2026-11-20.md](../../research/done/streaming-audio-and-wait-status-2026-11-20.md)
 
 呼び手の側 (RAG-System) の方針: RAG-System の `ai-chat-move-back-2026-11-20.md`。チャットは ai-chat から RAG-System に戻るので、AI-Router の呼び手は RAG-System だけになる (ai-chat は廃止)。
 

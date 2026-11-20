@@ -2,7 +2,7 @@
 
 利用者 (2026-11-20): 「AI-Router の管理 UI がとても使いづらいので、何がどうあれば使いやすいのかを考えて実装する」。
 
-事実: [admin-ui-usability-2026-11-20.md](../../research/open/admin-ui-usability-2026-11-20.md) (現行 `/ui/` とベータ `/beta/` の棚卸し・5 つの作業の手数・スクリーンショット)。前の作り直し: [admin-redesign-benchmark-multimodel-2026-11-16.md](../open/admin-redesign-benchmark-multimodel-2026-11-16.md) (U1〜U4。画面を作り直したが、主語と作業の流れは変わらなかった)。
+事実: [admin-ui-usability-2026-11-20.md](../../research/done/admin-ui-usability-2026-11-20.md) (現行 `/ui/` とベータ `/beta/` の棚卸し・5 つの作業の手数・スクリーンショット)。前の作り直し: [admin-redesign-benchmark-multimodel-2026-11-16.md](../open/admin-redesign-benchmark-multimodel-2026-11-16.md) (U1〜U4。画面を作り直したが、主語と作業の流れは変わらなかった)。
 
 ## 何が使いづらさの元か (事実からの判断)
 

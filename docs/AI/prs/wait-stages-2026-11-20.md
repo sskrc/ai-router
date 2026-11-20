@@ -1,6 +1,6 @@
 # W1: 待ちの状態を広げる (2026-11-20)
 
-方針: [router-holds-no-files-2026-11-20.md](../plan/done/router-holds-no-files-2026-11-20.md) 段 W1 (判断 J7、取り決め「待ちの出来事」)。事実: [streaming-audio-and-wait-status-2026-11-20.md](../research/open/streaming-audio-and-wait-status-2026-11-20.md) B1〜B3。
+方針: [router-holds-no-files-2026-11-20.md](../plan/done/router-holds-no-files-2026-11-20.md) 段 W1 (判断 J7、取り決め「待ちの出来事」)。事実: [streaming-audio-and-wait-status-2026-11-20.md](../research/done/streaming-audio-and-wait-status-2026-11-20.md) B1〜B3。
 
 ## 変えたこと
 
