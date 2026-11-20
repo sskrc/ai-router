@@ -111,6 +111,15 @@ async fn send(tx: &mut CallerTx, message: Message) -> Result<(), ()> {
     }
 }
 
+/// A send to the engine, given up after [`SEND_TIMEOUT`]: an engine that stops reading must not hold the
+/// session (and the row's slot and model) past its clocks and the caller's close.
+async fn send_backend(backend: &mut BackendSocket, message: BackendMessage) -> Result<(), ()> {
+    match tokio::time::timeout(SEND_TIMEOUT, backend.send(message)).await {
+        Ok(Ok(())) => Ok(()),
+        _ => Err(()),
+    }
+}
+
 /// What a refusal of the admission is told to the caller as: the wire's codes.
 fn told(error: &ApiError) -> (&'static str, &'static str) {
     match error.code() {
@@ -191,12 +200,16 @@ async fn serve(state: &AppState, token: &TokenRecord, model: Option<&str>, heade
     // 4. The engine's socket, the `start` as it came.
     let row = &call.row;
     let engine = HaruServer::for_row(state.serving.http.ai.clone(), row);
-    let opened = tokio::select! {
-        opened = engine.open_dialogue() => opened,
-        message = rx.next() => match caller_while_waiting(message) {
-            Some(closing) => return closing,
-            None => return Closing::Error("invalid", "a message came while the engine was being reached"),
-        },
+    let opening = engine.open_dialogue();
+    tokio::pin!(opening);
+    let opened = loop {
+        tokio::select! {
+            opened = &mut opening => break opened,
+            // Frames and pings the caller sends meanwhile are let go (as before `ready`); a close or a wrong message ends it.
+            message = rx.next() => if let Some(closing) = caller_while_waiting(message) {
+                return closing;
+            },
+        }
     };
     let mut backend = match opened {
         Ok(socket) => socket,
@@ -208,15 +221,15 @@ async fn serve(state: &AppState, token: &TokenRecord, model: Option<&str>, heade
             };
         }
     };
-    if backend.send(BackendMessage::Text(start)).await.is_err() {
+    if send_backend(&mut backend, BackendMessage::Text(start)).await.is_err() {
         return Closing::Error("engine_failed", "the dialogue engine went away");
     }
     let closing = relay(tx, rx, &mut backend, timing).await;
     // The engine is told how it ended, best effort, and the socket closed.
     if let Closing::End(reason) = &closing {
-        let _ = backend.send(BackendMessage::Text(Control::End { reason: *reason }.to_text())).await;
+        let _ = send_backend(&mut backend, BackendMessage::Text(Control::End { reason: *reason }.to_text())).await;
     }
-    let _ = backend.close(None).await;
+    let _ = tokio::time::timeout(SEND_TIMEOUT, backend.close(None)).await;
     closing
 }
 
@@ -265,13 +278,13 @@ async fn relay(tx: &mut CallerTx, rx: &mut CallerRx, backend: &mut BackendSocket
                     }
                     last_frame = Instant::now();
                     // Frames before `ready` are let go: the engine is not reading yet.
-                    if ready.is_some() && backend.send(BackendMessage::Binary(frame)).await.is_err() {
+                    if ready.is_some() && send_backend(backend, BackendMessage::Binary(frame)).await.is_err() {
                         return Closing::Error("engine_failed", "the dialogue engine went away");
                     }
                 }
                 Some(Ok(Message::Text(text))) => match serde_json::from_str::<Control>(&text) {
                     Ok(Control::End { .. }) => {
-                        let _ = backend.send(BackendMessage::Text(text)).await;
+                        let _ = send_backend(backend, BackendMessage::Text(text)).await;
                         return Closing::Quiet;
                     }
                     _ => return Closing::Error("invalid", "after start the caller sends frames and end"),

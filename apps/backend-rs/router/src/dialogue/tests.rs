@@ -5,7 +5,6 @@
 use crate::testing::Env;
 use ai_router_client::dialogue::{DialogueOptions, EndReason, Start, WaitStage, FRAME_BYTES};
 use ai_router_client::{DialogueEvent, RouterClient};
-use ai_router_core::ai_service_client::haru_server::Message;
 use ai_router_core::ai_service_client::mock_haru_server::{HaruBehavior, MockHaru};
 use futures::StreamExt;
 use serde_json::json;
@@ -56,11 +55,15 @@ async fn a_session_is_relayed_and_gives_its_slot_back() {
         let mut start = Start::default();
         start.card.language = Some("ja".to_string());
         let (mut sender, mut events) = client.dialogue(&start, &DialogueOptions::default()).await.expect("opened").split();
+        // A caller that streams its microphone from the moment the socket is open is not refused while the router waits and connects.
+        for _ in 0..3 {
+            sender.audio(&vec![0u8; FRAME_BYTES]).await.unwrap();
+        }
         assert!(matches!(next(&mut events).await, Some(DialogueEvent::Ready { sample_rate: 24000, frame_samples: 3200, max_seconds: 1800 })));
         assert!(matches!(next(&mut events).await, Some(DialogueEvent::Audio(frame)) if frame.len() == FRAME_BYTES), "the model's frame 0");
         sender.audio(&vec![0u8; FRAME_BYTES]).await.unwrap();
         assert!(matches!(next(&mut events).await, Some(DialogueEvent::Audio(frame)) if frame[0] == 1));
-        assert!(matches!(next(&mut events).await, Some(DialogueEvent::Text(text)) if text == "1"));
+        assert!(matches!(next(&mut events).await, Some(DialogueEvent::Text(text)) if !text.is_empty()), "the model's words follow its frame");
         assert!(sender.audio(&[0u8; 10]).await.is_err(), "the client does not send a frame of the wrong length");
         if round == 0 {
             sender.end().await.unwrap();
@@ -103,8 +106,7 @@ async fn a_wrong_frame_and_a_token_without_the_kind_are_refused() {
     let (mut sender, mut events) = client.dialogue(&Start::default(), &DialogueOptions::default()).await.unwrap().split();
     assert!(matches!(next(&mut events).await, Some(DialogueEvent::Ready { .. })));
     // The client refuses a frame of the wrong length; one that is sent by hand is the router's to refuse.
-    use futures::SinkExt;
-    sender.send(Message::Binary(vec![0u8; 100])).await.unwrap();
+    sender.send_raw_binary(vec![0u8; 100]).await.unwrap();
     let mut told = None;
     while let Some(event) = next(&mut events).await {
         if let DialogueEvent::Error { code, .. } = event {

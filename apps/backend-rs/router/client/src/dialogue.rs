@@ -28,7 +28,7 @@ use crate::error::{Error, Result};
 use crate::CallOptions;
 use bytes::Bytes;
 use futures_util::stream::{SplitSink, SplitStream};
-use futures_util::{Sink, SinkExt, Stream, StreamExt};
+use futures_util::{SinkExt, Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -273,13 +273,17 @@ impl DialogueSender {
         self.sink.close().await.map_err(|error| Error::Unreachable(error.to_string()))
     }
 
+    /// A binary message of any length, as it is: for the router's tests of what it does with a wrong frame.
+    #[doc(hidden)]
+    pub async fn send_raw_binary(&mut self, bytes: Vec<u8>) -> Result<()> {
+        self.send(Message::Binary(bytes)).await
+    }
+
     async fn send(&mut self, message: Message) -> Result<()> {
         self.sink.send(message).await.map_err(|error| Error::Unreachable(error.to_string()))
     }
 }
 
-/// A sender as a [`Sink`] of binary frames would be the natural fit, but every message needs a
-/// check of its length; so it is a method, and a caller that wants a sink wraps it.
 impl DialogueEvents {
     fn read(message: Message) -> Option<Result<Event>> {
         match message {
@@ -326,23 +330,6 @@ impl Stream for DialogueEvents {
                 }
             }
         }
-    }
-}
-
-impl Sink<Message> for DialogueSender {
-    type Error = Error;
-
-    fn poll_ready(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<()>> {
-        Pin::new(&mut self.sink).poll_ready(cx).map_err(|error| Error::Unreachable(error.to_string()))
-    }
-    fn start_send(mut self: Pin<&mut Self>, item: Message) -> Result<()> {
-        Pin::new(&mut self.sink).start_send(item).map_err(|error| Error::Unreachable(error.to_string()))
-    }
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<()>> {
-        Pin::new(&mut self.sink).poll_flush(cx).map_err(|error| Error::Unreachable(error.to_string()))
-    }
-    fn poll_close(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<()>> {
-        Pin::new(&mut self.sink).poll_close(cx).map_err(|error| Error::Unreachable(error.to_string()))
     }
 }
 

@@ -11,7 +11,7 @@
 - **`calls.rs`**: `engage_row_noting` は `engage_row_staged` (枠の `Waiting::Slot` と GPU の `Waiting::Gpu` を分けて聞く) の上の薄い包みにした (ジョブ・ベンチマークの呼び出しは変えていない)。`Call::engage_staged` を足した。
 - **`GET /v1/engines`**: `dialogue` (`rows`・`sample_rate`・`frame_samples`・`max_seconds`・`voices`・`default_voice`、`/health` から)。`capabilities` は系統の一覧が `ServiceKind::ALL` から出るので種類が増えるだけ。ベンチマークは `haru-server` を測らない (`HEAVY_SERVICES`・`not_measurable`)。
 - **`app` の方針** (`setup/lib/ai-services.sh` の `ai_router_app_policy`): `dialogue` を許す (`index` は許さない)。すでにあるトークンは `apply-config` で当て直すまで変わらない。
-- **クライアント** (`router/client/src/dialogue.rs`): `Control` (`start`・`wait`・`ready`・`text`・`error`・`end`)・`Start`/`Card`・`Event`・`WaitStage`・`EndReason`・定数 (`FRAME_BYTES` ほか)・`RouterClient::dialogue(&Start, &DialogueOptions) -> Result<Dialogue>`・`Dialogue::split() -> (DialogueSender, DialogueEvents)`。`DialogueEvents` は `Stream<Item = Result<Event>>`、`DialogueSender` は `audio`・`end`・`close` (と `Sink<Message>`)。`Engines::dialogue`。
+- **クライアント** (`router/client/src/dialogue.rs`): `Control` (`start`・`wait`・`ready`・`text`・`error`・`end`)・`Start`/`Card`・`Event`・`WaitStage`・`EndReason`・定数 (`FRAME_BYTES` ほか)・`RouterClient::dialogue(&Start, &DialogueOptions) -> Result<Dialogue>`・`Dialogue::split() -> (DialogueSender, DialogueEvents)`。`DialogueEvents` は `Stream<Item = Result<Event>>`、`DialogueSender` は `audio`・`end`・`close`。`Engines::dialogue`。
 - **管理画面**: 種類の表 (`haru-server`・音・`PhoneCall` のアイコン)・欄 `max_session_seconds`・方針の種類 `dialogue`・文言 (en/ja)・独自 API の系統の集合・ベンチマークの重い一覧。`apps/ai-types/src/aiSettings.generated.ts` は手で直した (`Family`・`RowField`・`AiEndpoint`・`AI_ENDPOINT_SERVICES`・`AI_SERVICE_TRAITS`)。
 - **文書**: `docs/backends/haru-server.md` (実装依頼のプロンプト・模擬サーバー・確かめ方・欄・出どころ。管理画面の文書にも出る)・`backends/README.md`・`ai-service-protocols.md`・`api/reference.md` の 3.16・`api/glossary.md`・`api/admin-api.md`・`ai-router.md`・`connect-apps.md`。
 
@@ -22,6 +22,12 @@
 - **知らないトークンは upgrade の前の HTTP 401** (認証の層。失敗を数える)。取り決めの `unauthorized` は、バックエンドの upgrade の 401 を呼び手が `engine_failed` で受ける形で、呼び手の側の「トークン」は `Error::is_invalid_token()`。
 - `MIN_SESSION_SECONDS` は 1 (試験で `time_limit` を 1 秒で確かめるため。運用者が 1 秒にする理由は無いが、害も無い)。
 - 呼び手の側の中継の背圧: 呼び手への送りは 10 秒で諦める (遅い呼び手が両方向を止め続けない)。
+
+- 中継の穴を 2 つ塞いだ (レビュー): (1) バックエンドを張っている間に呼び手の枠や ping が来ても切らない (捨てる。待ちの間と `ready` の前と同じ)、(2) バックエンドへの送り・閉じるには 10 秒の上限を付けた (読まなくなったバックエンドが、時計と呼び手の切断を止めて枠とモデルの利用を持ち続けない)。
+- `haru-server.md` の `HARU_API_KEY`・ポート 8200 は例で、取り決めには無い (`sskrc/haru-server` の実装に合わせて直す)。
+- `ready` の `max_seconds` はバックエンドのものがそのまま届く。行の上限の方が短いことがあるので、呼び手は `GET /v1/engines` の `dialogue.max_seconds` を見る。
+- text は `type` だけでなく型の形 (`stage`・`reason` の値を含む) で読むので、知らない値をバックエンドが送ると `invalid` で終わる。ルーターは ping に答えるが、自分からは送らない。
+- 管理画面は、ブラウザでは見ていない (vitest と tsc だけ)。
 
 ## 検証
 
