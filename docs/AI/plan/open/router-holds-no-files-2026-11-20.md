@@ -67,7 +67,7 @@ SSE の `event: ai_router_wait`、`data: {"stage":"slot"|"queue"|"loading","ahea
 | W1 | 待ちの出来事を `queue`・`loading` に広げ、2 回目以降のステップでも出す。ジョブの `progress.state` にも同じ `queued`/`loading`。試験 (ヘッダ無しの流れが変わらない・ヘッダありで 3 種が出る) | ✅ ([wait-stages-2026-11-20.md](../../prs/wait-stages-2026-11-20.md)) |
 | S1 | `ai-router-client` に `speech_stream`・`transcribe_stream`。`docs/backends/tts-wrapper.md` を今の動きに直す | ✅ ([audio-streaming-client-2026-11-20.md](../../prs/audio-streaming-client-2026-11-20.md)) |
 | D1 | `docs/` (API の文書・`ai-router.md`・quickstart) と管理画面の `/admin/docs` の文書を今の API に | ✅ ([docs-for-no-files-2026-11-20.md](../../prs/docs-for-no-files-2026-11-20.md)) |
-| R1 | Release v0.6.0 (`ai-router-release-v0-6-0-2026-11-15.md` の判断に沿う。束を 1 つのモデルにした `3d8cf62` も含む)。**利用者に知らせてから作る** | |
+| R1 | Release v0.6.0 (`ai-router-release-v0-6-0-2026-11-15.md` の判断に沿う。束を 1 つのモデルにした `3d8cf62` も含む)。**利用者に知らせてから作る** | ✅ ([release-v0-6-0-2026-11-20.md](../../prs/release-v0-6-0-2026-11-20.md)) |
 | R2 | RAG-System が v0.6.0 を取り込んだあとで ai-router-dev を入れ替える | |
 
 ## 見られないこと (✅ の条件にしない)

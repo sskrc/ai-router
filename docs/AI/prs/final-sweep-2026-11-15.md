@@ -17,7 +17,7 @@ RAG-System の側の同名の文書は触っていない。`imported-from-origin
 ## 新しく置いた plan (4 件)
 
 - [ai-router-remaining-2026-11-15.md](../plan/open/ai-router-remaining-2026-11-15.md): 実機で見られなかったこと (E7 の 6 項目・SDK・枠の順番・本物のエンジン)・環境の事実 (dev の Ollama に `gemma4:e4b` が無い・別の機械のエンジンの確認は計画から削除)・利用者にしかできないこと (管理トークン `dev-admin-20261115` の取り消し)。
-- [ai-router-release-v0-6-0-2026-11-15.md](../plan/open/ai-router-release-v0-6-0-2026-11-15.md): v0.5.0 のあとの 43 コミットを Release にするか。契約のクレートの型の差分はコメントだけ・`ai-types` の削除された型の使い手は呼び手に無い、という見込み (`rg` と差分だけ。取り込む側の `cargo check`・`tsc -b` は流していない)。切るには利用者の許可が要る。
+- [ai-router-release-v0-6-0-2026-11-15.md](../plan/done/ai-router-release-v0-6-0-2026-11-15.md): v0.5.0 のあとの 43 コミットを Release にするか。契約のクレートの型の差分はコメントだけ・`ai-types` の削除された型の使い手は呼び手に無い、という見込み (`rg` と差分だけ。取り込む側の `cargo check`・`tsc -b` は流していない)。切るには利用者の許可が要る。
 - [unit-start-stop-sigterm-2026-11-15.md](../plan/open/unit-start-stop-sigterm-2026-11-15.md): 起動直後の SIGTERM の残り 2 件 (`ExecStartPre` の `nft` は 9 行・`TimeoutStopSec=` の案)。
 - [yue2-music-backends-remaining-2026-11-15.md](../plan/open/yue2-music-backends-remaining-2026-11-15.md): 上の分けた残り。
 

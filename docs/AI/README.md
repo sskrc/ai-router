@@ -26,7 +26,7 @@ AI エージェントとの作業記録。運用規約はリポジトリ直下�
 | --- | --- |
 | [plan/open/chat-product-split-remaining-2026-11-15.md](plan/open/chat-product-split-remaining-2026-11-15.md) | チャットを分ける方針の残り。V1 (両方のプロダクトの安全の最終再点検。A3 の D-Bus の穴・RS5 の残り・パーサほか) だけ。**利用者の指示で自動では実行しない** (頼まれたら Opus で)。済んだ分は [plan/done/chat-product-split-2026-11-07.md](plan/done/chat-product-split-2026-11-07.md) |
 | [plan/open/ai-chat-split-prompts-2026-11-07.md](plan/open/ai-chat-split-prompts-2026-11-07.md) | 上の方針の段を子に渡すプロンプトの束。T-V1 が残っているので open |
-| [plan/open/ai-router-release-v0-6-0-2026-11-15.md](plan/open/ai-router-release-v0-6-0-2026-11-15.md) | v0.5.0 のあとの 43 コミットを Release にするか (RL1 は**利用者の許可**が要る)。呼び手への影響の見込みを書いた |
+| [plan/done/ai-router-release-v0-6-0-2026-11-15.md](plan/done/ai-router-release-v0-6-0-2026-11-15.md) | v0.5.0 のあとの 43 コミットを Release にするか (RL1 は**利用者の許可**が要る)。呼び手への影響の見込みを書いた |
 | [plan/open/unit-start-stop-sigterm-2026-11-15.md](plan/open/unit-start-stop-sigterm-2026-11-15.md) | 起動の直後の停止の残り 2 件 (`ExecStartPre` の `nft` が殺される・最初の数 ms の止めが 90 秒かかる)。優先度は低い |
 | [plan/open/ai-router-remaining-2026-11-15.md](plan/open/ai-router-remaining-2026-11-15.md) | 実機で見られなかったこと (RM1〜RM10)・環境の事実 (dev の Ollama に `gemma4:e4b` が無い)・利用者にしかできないこと (管理トークン `dev-admin-20261115` の取り消し) |
 | [plan/open/ai-router-rag-remnants-remaining-2026-11-15.md](plan/open/ai-router-rag-remnants-remaining-2026-11-15.md) | RAG-System の名残の残り (RN13 の各項目の今の状態) と、残してある死んだコード・名前の候補 (RN14)。済んだ分は [plan/done/ai-router-rag-remnants-2026-11-07.md](plan/done/ai-router-rag-remnants-2026-11-07.md)。元の調査 [research/open/rag-system-remnants-2026-11-07.md](research/open/rag-system-remnants-2026-11-07.md) も、この残りが済むまで open |

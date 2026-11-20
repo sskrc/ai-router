@@ -41,5 +41,5 @@ RN14 のうち、RAG-System の `ConfirmDialog`・`GrowiMarkdownPreview` の `va
 ## 決め (2026-11-15)
 
 - 名前を替える (⑦ 前半) と、運用者の環境の変数を切る。互換のコードは書かない・誰にも配布していない方針なので、切ってよいが、**実行する段は親が決める**。
-- 消すと呼び手の契約の型が変わるもの (RN14a) は、次の Release (v0.6.0。[ai-router-release-v0-6-0-2026-11-15.md](ai-router-release-v0-6-0-2026-11-15.md)) の前に決めると、呼び手の取り込みが 1 回で済む。
+- 消すと呼び手の契約の型が変わるもの (RN14a) は、次の Release (v0.6.0。[ai-router-release-v0-6-0-2026-11-15.md](../done/ai-router-release-v0-6-0-2026-11-15.md)) の前に決めると、呼び手の取り込みが 1 回で済む。
 
