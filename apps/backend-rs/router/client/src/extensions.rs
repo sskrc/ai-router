@@ -83,21 +83,55 @@ pub fn answered_row(headers: &HeaderMap) -> Option<String> {
     headers.get(ROW).and_then(|value| value.to_str().ok()).map(str::trim).filter(|row| !row.is_empty()).map(str::to_string)
 }
 
-/// A wait for a slot that AI-Router tells of ([`WAIT_EVENT`]).
+/// What a call waits for ([`Wait::stage`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WaitStage {
+    /// A slot of the row (the model's server takes so many calls at once).
+    #[default]
+    Slot,
+    /// The GPU group's turn: another model is in use on the device, or others are ahead for it.
+    Queue,
+    /// The model is being loaded (what was in its way is unloaded first).
+    Loading,
+}
+
+impl WaitStage {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WaitStage::Slot => "slot",
+            WaitStage::Queue => "queue",
+            WaitStage::Loading => "loading",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "slot" => Some(WaitStage::Slot),
+            "queue" => Some(WaitStage::Queue),
+            "loading" => Some(WaitStage::Loading),
+            _ => None,
+        }
+    }
+}
+
+/// A wait that AI-Router tells of ([`WAIT_EVENT`]): a slot, the GPU's turn, the model's loading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Wait {
-    /// How many calls get a slot first (`0`: this one is next).
+    /// What the call waits for.
+    pub stage: WaitStage,
+    /// How many calls go first (`0`: this one is next); 0 for a stage that says none (`loading`).
     pub ahead: u64,
-    /// The call has its slot: the answer comes next.
+    /// The wait of this stage is over.
     pub done: bool,
 }
 
 impl Wait {
     /// The wait an event of the stream tells of (its JSON:
-    /// `{"type": "ai_router_wait", "ahead": 2, "done": false}`); none for any
-    /// other event.
+    /// `{"type": "ai_router_wait", "stage": "queue", "ahead": 2, "done": false}`; an event with no `stage` is
+    /// the slot's); none for any other event.
     pub fn of(event: &Value) -> Option<Self> {
         (event.get("type").and_then(Value::as_str) == Some(WAIT_EVENT)).then(|| Self {
+            stage: event.get("stage").and_then(Value::as_str).and_then(WaitStage::parse).unwrap_or_default(),
             ahead: event.get("ahead").and_then(Value::as_u64).unwrap_or(0),
             done: event.get("done").and_then(Value::as_bool).unwrap_or(false),
         })
@@ -131,8 +165,10 @@ mod tests {
         headers.insert(ROW, HeaderValue::from_static(" "));
         assert_eq!(answered_row(&headers), None);
 
-        assert_eq!(Wait::of(&json!({"type": "ai_router_wait", "ahead": 2, "done": false})), Some(Wait { ahead: 2, done: false }));
-        assert_eq!(Wait::of(&json!({"type": "ai_router_wait", "ahead": 0, "done": true})), Some(Wait { ahead: 0, done: true }));
+        assert_eq!(Wait::of(&json!({"type": "ai_router_wait", "ahead": 2, "done": false})), Some(Wait { stage: WaitStage::Slot, ahead: 2, done: false }));
+        assert_eq!(Wait::of(&json!({"type": "ai_router_wait", "ahead": 0, "done": true})), Some(Wait { stage: WaitStage::Slot, ahead: 0, done: true }));
+        assert_eq!(Wait::of(&json!({"type": "ai_router_wait", "stage": "queue", "ahead": 1, "done": false})), Some(Wait { stage: WaitStage::Queue, ahead: 1, done: false }));
+        assert_eq!(Wait::of(&json!({"type": "ai_router_wait", "stage": "loading", "done": true})), Some(Wait { stage: WaitStage::Loading, ahead: 0, done: true }));
         assert_eq!(Wait::of(&json!({"type": "message_start", "message": {}})), None);
     }
 }

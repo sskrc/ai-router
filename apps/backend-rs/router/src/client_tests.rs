@@ -419,7 +419,7 @@ async fn a_search_is_asked_and_its_results_read() {
 /// (chat-product-split-l2a-2026-11-08.md, chat-product-split-l2c-2026-11-08.md).
 #[tokio::test]
 async fn the_extensions_are_asked_and_read_in_the_clients_spellings() {
-    use ai_router_client::extensions::{self, Extensions, Wait};
+    use ai_router_client::extensions::{self, Extensions, Wait, WaitStage};
     let (first, second, third) = (chat_server().await, chat_server().await, chat_server().await);
     let env = Env::configured(
         json!([
@@ -460,7 +460,7 @@ async fn the_extensions_are_asked_and_read_in_the_clients_spellings() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     drop(held);
     let text = waiting.await.unwrap().unwrap().text().await.unwrap();
-    let told: Vec<Wait> = text.lines().filter_map(|line| line.strip_prefix("data:")).filter_map(|data| serde_json::from_str::<Value>(data.trim()).ok()).filter_map(|event| Wait::of(&event)).collect();
-    assert_eq!((told.first(), told.last()), (Some(&Wait { ahead: 0, done: false }), Some(&Wait { ahead: 0, done: true })), "{text}");
+    let told: Vec<Wait> = text.lines().filter_map(|line| line.strip_prefix("data:")).filter_map(|data| serde_json::from_str::<Value>(data.trim()).ok()).filter_map(|event| Wait::of(&event)).filter(|wait| wait.stage == WaitStage::Slot).collect();
+    assert_eq!((told.first(), told.last()), (Some(&Wait { stage: WaitStage::Slot, ahead: 0, done: false }), Some(&Wait { stage: WaitStage::Slot, ahead: 0, done: true })), "{text}");
     assert!(text.contains(&format!("event: {}", extensions::WAIT_EVENT)), "{text}");
 }

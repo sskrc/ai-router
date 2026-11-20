@@ -142,6 +142,35 @@ async fn nothing_of_the_caller_is_left_when_the_requests_are_over() {
     assert!(!tables.iter().any(|name| name == "files" || name == "blobs" || name == "jobs"), "{tables:?}");
 }
 
+/// A job that waits for the GPU group is `queued` with how many are ahead, one whose model is being loaded is
+/// `loading`, and one at work is `running` (router-holds-no-files-2026-11-20.md W1).
+#[tokio::test]
+async fn a_job_tells_that_it_queues_and_that_it_loads() {
+    let r = rig().await;
+    let token = r.env.token("app", WIDE_FILES);
+    let sound = song();
+    // Another model of the machine's group (the separator's row is in `g1`) is in use.
+    let held = ai_router_core::gpu_group::use_key_in(r.env.state.serving.gpu, &ai_router_core::arbiter::models::ModelKey::new("g1", "other", "x"), ai_router_core::arbiter::gpu::LeaseClass::UserJob, Duration::from_secs(5)).await.unwrap();
+    let stream = r.env.job_stream(&token, separation(), Some(("song.wav", &sound))).await;
+    for _ in 0..1000 {
+        if r.env.state.serving.gpu.snapshot().iter().any(|group| group.model_waiting == 1) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(r.engine.requests("separate"), 0, "it waits for the device");
+    drop(held);
+    let answer = Env::finish(stream).await;
+    let job = answer.job();
+    assert!(job.is_done(), "{:?}", job.events());
+    let states: Vec<(String, Option<u64>)> = job.events().iter().filter(|event| event["type"] == "progress").map(|event| (event["state"].as_str().unwrap().to_string(), event["ahead"].as_u64())).collect();
+    assert!(states.contains(&("queued".to_string(), Some(0))), "told it queues, with nobody ahead: {states:?}");
+    let loading = states.iter().position(|(state, _)| state == "loading").unwrap_or_else(|| panic!("told it loads: {states:?}"));
+    let running = states.iter().position(|(state, _)| state == "running").expect("and then it runs");
+    assert!(loading < running, "{states:?}");
+    settled(&r).await;
+}
+
 /// The engine serves one job at a time: a second separation waits for the
 /// first and goes through, and the engine is never refused with a 409.
 #[tokio::test]

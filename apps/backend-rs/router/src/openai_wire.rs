@@ -270,8 +270,8 @@ impl StreamWriter for Stream {
     /// stream is `data:` lines that are each a chunk, and its SDKs read an
     /// event with a name or a `data:` of another shape as a chunk. A comment
     /// is passed over by every SSE reader.
-    fn wait(&mut self, ahead: usize, done: bool) -> Vec<String> {
-        vec![format!(": {WAIT_EVENT} {}\n\n", wait_data(ahead, done))]
+    fn wait(&mut self, stage: ai_router_client::extensions::WaitStage, ahead: Option<usize>, done: bool) -> Vec<String> {
+        vec![format!(": {WAIT_EVENT} {}\n\n", wait_data(stage, ahead, done))]
     }
 
     fn thinking(&mut self, text: &str) -> Vec<String> {

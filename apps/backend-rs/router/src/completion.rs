@@ -32,14 +32,15 @@ use crate::chat_request::{invalid, ChatRequest, Dialect, StreamWriter};
 use crate::limits::{Limits, Permit, Refused};
 use crate::models::{self, Target};
 use crate::policy::ServiceKind;
-use ai_router_client::extensions::{self, class_name, class_of};
+use ai_router_client::extensions::{self, class_name, class_of, WaitStage};
+use ai_router_core::arbiter::models::ModelWait;
 use crate::openai_wire;
 use crate::tokens::end_user_name;
 use crate::web_search;
 use crate::window_api::{refused as window_refused, window_class};
 use crate::windows::{Refusal, WindowConfig, WindowPermit, Windows};
 use ai_router_core::arbiter::gpu::GpuGroups;
-use ai_router_core::gpu_group::{use_llm_in, ModelHeld};
+use ai_router_core::gpu_group::{use_llm_noting, ModelHeld};
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -220,10 +221,16 @@ impl Serving {
     /// and nobody unloads it while it answers. Under a window (`windowed`),
     /// the window holds it.
     pub(crate) async fn take_model(&self, row: &LlmModel, class: LeaseClass, windowed: bool) -> Result<Option<ModelHeld>, ApiError> {
+        self.take_model_noting(row, class, windowed, |_| {}).await
+    }
+
+    /// [`Self::take_model`] that says how it waits: `on_wait` hears how many are ahead for the GPU group
+    /// (`ModelWait::Queued`) and when this call is the one that unloads what is in its way (`Loading`).
+    pub(crate) async fn take_model_noting(&self, row: &LlmModel, class: LeaseClass, windowed: bool, on_wait: impl FnMut(ai_router_core::arbiter::models::ModelWait) + Send) -> Result<Option<ModelHeld>, ApiError> {
         if windowed {
             return Ok(None);
         }
-        use_llm_in(self.gpu, row, class, self.model_wait).await.map(Some).map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_busy").retry_after(5))
+        use_llm_noting(self.gpu, row, class, self.model_wait, on_wait).await.map(Some).map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_busy").retry_after(5))
     }
 }
 
@@ -536,19 +543,17 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
             },
             None => Vec::new(),
         };
-        let mut first = true;
         loop {
             // The slot and the model are waited for here, so that a caller who
-            // asked is told of the wait in the stream (before anything else is
-            // sent: a later step's wait is not told); a caller who goes away
-            // while it waits leaves the queue.
+            // asked is told of each wait in the stream, in every step (a step after a search
+            // waits like the first: nothing of the reply is open between steps); a caller who
+            // goes away while it waits leaves the queue.
             let told = AtomicBool::new(false);
-            let tells = wait_events && first;
             let slot = tokio::select! {
                 slot = serving.take_slot(&task_row, caller.clone(), |ahead| {
-                    if tells {
+                    if wait_events {
                         told.store(true, Ordering::Relaxed);
-                        let _ = sender.try_send(Piece::Wait(ahead));
+                        let _ = sender.try_send(Piece::Wait { stage: WaitStage::Slot, ahead: Some(ahead) });
                     }
                 }) => slot,
                 _ = sender.closed() => return,
@@ -561,10 +566,30 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
                 }
             };
             if told.load(Ordering::Relaxed) {
-                let _ = sender.send(Piece::Waited).await;
+                let _ = sender.send(Piece::Waited(WaitStage::Slot)).await;
             }
+            // The GPU group's turn (`queue`), and the model's loading (`loading`): from the arbiter's table.
+            let (queued, loading) = (AtomicBool::new(false), AtomicBool::new(false));
             let model = tokio::select! {
-                model = serving.take_model(&task_row, class, windowed) => model,
+                model = serving.take_model_noting(&task_row, class, windowed, |wait| {
+                    if !wait_events {
+                        return;
+                    }
+                    match wait {
+                        ModelWait::Queued { ahead } => {
+                            queued.store(true, Ordering::Relaxed);
+                            let _ = sender.try_send(Piece::Wait { stage: WaitStage::Queue, ahead: Some(ahead) });
+                        }
+                        ModelWait::Loading => {
+                            // The turn came: the queue's wait is over, and what was in the way is unloaded.
+                            if queued.swap(false, Ordering::Relaxed) {
+                                let _ = sender.try_send(Piece::Waited(WaitStage::Queue));
+                            }
+                            loading.store(true, Ordering::Relaxed);
+                            let _ = sender.try_send(Piece::Wait { stage: WaitStage::Loading, ahead: None });
+                        }
+                    }
+                }) => model,
                 _ = sender.closed() => return,
             };
             let model = match model {
@@ -574,17 +599,32 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
                     return;
                 }
             };
+            if queued.load(Ordering::Relaxed) {
+                let _ = sender.send(Piece::Waited(WaitStage::Queue)).await;
+            }
+            // A model that was not loaded is loaded by this call: the caller is told, until the
+            // model says its first word.
+            let loading_open = Arc::new(AtomicBool::new(false));
+            if wait_events && (loading.load(Ordering::Relaxed) || model.as_ref().is_some_and(|held| held.is_fresh())) {
+                if !loading.load(Ordering::Relaxed) {
+                    let _ = sender.send(Piece::Wait { stage: WaitStage::Loading, ahead: None }).await;
+                }
+                loading_open.store(true, Ordering::Relaxed);
+            }
             for block in std::mem::take(&mut first_blocks) {
                 let _ = sender.send(Piece::Block(block)).await;
             }
-            first = false;
             let stop = {
                 let sender = sender.clone();
                 async move { sender.closed().await }
             };
-            let mut sink = Forward { sender: sender.clone() };
+            let mut sink = Forward { sender: sender.clone(), loading: loading_open.clone() };
             let (sent, sent_tools) = step_input(&mut messages, &mut tools, searching);
             let finished = client.chat(&serving.catalog, sent, sent_tools, true, &mut sink, stop).await;
+            // A step that said nothing (a tool call alone) is as loaded as one that did.
+            if loading_open.swap(false, Ordering::Relaxed) {
+                let _ = sender.send(Piece::Waited(WaitStage::Loading)).await;
+            }
             drop((slot, model));
             let reply = match finished {
                 Ok(reply) => reply,
@@ -647,8 +687,9 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
                 None => events.receiver.recv().await,
             };
             let out = match piece {
-                Some(Piece::Wait(ahead)) => events.writer.wait(ahead, false),
-                Some(Piece::Waited) => events.writer.wait(0, true),
+                Some(Piece::Wait { stage, ahead }) => events.writer.wait(stage, ahead, false),
+                // The slot's end says `ahead: 0` as it always has; the others say none.
+                Some(Piece::Waited(stage)) => events.writer.wait(stage, (stage == WaitStage::Slot).then_some(0), true),
                 Some(Piece::Content(text)) => events.writer.content(&text),
                 Some(Piece::Thinking(text)) => events.writer.thinking(&text),
                 Some(Piece::Step(reply)) => events.writer.step(&reply),
@@ -697,10 +738,10 @@ struct Held {
 
 /// A piece of a streamed reply, from the task that makes it to the response.
 enum Piece {
-    /// Still waiting for a slot, this many calls ahead (`X-AI-Wait-Events`).
-    Wait(usize),
-    /// The slot is given after a wait the caller was told of.
-    Waited,
+    /// Still waiting (`X-AI-Wait-Events`): for `stage`, this many calls ahead where that is said.
+    Wait { stage: WaitStage, ahead: Option<usize> },
+    /// The wait of `stage` is over, after a wait the caller was told of.
+    Waited(WaitStage),
     /// The slot or the model was not given.
     Refused(ApiError),
     Content(String),
@@ -739,18 +780,31 @@ fn after_search(client: LlmClient, options: &CallOptions) -> LlmClient {
 
 struct Forward {
     sender: mpsc::Sender<Piece>,
+    /// The caller was told the model loads: said over with the first thing the model says.
+    loading: Arc<AtomicBool>,
+}
+
+impl Forward {
+    async fn loaded(&self) {
+        if self.loading.swap(false, Ordering::Relaxed) {
+            let _ = self.sender.send(Piece::Waited(WaitStage::Loading)).await;
+        }
+    }
 }
 
 impl ReplySink for Forward {
     async fn content(&mut self, text: &str) {
+        self.loaded().await;
         let _ = self.sender.send(Piece::Content(text.to_string())).await;
     }
 
     async fn thinking(&mut self, text: &str) {
+        self.loaded().await;
         let _ = self.sender.send(Piece::Thinking(text.to_string())).await;
     }
 
     async fn prompt_read(&mut self, usage: ContextUsage) {
+        self.loaded().await;
         let _ = self.sender.send(Piece::Prompt(usage.prompt_tokens)).await;
     }
 }

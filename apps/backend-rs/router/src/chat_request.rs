@@ -252,12 +252,16 @@ pub fn usage_of(reply: &llm_wire::llm::AssistantReply) -> (u64, u64) {
 }
 
 /// What a request that asked for the wait (`X-AI-Wait-Events: 1`) is told
-/// while it waits for a slot of its row (chat-product-split-2026-11-07.md R3):
-/// the data of the event `ai_router_wait`, the same in both families.
-/// `ahead` is how many calls go before it (0: it is next); the last, `done`,
-/// says the slot is given and the row is being called.
-pub fn wait_data(ahead: usize, done: bool) -> Value {
-    serde_json::json!({"type": extensions::WAIT_EVENT, "ahead": ahead, "done": done})
+/// while it waits (chat-product-split-2026-11-07.md R3, router-holds-no-files-2026-11-20.md W1):
+/// the data of the event `ai_router_wait`, the same in both families. `stage` is what it waits
+/// for: `slot` of its row, `queue` of the GPU group, `loading` of the model. `ahead` is how many calls
+/// go before it (0: it is next; none for `loading`); `done` says the wait of that stage is over.
+pub fn wait_data(stage: extensions::WaitStage, ahead: Option<usize>, done: bool) -> Value {
+    let mut data = serde_json::json!({"type": extensions::WAIT_EVENT, "stage": stage.as_str(), "done": done});
+    if let Some(ahead) = ahead {
+        data["ahead"] = serde_json::json!(ahead);
+    }
+    data
 }
 
 /// What a streamed reply is written as: the pieces of a family's event
@@ -269,7 +273,7 @@ pub trait StreamWriter: Send {
     /// The request still waits for a slot of its row, `ahead` calls before it,
     /// or (`done`) no longer: [`wait_data`] in a form the family's clients pass
     /// over.
-    fn wait(&mut self, ahead: usize, done: bool) -> Vec<String>;
+    fn wait(&mut self, stage: extensions::WaitStage, ahead: Option<usize>, done: bool) -> Vec<String>;
     /// What the step read, when the row says it before the reply.
     fn prompt_read(&mut self, _tokens: u64) {}
     fn thinking(&mut self, text: &str) -> Vec<String>;

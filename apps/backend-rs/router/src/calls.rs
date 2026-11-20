@@ -35,7 +35,8 @@ use axum::response::Response;
 use ai_router_core::ai_services::{family_of, Family};
 use ai_router_core::arbiter::gpu::LeaseClass;
 use ai_router_core::config::AiEndpoint;
-use ai_router_core::gpu_group::{endpoint_key, row_takes_gpu, use_key_in, ModelHeld};
+use ai_router_core::arbiter::models::ModelWait;
+use ai_router_core::gpu_group::{endpoint_key, row_takes_gpu, use_key_noting, ModelHeld};
 use ai_router_core::llm_slots::{LlmSlot, Patience};
 use ai_router_core::row_choice::RowUse;
 use std::time::Duration;
@@ -81,6 +82,13 @@ pub struct Engaged {
     _slot: LlmSlot,
     _held: Option<ModelHeld>,
     _used: Option<RowUse>,
+}
+
+impl Engaged {
+    /// Whether the call's model was not loaded: its server loads it for this call.
+    pub fn model_is_fresh(&self) -> bool {
+        self._held.as_ref().is_some_and(ModelHeld::is_fresh)
+    }
 }
 
 /// The row a call names among `rows`, of the kind the token may use. By its id,
@@ -225,7 +233,14 @@ impl Call {
     /// on the group, up to `wait` each. A call under a window has its model
     /// held by the window.
     pub async fn engage(&self, state: &AppState, wait: Duration) -> Result<Engaged, ApiError> {
-        engage_row(state, &self.row, &self.owner, self.class, self.window.is_some(), wait).await
+        self.engage_noting(state, wait, |_| {}).await
+    }
+
+    /// [`Self::engage`] that says how it waits: `on_wait` hears how many are ahead for the row's slot
+    /// and for the GPU group (`ModelWait::Queued`) and when this call unloads what is in its way
+    /// (`Loading`), each when it changes (what a job tells as `queued` and `loading`).
+    pub async fn engage_noting(&self, state: &AppState, wait: Duration, on_wait: impl FnMut(ModelWait) + Send) -> Result<Engaged, ApiError> {
+        engage_row_noting(state, &self.row, &self.owner, self.class, self.window.is_some(), wait, on_wait).await
     }
 
     /// What the router says of how it served the call, in headers: the row and
@@ -251,13 +266,20 @@ impl Call {
 /// (`benchmark`) waits for in the same way, with no token to admit. `windowed`: a
 /// window holds the model.
 pub async fn engage_row(state: &AppState, row: &AiEndpoint, owner: &str, class: LeaseClass, windowed: bool, wait: Duration) -> Result<Engaged, ApiError> {
+    engage_row_noting(state, row, owner, class, windowed, wait, |_| {}).await
+}
+
+/// [`engage_row`] that says how it waits ([`Call::engage_noting`]).
+pub async fn engage_row_noting(state: &AppState, row: &AiEndpoint, owner: &str, class: LeaseClass, windowed: bool, wait: Duration, mut on_wait: impl FnMut(ModelWait) + Send) -> Result<Engaged, ApiError> {
     let serving = &state.serving;
     let busy = || ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_busy").retry_after(5);
     let slots = row.max_parallel.unwrap_or(1) as usize;
-    let slot = serving.engines.acquire_for(&queue_key(row), slots, owner, class, Patience::up_to(wait), |_| {}).await.map_err(|_| busy())?;
+    // The row's slot: said at once and when the place in the queue changes.
+    let patience = Patience { give_up_after: wait, notice_after: Duration::ZERO };
+    let slot = serving.engines.acquire_for(&queue_key(row), slots, owner, class, patience, |ahead| on_wait(ModelWait::Queued { ahead })).await.map_err(|_| busy())?;
     let used = row_takes_gpu(row).then(|| serving.choice.use_row(row));
     let held = match (windowed, row_takes_gpu(row)) {
-        (false, true) => Some(use_key_in(serving.gpu, &endpoint_key(row), class, wait).await.map_err(|_| busy())?),
+        (false, true) => Some(use_key_noting(serving.gpu, &endpoint_key(row), class, wait, &mut on_wait).await.map_err(|_| busy())?),
         _ => None,
     };
     Ok(Engaged { _slot: slot, _held: held, _used: used })

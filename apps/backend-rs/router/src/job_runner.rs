@@ -26,6 +26,7 @@ use crate::api::AppState;
 use crate::calls::Call;
 use crate::inputs::Input;
 use crate::jobs::Run;
+use ai_router_core::arbiter::models::ModelWait;
 use ai_router_core::ai_service_client::heavy::{audio_extension, separation_stem_max_bytes, IMAGE_OUTPUT_MAX_BYTES, MUSIC_OUTPUT_MAX_BYTES, SCORE_OUTPUT_MAX_BYTES};
 use ai_router_core::ai_service_client::music::{MusicAskWire, MusicEngine};
 use ai_router_core::ai_service_client::yue2_turbo::COVER_MAX_BYTES;
@@ -126,11 +127,22 @@ pub(crate) fn stage(run: &Run, progress: Option<f64>, stage: &str) {
 /// What a job made, and says: the files (in the work directory, removed when
 /// dropped) the answer streams, and the codes of how it went.
 pub(crate) async fn execute(state: &AppState, call: &Call, run: &Run, work: Work, cancel: &CancellationToken) -> Result<Done, Failure> {
+    // The slot, the GPU group's turn and the model's loading are told as `queued` and `loading`
+    // (router-holds-no-files-2026-11-20.md W1); a job that is given its turn is `running`.
+    let told = |wait: ModelWait| match wait {
+        ModelWait::Queued { ahead } => run.waiting("queued", Some(ahead)),
+        ModelWait::Loading => run.waiting("loading", None),
+    };
     let _turn = tokio::select! {
-        turn = call.engage(state, JOB_WAIT) => turn.map_err(|_| Failure::Code("model_busy"))?,
+        turn = call.engage_noting(state, JOB_WAIT, told) => turn.map_err(|_| Failure::Code("model_busy"))?,
         _ = cancel.cancelled() => return Err(Failure::Cancelled),
     };
-    stage(run, None, "starting");
+    // A model that was not loaded is loaded by the work that follows: `loading` until the work says its first stage.
+    if _turn.model_is_fresh() {
+        run.waiting("loading", None);
+    } else {
+        stage(run, None, "starting");
+    }
     match work {
         Work::Separation { input, options } => separate(state, call, run, &input, &options, cancel).await,
         Work::Music { ask } => compose(state, call, run, &ask, None, cancel).await,

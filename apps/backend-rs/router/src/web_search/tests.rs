@@ -1192,6 +1192,60 @@ async fn the_calls_of_a_step_cut_short_are_left_out() {
 /// holding no slot of the row: a caller that asked to hear of the wait for the
 /// slot is told of it before anything else, then gets the call's result, then
 /// the model's words.
+/// A step after a search waits for the row's slot like the first, and the caller that asked is told of it
+/// (router-holds-no-files-2026-11-20.md W1): the notice comes after the search's result, before the words.
+#[tokio::test]
+async fn the_wait_of_a_later_step_is_told_too() {
+    let searxng = searxng_finding("docs.example.org", &["a"]).await;
+    let gate = searxng.gate();
+    let model = Model::scripted(vec![searches("rust"), says("Here.")]);
+    let url = model.clone().start().await;
+    let search = search_at(&searxng.url);
+    let env = Env::configured(json!([{"service": "openai", "url": format!("{url}/v1"), "model": "m", "id": "row", "group": "g1"}]), move |serving| {
+        serving.search = search;
+        serving.slot_notice = Duration::from_millis(50);
+    });
+    let token = env.token("app", SEARCHING);
+    let table = crate::endpoints::load(&env.db).unwrap();
+    let row = ai_router_core::config::llm_models(&table).remove(0);
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/v1/messages")
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .header("x-ai-wait-events", "1")
+        .body(Body::from(asking(true, json!([declared()])).to_string()))
+        .unwrap();
+    let app = env.app.clone();
+    let running = tokio::spawn(async move {
+        let response = app.oneshot(request).await.unwrap();
+        String::from_utf8(axum::body::to_bytes(response.into_body(), 1 << 24).await.unwrap().to_vec()).unwrap()
+    });
+    // The first step has answered and its search is held: the slot is free, and another caller takes it.
+    let started = std::time::Instant::now();
+    while searched(&searxng) == 0 {
+        assert!(started.elapsed() < Duration::from_secs(10), "the request did not search");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let held = env.state.serving.slots.acquire(&row, "someone", Duration::from_secs(5)).await.unwrap();
+    gate.add_permits(10);
+    let started = std::time::Instant::now();
+    while env.state.serving.slots.waiting(&row) == 0 {
+        assert!(started.elapsed() < Duration::from_secs(10), "the second step did not wait");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    drop(held);
+    let text = running.await.unwrap();
+    let names: Vec<String> = events_of(&text).into_iter().map(|(name, data)| if name == "content_block_start" { data["content_block"]["type"].as_str().unwrap().to_string() } else { name }).collect();
+    let result = names.iter().position(|name| name == "web_search_tool_result").expect("the result");
+    let waits: Vec<usize> = names.iter().enumerate().filter(|(_, name)| *name == "ai_router_wait").map(|(index, _)| index).collect();
+    let words = names.iter().position(|name| name == "text").expect("the words");
+    // (The first step's cold model was told as `loading`, before the result.)
+    let later: Vec<&usize> = waits.iter().filter(|wait| **wait > result).collect();
+    assert!(later.len() >= 2 && later.iter().all(|wait| **wait < words), "told of the second step's wait, after the result and before the words: {names:?}");
+}
+
 #[tokio::test]
 async fn a_wait_is_told_before_the_result_of_a_call_left_over() {
     let searxng = searxng_finding("docs.example.org", &["a"]).await;

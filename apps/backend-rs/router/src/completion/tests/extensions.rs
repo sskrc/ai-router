@@ -473,8 +473,8 @@ async fn a_wait_is_told_in_the_stream_only_to_a_caller_that_asks() {
             assert_eq!((status, headers.get("x-ai-class").is_some()), (StatusCode::OK, true), "{dialect:?}: the class is said before the first byte");
             let notices = wait_notices(dialect, &body);
             if asks {
-                assert_eq!(notices.first(), Some(&json!({"type": "ai_router_wait", "ahead": 0, "done": false})), "{dialect:?}: {body}");
-                assert_eq!(notices.last(), Some(&json!({"type": "ai_router_wait", "ahead": 0, "done": true})), "{dialect:?}: {body}");
+                assert_eq!(notices.first(), Some(&json!({"type": "ai_router_wait", "stage": "slot", "ahead": 0, "done": false})), "{dialect:?}: {body}");
+                assert_eq!(notices.last(), Some(&json!({"type": "ai_router_wait", "stage": "slot", "ahead": 0, "done": true})), "{dialect:?}: {body}");
                 assert!(body.rfind("ai_router_wait").unwrap() < reply_starts_at(dialect, &body), "{dialect:?}: told before the reply: {body}");
             } else {
                 assert!(!body.contains("ai_router_wait"), "{dialect:?}: told without asking: {body}");
@@ -484,7 +484,7 @@ async fn a_wait_is_told_in_the_stream_only_to_a_caller_that_asks() {
         }
         assert_eq!(read[0], read[1], "{dialect:?}: an SDK reads the same stream whether the wait was told or not");
 
-        // Asked, but no wait: nothing to tell.
+        // Asked, but no wait and the model loaded: nothing to tell.
         let (status, _, body) = call(&env.app, &env.token, path_of(dialect), &[("x-ai-wait-events", "1")], request_in(dialect, "oa", true)).await;
         assert_eq!(status, StatusCode::OK);
         assert!(!body.contains("ai_router_wait"), "{dialect:?}: {body}");
@@ -521,7 +521,7 @@ async fn a_waiting_request_is_told_how_many_are_ahead() {
     let (status, _, body) = running.await.unwrap();
     ahead.await.unwrap();
     assert_eq!(status, StatusCode::OK);
-    let told: Vec<(u64, bool)> = wait_notices(Dialect::Anthropic, &body).iter().map(|notice| (notice["ahead"].as_u64().unwrap(), notice["done"].as_bool().unwrap())).collect();
+    let told: Vec<(u64, bool)> = wait_notices(Dialect::Anthropic, &body).iter().filter(|notice| notice["stage"] == "slot").map(|notice| (notice["ahead"].as_u64().unwrap(), notice["done"].as_bool().unwrap())).collect();
     assert_eq!(told, [(1, false), (0, false), (0, true)], "{body}");
 }
 
@@ -599,4 +599,65 @@ async fn a_request_without_the_headers_is_served_as_before() {
     assert_eq!(status, StatusCode::OK);
     let sent = fake.requests().last().unwrap().to_string();
     assert!(!sent.contains("alice") && !sent.contains("carol"), "the end user is not sent to the row's server: {sent}");
+}
+
+/// The wait for the GPU group (`queue`) and for the model to be loaded (`loading`) are told to a caller that
+/// asks, in both families, before the reply and each ended when it is over; a caller that does not ask is
+/// told nothing, and what an SDK reads of the stream is the same either way
+/// (router-holds-no-files-2026-11-20.md W1).
+#[tokio::test]
+async fn the_gpu_queue_and_the_loading_are_told_only_to_a_caller_that_asks() {
+    let upstream = openai_upstream(Fake::new()).await;
+    let rows = json!([row("openai", &upstream, "oa", "g1", json!({})), row("openai", &upstream, "ob", "g1", json!({"model": "qwen"}))]);
+    let env = env(rows, json!([]), WIDE);
+    let other = model_of(&env, "ob");
+    for dialect in [Dialect::OpenAi, Dialect::Anthropic] {
+        let mut read = Vec::new();
+        for asks in [false, true] {
+            // Another model of the group is in use: the request waits for the device, and then loads its own.
+            let held = ai_router_core::gpu_group::use_llm_in(env.state.serving.gpu, &other, LeaseClass::Interactive, Duration::from_secs(5)).await.unwrap();
+            let headers: &[(&str, &str)] = if asks { &[("x-ai-wait-events", "1")] } else { &[] };
+            let running = Ask::new(&env.token, path_of(dialect), headers, request_in(dialect, "oa", true)).spawn(&env.app);
+            until(|| env.state.serving.gpu.snapshot().iter().any(|group| group.model_waiting == 1)).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            drop(held);
+            let (status, _, body) = running.await.unwrap();
+            assert_eq!(status, StatusCode::OK, "{dialect:?}: {body}");
+            let notices = wait_notices(dialect, &body);
+            if asks {
+                let said = |stage: &str, done: bool, ahead: Option<u64>| {
+                    let mut data = json!({"type": "ai_router_wait", "stage": stage, "done": done});
+                    if let Some(ahead) = ahead {
+                        data["ahead"] = json!(ahead);
+                    }
+                    data
+                };
+                assert_eq!(notices, [said("queue", false, Some(0)), said("queue", true, None), said("loading", false, None), said("loading", true, None)], "{dialect:?}: {body}");
+                assert!(body.rfind("ai_router_wait").unwrap() < reply_starts_at(dialect, &body), "{dialect:?}: told before the reply");
+            } else {
+                assert!(!body.contains("ai_router_wait"), "{dialect:?}: told without asking: {body}");
+            }
+            assert_eq!(answer_of(dialect, true, &body), ("hello".to_string(), vec![("look".to_string(), json!({"x": 1}))]), "{dialect:?}");
+            read.push(as_the_sdks_read(dialect, &body));
+        }
+        assert_eq!(read[0], read[1], "{dialect:?}: an SDK reads the same stream whether the wait was told or not");
+    }
+}
+
+/// A model that is not loaded is told as `loading` even when nothing is ahead of it; one that is loaded, nothing.
+#[tokio::test]
+async fn a_model_that_is_not_loaded_is_told_as_loading() {
+    let env = env(json!([row("openai", &openai_upstream(Fake::new()).await, "oa", "g1", json!({}))]), json!([]), WIDE);
+    let (status, _, cold) = call(&env.app, &env.token, "/v1/chat/completions", &[("x-ai-wait-events", "1")], request_in(Dialect::OpenAi, "oa", true)).await;
+    assert_eq!(status, StatusCode::OK, "{cold}");
+    let notices = wait_notices(Dialect::OpenAi, &cold);
+    assert_eq!(notices, [json!({"type": "ai_router_wait", "stage": "loading", "done": false}), json!({"type": "ai_router_wait", "stage": "loading", "done": true})], "{cold}");
+    assert!(cold.rfind("ai_router_wait").unwrap() < reply_starts_at(Dialect::OpenAi, &cold), "told before the reply");
+    let (_, _, warm) = call(&env.app, &env.token, "/v1/chat/completions", &[("x-ai-wait-events", "1")], request_in(Dialect::OpenAi, "oa", true)).await;
+    assert!(!warm.contains("ai_router_wait"), "{warm}");
+    // The same stream without the header: no word of it.
+    let fresh = self::env(json!([row("openai", &openai_upstream(Fake::new()).await, "oa", "g1", json!({}))]), json!([]), WIDE);
+    let (_, _, plain) = call(&fresh.app, &fresh.token, "/v1/chat/completions", &[], request_in(Dialect::OpenAi, "oa", true)).await;
+    assert!(!plain.contains("ai_router_wait"), "{plain}");
+    assert_eq!(as_the_sdks_read(Dialect::OpenAi, &plain), as_the_sdks_read(Dialect::OpenAi, &cold), "an SDK reads the same stream with the loading told or not");
 }

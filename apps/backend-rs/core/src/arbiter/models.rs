@@ -187,8 +187,19 @@ struct Request<'a> {
     expires: Option<Instant>,
 }
 
+/// What a request that waits for a model is told of its wait ([`GpuGroups::use_model_noting`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelWait {
+    /// The group's other models (or requests ahead) hold it: this many requests are ahead in the queue.
+    Queued { ahead: usize },
+    /// The request is the one that makes room: the models in its way are being unloaded, and the model it
+    /// asks for is loaded after.
+    Loading,
+}
+
 enum Step {
-    Granted,
+    /// Granted; `fresh`: the model was not in the table (it is loaded for this use).
+    Granted { fresh: bool },
     /// This request unloads these models (they are marked as being unloaded).
     Evict(Vec<ModelKey>),
     Wait,
@@ -231,10 +242,11 @@ impl ModelGroup {
             Room::Busy => return Step::Wait,
         }
         let known = self.sizes.get(key).copied();
+        let fresh = !self.rows.contains_key(key);
         let row = self.rows.entry(key.clone()).or_insert_with(|| Row::new(now, known));
         row.last_used = now;
         row.uses.push(UseEntry { id: request.id.to_string(), class, holder: request.holder.map(str::to_string), expires: request.expires });
-        Step::Granted
+        Step::Granted { fresh }
     }
 
     /// What the size of a row is: what it was declared, or last seen.
@@ -411,18 +423,20 @@ impl ModelTable {
         holder: Option<&str>,
         lease: Option<Duration>,
         wait: Duration,
-    ) -> Option<String> {
+        noting: &mut (dyn FnMut(ModelWait) + Send),
+    ) -> Option<(String, bool)> {
         let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
         let id = self.id_of(seq);
         let _waiting = Waiting { table: self, group: key.group.clone(), seq };
         let deadline = Instant::now() + wait;
+        let mut told: Option<ModelWait> = None;
         loop {
             let notified = self.changed.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
             let now = Instant::now();
             let last = now >= deadline;
-            let (step, lapsed) = {
+            let (step, lapsed, waits) = {
                 let mut groups = self.groups.lock();
                 let group = groups.entry(key.group.clone()).or_default();
                 let lapsed = group.prune(now);
@@ -430,20 +444,32 @@ impl ModelTable {
                 let step = group.step(&request, now);
                 // Queued for as long as it waits (not on its last look: it leaves).
                 let stays = match step {
-                    Step::Granted => false,
+                    Step::Granted { .. } => false,
                     Step::Evict(_) => true,
                     Step::Wait => !last,
                 };
                 if stays && !group.waiting.iter().any(|waiter| waiter.seq == seq) {
                     group.waiting.push(Waiter { seq, class, key: key.clone() });
                 }
-                (step, lapsed)
+                let waits = match step {
+                    Step::Granted { .. } => None,
+                    Step::Evict(_) => Some(ModelWait::Loading),
+                    Step::Wait => Some(ModelWait::Queued { ahead: group.waiting.iter().filter(|other| other.seq != seq && (other.class, other.seq) < (class, seq)).count() }),
+                };
+                (step, lapsed, waits)
             };
+            // What the request is told changes only when its wait does.
+            if let Some(waits) = waits {
+                if told != Some(waits) {
+                    told = Some(waits);
+                    noting(waits);
+                }
+            }
             if lapsed {
                 self.changed.notify_waiters();
             }
             match step {
-                Step::Granted => return Some(id),
+                Step::Granted { fresh } => return Some((id, fresh)),
                 Step::Evict(keys) => {
                     self.evict(&key.group, keys).await;
                 }
@@ -749,15 +775,23 @@ impl GpuGroups {
     /// ask for a second model while holding a use of the first one: the
     /// second waits for the first to be given back.
     pub async fn use_model(&self, key: &ModelKey, class: LeaseClass, wait: Duration) -> Option<ModelUse<'_>> {
-        let id = self.models.acquire(key, class, None, None, wait).await?;
-        Some(ModelUse { groups: self, key: key.clone(), id })
+        self.use_model_noting(key, class, wait, |_| {}).await.map(|(used, _)| used)
+    }
+
+    /// [`Self::use_model`] that says how it waits: `on_wait` hears how many requests are ahead
+    /// (`ModelWait::Queued`) and again whenever that changes, and when this request is the one that unloads
+    /// what is in its way (`ModelWait::Loading`). With the use comes whether the model was not in the
+    /// group's table before it (its server loads it for this use).
+    pub async fn use_model_noting(&self, key: &ModelKey, class: LeaseClass, wait: Duration, mut on_wait: impl FnMut(ModelWait) + Send) -> Option<(ModelUse<'_>, bool)> {
+        let (id, fresh) = self.models.acquire(key, class, None, None, wait, &mut on_wait).await?;
+        Some((ModelUse { groups: self, key: key.clone(), id }, fresh))
     }
 
     /// A use of `key` for `holder` (a window): it lapses after
     /// `lease` without a renewal ([`Self::renew_model`]). The id to renew
     /// and give back with.
     pub async fn use_model_leased(&self, key: &ModelKey, class: LeaseClass, holder: &str, lease: Duration, wait: Duration) -> Option<String> {
-        self.models.acquire(key, class, Some(holder), Some(lease), wait).await
+        self.models.acquire(key, class, Some(holder), Some(lease), wait, &mut |_| {}).await.map(|(id, _)| id)
     }
 
     /// Extends the use `id` of `holder` by `lease`.
@@ -899,6 +933,33 @@ mod tests {
         assert_eq!(users(&gpu, "gemma4"), Some(0), "loaded, idle");
         assert!(gpu.use_model(&key("gemma4"), LeaseClass::Interactive, Duration::ZERO).await.is_some());
         assert!(recorder.evicted.lock().is_empty());
+    }
+
+    /// A request that waits is told how many are ahead of it, and again when that changes; one that
+    /// makes room is told it loads; and the use says whether the model was loaded for it.
+    #[tokio::test(start_paused = true)]
+    async fn a_request_that_waits_is_told_how_it_waits() {
+        let (gpu, recorder) = table();
+        let (first, fresh) = gpu.use_model_noting(&key("gemma4"), LeaseClass::Interactive, WAIT, |_| panic!("granted at once: nothing to tell")).await.unwrap();
+        assert!(fresh, "the model was not in the table");
+        let (again, fresh) = gpu.use_model_noting(&key("gemma4"), LeaseClass::Interactive, WAIT, |_| panic!("loaded: nothing to tell")).await.unwrap();
+        assert!(!fresh, "it was loaded already");
+        drop(again);
+        // Another model waits for the first, which is in use.
+        let told = Mutex::new(Vec::new());
+        let qwen = key("qwen");
+        let waiting = gpu.use_model_noting(&qwen, LeaseClass::Interactive, WAIT, |wait| told.lock().push(wait));
+        tokio::pin!(waiting);
+        tokio::select! {
+            _ = &mut waiting => panic!("it was granted while the other model was in use"),
+            _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+        }
+        assert_eq!(*told.lock(), [ModelWait::Queued { ahead: 0 }], "in the queue with nobody before it");
+        drop(first);
+        let (_, fresh) = waiting.await.unwrap();
+        assert!(fresh, "its model is loaded for it");
+        assert_eq!(*told.lock(), [ModelWait::Queued { ahead: 0 }, ModelWait::Loading], "it unloaded what was in its way");
+        assert_eq!(*recorder.evicted.lock(), ["gemma4"]);
     }
 
     /// Rule 2: a model with a user is not unloaded for another.

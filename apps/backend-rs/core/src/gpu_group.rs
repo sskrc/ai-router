@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::arbiter::gpu::{GpuGroups, LeaseClass};
-use crate::arbiter::models::{Evictor, ModelKey, ModelUse};
+use crate::arbiter::models::{Evictor, ModelKey, ModelUse, ModelWait};
 use crate::config::{AiEndpoint, LlmModel, RowReach};
 use llm_wire::llm::LlmHttp;
 
@@ -32,7 +32,18 @@ impl std::fmt::Display for ModelBusy {
 
 /// A use of a model, until dropped (a panic included). Nothing for a row that
 /// holds no local GPU (a hosted API): it has no model to keep loaded.
-pub struct ModelHeld(#[allow(dead_code)] Option<ModelUse<'static>>);
+pub struct ModelHeld {
+    _use: Option<ModelUse<'static>>,
+    /// The model was not loaded when the use was granted: its server loads it for this call.
+    fresh: bool,
+}
+
+impl ModelHeld {
+    /// Whether the model is loaded for this use (it was not in its group's table before).
+    pub fn is_fresh(&self) -> bool {
+        self.fresh
+    }
+}
 
 /// Whether a row's calls take a device of ours (or of an AI node of ours):
 /// a hosted API does not.
@@ -63,16 +74,26 @@ pub fn llm_key(row: &LlmModel) -> ModelKey {
 /// [`crate::arbiter::arbiter`], or a set a test makes), waiting up to `wait` in
 /// the group's queue ([`crate::arbiter::gpu::GpuGroups::use_model`]).
 pub async fn use_key_in(groups: &'static GpuGroups, key: &ModelKey, class: LeaseClass, wait: Duration) -> Result<ModelHeld, ModelBusy> {
-    groups.use_model(key, class, wait).await.map(|used| ModelHeld(Some(used))).ok_or(ModelBusy)
+    use_key_noting(groups, key, class, wait, |_| {}).await
+}
+
+/// [`use_key_in`] that says how it waits (`GpuGroups::use_model_noting`).
+pub async fn use_key_noting(groups: &'static GpuGroups, key: &ModelKey, class: LeaseClass, wait: Duration, on_wait: impl FnMut(ModelWait) + Send) -> Result<ModelHeld, ModelBusy> {
+    groups.use_model_noting(key, class, wait, on_wait).await.map(|(used, fresh)| ModelHeld { _use: Some(used), fresh }).ok_or(ModelBusy)
 }
 
 /// A use of the model of an LLM row in the groups `groups`, for the length of
 /// one call.
 pub async fn use_llm_in(groups: &'static GpuGroups, row: &LlmModel, class: LeaseClass, wait: Duration) -> Result<ModelHeld, ModelBusy> {
+    use_llm_noting(groups, row, class, wait, |_| {}).await
+}
+
+/// [`use_llm_in`] that says how it waits.
+pub async fn use_llm_noting(groups: &'static GpuGroups, row: &LlmModel, class: LeaseClass, wait: Duration, on_wait: impl FnMut(ModelWait) + Send) -> Result<ModelHeld, ModelBusy> {
     if !takes_gpu(&row.url) {
-        return Ok(ModelHeld(None));
+        return Ok(ModelHeld { _use: None, fresh: false });
     }
-    use_key_in(groups, &llm_key(row), class, wait).await
+    use_key_noting(groups, &llm_key(row), class, wait, on_wait).await
 }
 
 /// Ask one service endpoint (whisper, yomitoku, ...) to drop its model,
@@ -342,6 +363,6 @@ mod tests {
         let hosted = crate::config::llm_models(&[row("openai", "https://api.example.com/v1", "cloud", Some("gpt"))]).remove(0);
         let groups: &'static GpuGroups = Box::leak(Box::default());
         let held = use_llm_in(groups, &hosted, LeaseClass::Interactive, Duration::from_millis(10)).await.unwrap();
-        assert!(held.0.is_none(), "a hosted API holds no device of ours");
+        assert!(held._use.is_none(), "a hosted API holds no device of ours");
     }
 }

@@ -802,8 +802,8 @@ fn signature_of(reply: &AssistantReply) -> Option<String> {
 impl StreamWriter for Stream {
     /// An event of its own name: Anthropic's API may add event types, and its
     /// SDKs pass over a name they do not know.
-    fn wait(&mut self, ahead: usize, done: bool) -> Vec<String> {
-        vec![event(WAIT_EVENT, wait_data(ahead, done))]
+    fn wait(&mut self, stage: ai_router_client::extensions::WaitStage, ahead: Option<usize>, done: bool) -> Vec<String> {
+        vec![event(WAIT_EVENT, wait_data(stage, ahead, done))]
     }
 
     fn prompt_read(&mut self, tokens: u64) {
