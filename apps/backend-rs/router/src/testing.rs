@@ -51,6 +51,114 @@ impl Answer {
     pub fn header(&self, name: &str) -> Option<String> {
         self.headers.get(name).and_then(|value| value.to_str().ok()).map(str::to_string)
     }
+
+    /// The answer of `POST /v1/jobs` read as it ends: its parts, in order.
+    pub fn job(&self) -> JobAnswer {
+        let content_type = self.header("content-type").unwrap_or_default();
+        let boundary = content_type.split("boundary=").nth(1).unwrap_or_else(|| panic!("not a job's answer ({}): {}", self.status, self.text())).to_string();
+        JobAnswer::read(&boundary, &self.body)
+    }
+}
+
+/// One part of a job's answer: the headers (lower case) and the body.
+#[derive(Debug, Clone)]
+pub struct MixedPart {
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl MixedPart {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(field, _)| field == name).map(|(_, value)| value.as_str())
+    }
+
+    pub fn json(&self) -> Value {
+        serde_json::from_slice(&self.body).unwrap_or(Value::Null)
+    }
+}
+
+/// What a job's answer said, whole.
+#[derive(Debug)]
+pub struct JobAnswer {
+    pub parts: Vec<MixedPart>,
+}
+
+impl JobAnswer {
+    fn read(boundary: &str, body: &[u8]) -> Self {
+        let delimiter = format!("\r\n--{boundary}");
+        let text = [b"\r\n".as_slice(), body].concat();
+        let mut parts = Vec::new();
+        let mut at = 0;
+        while let Some(found) = find(&text[at..], delimiter.as_bytes()) {
+            let start = at + found + delimiter.len();
+            if text[start..].starts_with(b"--") {
+                break;
+            }
+            let rest = &text[start + 2..];
+            let head_end = find(rest, b"\r\n\r\n").expect("a part's head ends");
+            let headers = String::from_utf8_lossy(&rest[..head_end])
+                .split("\r\n")
+                .filter_map(|line| line.split_once(':'))
+                .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_string()))
+                .collect();
+            let body_start = head_end + 4;
+            let end = find(&rest[body_start..], delimiter.as_bytes()).expect("a part's body ends");
+            parts.push(MixedPart { headers, body: rest[body_start..body_start + end].to_vec() });
+            at = start + 2 + body_start + end;
+        }
+        Self { parts }
+    }
+
+    /// The events (the JSON parts), in order.
+    pub fn events(&self) -> Vec<Value> {
+        self.parts.iter().filter(|part| part.header("content-disposition").is_none()).map(MixedPart::json).collect()
+    }
+
+    /// The files the job made, in order.
+    pub fn files(&self) -> Vec<&MixedPart> {
+        self.parts.iter().filter(|part| part.header("content-disposition").is_some()).collect()
+    }
+
+    /// The names of the files.
+    pub fn names(&self) -> Vec<String> {
+        self.files().iter().map(|part| serde_json::from_str::<Value>(part.header("x-ai-output-meta").unwrap_or("{}")).unwrap_or_default()["name"].as_str().unwrap_or_default().to_string()).collect()
+    }
+
+    /// What the job came to, in the shape a caller of the old record read: `state` (`done`, `failed`, or `cut` when the
+    /// answer ended before either), `error.code`, the `outputs` (name, mime type, bytes) and the `warnings`.
+    pub fn record(&self) -> Value {
+        let last = self.last();
+        let state = match last["type"].as_str() {
+            Some("done") => "done",
+            Some("failed") => "failed",
+            _ => "cut",
+        };
+        let outputs: Vec<Value> = self.files().iter().map(|part| serde_json::from_str(part.header("x-ai-output-meta").unwrap_or("{}")).unwrap_or(Value::Null)).collect();
+        serde_json::json!({"state": state, "error": last.get("error").cloned().unwrap_or(Value::Null), "outputs": outputs, "warnings": self.warnings()})
+    }
+
+    /// The last event: `done` or `failed`.
+    pub fn last(&self) -> Value {
+        self.events().pop().unwrap_or(Value::Null)
+    }
+
+    pub fn is_done(&self) -> bool {
+        self.last()["type"] == "done"
+    }
+
+    /// The code the job failed with, if it failed.
+    pub fn failure(&self) -> Option<String> {
+        let last = self.last();
+        (last["type"] == "failed").then(|| last["error"]["code"].as_str().unwrap_or_default().to_string())
+    }
+
+    pub fn warnings(&self) -> Vec<String> {
+        self.last()["warnings"].as_array().map(|list| list.iter().filter_map(|code| code.as_str().map(str::to_string)).collect()).unwrap_or_default()
+    }
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|window| window == needle)
 }
 
 pub const WIDE_FILES: &str = r#"{"models": ["*"], "services": ["llm", "whisper", "tts", "image-gen", "video-gen", "mesh-gen", "ocr", "faces", "clip", "separation", "music", "upscale"], "max_class": "interactive", "concurrency": {"interactive": 50, "user_job": 50, "batch": 50}, "rate_per_minute": 100000, "files_bytes": 104857600, "files_ttl_seconds": 3600}"#;
@@ -170,6 +278,47 @@ impl Env {
         let answer = self.post_form(token, "/v1/files", &[], &[Part::File("file", name, bytes)]).await;
         assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
         answer.json()["id"].as_str().unwrap().to_string()
+    }
+
+    /// `POST /v1/jobs`: the `spec` and the one input file, if there is one. The answer is read to its end.
+    pub async fn job(&self, token: &str, spec: Value, input: Option<(&str, &[u8])>) -> Answer {
+        self.job_with(token, &[], spec, input).await
+    }
+
+    pub async fn job_with(&self, token: &str, headers: &[(&str, &str)], spec: Value, input: Option<(&str, &[u8])>) -> Answer {
+        let spec = spec.to_string();
+        let mut parts = vec![Part::Text("spec", &spec)];
+        if let Some((name, bytes)) = input {
+            parts.push(Part::File("input", name, bytes));
+        }
+        self.post_form(token, "/v1/jobs", headers, &parts).await
+    }
+
+    /// A job's answer that was handed back as it streams (`job_stream`), read to its end.
+    pub async fn finish(response: axum::response::Response) -> Answer {
+        let (parts, body) = response.into_parts();
+        Answer { status: parts.status, headers: parts.headers, body: axum::body::to_bytes(body, 1 << 28).await.unwrap().to_vec() }
+    }
+
+    /// `POST /v1/jobs` whose answer is handed back as it streams (the caller may drop it: the
+    /// caller going away).
+    pub async fn job_stream(&self, token: &str, spec: Value, input: Option<(&str, &[u8])>) -> axum::response::Response {
+        let boundary = "----airouter-test-boundary";
+        let mut body: Vec<u8> = format!("--{boundary}\r\nContent-Disposition: form-data; name=\"spec\"\r\n\r\n{spec}\r\n").into_bytes();
+        if let Some((name, bytes)) = input {
+            body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"input\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n").as_bytes());
+            body.extend_from_slice(bytes);
+            body.extend_from_slice(b"\r\n");
+        }
+        body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+        let request = Request::builder()
+            .method("POST")
+            .uri("/v1/jobs")
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+            .body(Body::from(body))
+            .unwrap();
+        self.app.clone().oneshot(request).await.unwrap()
     }
 }
 

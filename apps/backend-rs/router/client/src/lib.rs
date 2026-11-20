@@ -25,6 +25,7 @@ mod body;
 mod client;
 pub mod engines;
 mod error;
+mod mixed;
 pub mod extensions;
 pub mod files;
 pub mod jobs;

@@ -3,7 +3,7 @@
 //! the row in the table is a separator whose engine is made in the test, so that
 //! the machine's GPU group has another model to share with the upscaler.
 
-use crate::testing::{Answer, Env, WIDE_FILES};
+use crate::testing::{Env, JobAnswer, WIDE_FILES};
 use crate::upscale::tests::{color_type_of, picture, sides_of, Child, Fakes, Model};
 use axum::http::StatusCode;
 use ai_router_core::ai_service_client::mock::{wav_bytes, Behavior, MockEngine};
@@ -32,23 +32,15 @@ async fn plain() -> Rig {
     rig(Child::Picture { width: 8, height: 6, alpha: false }, Model::Enlarges).await
 }
 
-async fn start(r: &Rig, token: &str, body: Value) -> Answer {
-    r.env.post_json(token, "/v1/jobs", &[], body).await
+fn upscale(model: &str) -> Value {
+    json!({"kind": "upscale", "params": {"upscale_model": model}})
 }
 
-fn upscale(file: &str, model: &str) -> Value {
-    json!({"kind": "upscale", "input": {"file_id": file}, "params": {"upscale_model": model}})
-}
-
-async fn until(r: &Rig, token: &str, id: &str, states: &[&str]) -> Value {
-    for _ in 0..600 {
-        let job = r.env.get(token, &format!("/v1/jobs/{id}")).await.json();
-        if states.contains(&job["state"].as_str().unwrap_or_default()) {
-            return job;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    panic!("the job {id} never reached {states:?}");
+/// The job run to its end (a 200 whose parts say how it went).
+async fn run(r: &Rig, token: &str, spec: Value, name: &str, input: &[u8]) -> JobAnswer {
+    let answer = r.env.job(token, spec.clone(), Some((name, input))).await;
+    assert_eq!(answer.status, StatusCode::OK, "{spec}: {}", answer.text());
+    answer.job()
 }
 
 async fn model_started(r: &Rig, runs: usize) {
@@ -61,8 +53,7 @@ async fn model_started(r: &Rig, runs: usize) {
     panic!("the model never ran {runs} times");
 }
 
-/// The jobs that were deleted are over: `running` forgets a job as it is deleted, so the end of its task is seen
-/// in what it leaves (its work file).
+/// The jobs whose callers went away are over: the end of their tasks is seen in what they leave (the running count, the work files).
 async fn settled(r: &Rig) {
     for _ in 0..400 {
         if r.env.state.jobs.running() == 0 && temp_files(r) == 0 {
@@ -78,137 +69,113 @@ fn temp_files(r: &Rig) -> usize {
 }
 
 #[tokio::test]
-async fn a_picture_is_enlarged_into_a_file_of_the_token() {
+async fn a_picture_is_enlarged_and_comes_in_the_answer() {
     let r = plain().await;
     let token = r.env.token("app", WIDE_FILES);
-    let file = r.env.upload(&token, "photo.png", &picture(8, 6)).await;
-    let started = start(&r, &token, upscale(&file, X2)).await;
-    assert_eq!(started.status, StatusCode::ACCEPTED, "{}", started.text());
-    let job = started.json();
-    assert_eq!((job["kind"].as_str(), job["state"].as_str()), (Some("upscale"), Some("queued")));
-    let id = job["id"].as_str().unwrap();
-    let done = until(&r, &token, id, &["done", "failed"]).await;
-    assert_eq!(done["state"], "done", "{done}");
-    assert_eq!((done["progress"].as_f64(), done["warnings"].clone()), (Some(1.0), json!([])));
-    let outputs = done["outputs"].as_array().unwrap();
-    assert_eq!(outputs.len(), 1);
-    assert_eq!((outputs[0]["name"].as_str(), outputs[0]["mime_type"].as_str()), (Some("photo-x2.png"), Some("image/png")));
-    let content = r.env.get(&token, &format!("/v1/files/{}/content", outputs[0]["file_id"].as_str().unwrap())).await;
-    assert_eq!((content.status, content.header("content-type").as_deref()), (StatusCode::OK, Some("image/png")));
-    assert_eq!((sides_of(&content.body), content.body.len() as u64), ((16, 12), outputs[0]["bytes"].as_u64().unwrap()));
+    let answer = r.env.job(&token, upscale(X2), Some(("photo.png", &picture(8, 6)))).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
+    let job = answer.job();
+    assert!(job.is_done(), "{:?}", job.events());
+    assert_eq!(job.events()[0]["state"], "queued");
+    assert!(job.warnings().is_empty());
+    assert_eq!(job.names(), ["photo-x2.png"]);
+    let file = job.files()[0];
+    assert_eq!(file.header("content-type"), Some("image/png"));
+    let meta: Value = serde_json::from_str(file.header("x-ai-output-meta").unwrap()).unwrap();
+    assert_eq!((sides_of(&file.body), file.body.len() as u64), ((16, 12), meta["bytes"].as_u64().unwrap()));
     // The model was asked for the factor and the model name of the spec; and the picture was given to the child as a file.
     assert!(r.fakes.log("model.log")[0].contains(" -s 2 "), "{:?}", r.fakes.log("model.log"));
-    assert_eq!(temp_files(&r), 0, "nothing of the work stays on the disk");
-    // The job goes with what it made.
-    assert_eq!(r.env.delete(&token, &format!("/v1/jobs/{id}")).await.status, StatusCode::OK);
-    assert_eq!(r.env.get(&token, "/v1/files").await.json()["data"].as_array().unwrap().len(), 1, "the upload only");
+    settled(&r).await;
+}
+
+/// A name a caller gives that is not ASCII is a name in the answer's headers all the same: the quoted one
+/// has a stand-in, and the real one is in `filename*` and in the meta.
+#[tokio::test]
+async fn a_japanese_name_comes_back_in_headers_that_hold_it() {
+    let r = plain().await;
+    let token = r.env.token("app", WIDE_FILES);
+    let job = run(&r, &token, upscale(X2), "写真.png", &picture(8, 6)).await;
+    assert!(job.is_done(), "{:?}", job.events());
+    let file = job.files()[0];
+    let disposition = file.header("content-disposition").unwrap();
+    assert!(disposition.is_ascii() && disposition.contains("filename*=UTF-8''%E5%86%99%E7%9C%9F-x2.png"), "{disposition}");
+    assert!(file.header("x-ai-output-meta").unwrap().is_ascii());
+    assert_eq!(job.names(), ["写真-x2.png"]);
+    assert!(disposition.contains("filename=\"__-x2.png\""), "{disposition}");
 }
 
 #[tokio::test]
 async fn the_factor_is_the_models_and_the_default_model_is_the_first() {
     let r = plain().await;
     let token = r.env.token("app", WIDE_FILES);
-    let file = r.env.upload(&token, "photo.png", &picture(8, 6)).await;
-    let by_default = start(&r, &token, json!({"kind": "upscale", "input": {"file_id": file}, "model": "upscale"})).await;
-    assert_eq!(by_default.status, StatusCode::ACCEPTED, "{}", by_default.text());
-    let done = until(&r, &token, by_default.json()["id"].as_str().unwrap(), &["done", "failed"]).await;
-    assert_eq!(done["outputs"][0]["name"], "photo-x2.png", "the first model is the 2x one");
-    let four = start(&r, &token, upscale(&file, X4)).await;
-    let done = until(&r, &token, four.json()["id"].as_str().unwrap(), &["done", "failed"]).await;
-    assert_eq!(done["outputs"][0]["name"], "photo-x4.png");
-    let content = r.env.get(&token, &format!("/v1/files/{}/content", done["outputs"][0]["file_id"].as_str().unwrap())).await;
-    assert_eq!(sides_of(&content.body), (32, 24));
+    let by_default = run(&r, &token, json!({"kind": "upscale", "model": "upscale"}), "photo.png", &picture(8, 6)).await;
+    assert_eq!(by_default.names(), ["photo-x2.png"], "the first model is the 2x one");
+    let four = run(&r, &token, upscale(X4), "photo.png", &picture(8, 6)).await;
+    assert_eq!(four.names(), ["photo-x4.png"]);
+    assert_eq!(sides_of(&four.files()[0].body), (32, 24));
 }
 
 #[tokio::test]
 async fn an_alpha_goes_back_on_the_result_and_the_job_is_done() {
     let r = rig(Child::Picture { width: 8, height: 6, alpha: true }, Model::Enlarges).await;
     let token = r.env.token("app", WIDE_FILES);
-    let file = r.env.upload(&token, "sprite.png", &picture(8, 6)).await;
-    let id = start(&r, &token, upscale(&file, X2)).await.json()["id"].as_str().unwrap().to_string();
-    assert_eq!(until(&r, &token, &id, &["done", "failed"]).await["state"], "done");
+    assert!(run(&r, &token, upscale(X2), "sprite.png", &picture(8, 6)).await.is_done());
     assert_eq!(r.fakes.log("helper.log"), ["size", "prepare", "merge"], "the picture is looked at, prepared, and its alpha merged back");
-}
-
-/// The picture is the token's alone, and so is the job and what it made.
-#[tokio::test]
-async fn another_token_cannot_see_stop_read_or_use_a_job_of_a_picture() {
-    let r = plain().await;
-    let (mine, theirs) = (r.env.token("mine", WIDE_FILES), r.env.token("theirs", WIDE_FILES));
-    let file = r.env.upload(&mine, "photo.png", &picture(8, 6)).await;
-    let id = start(&r, &mine, upscale(&file, X2)).await.json()["id"].as_str().unwrap().to_string();
-    let done = until(&r, &mine, &id, &["done"]).await;
-    assert_eq!(r.env.get(&theirs, &format!("/v1/jobs/{id}")).await.code(), "job_not_found");
-    assert_eq!(r.env.delete(&theirs, &format!("/v1/jobs/{id}")).await.code(), "job_not_found");
-    assert_eq!(r.env.get(&theirs, "/v1/jobs").await.json()["data"], json!([]));
-    let made = done["outputs"][0]["file_id"].as_str().unwrap();
-    assert_eq!(r.env.get(&theirs, &format!("/v1/files/{made}/content")).await.code(), "file_not_found");
-    let stolen = start(&r, &theirs, upscale(&file, X2)).await;
-    assert_eq!((stolen.status, stolen.code().as_str()), (StatusCode::NOT_FOUND, "file_not_found"));
-    let from_the_result = start(&r, &theirs, upscale(made, X2)).await;
-    assert_eq!(from_the_result.code(), "file_not_found");
-    assert_eq!(r.fakes.log("helper.log").len(), 2, "the other token's requests reached no child");
 }
 
 #[tokio::test]
 async fn an_upscale_that_cannot_be_made_is_refused_with_a_code_before_it_waits() {
     let r = plain().await;
     let token = r.env.token("app", WIDE_FILES);
-    let picture_id = r.env.upload(&token, "photo.png", &picture(8, 6)).await;
-    let sound = r.env.upload(&token, "song.wav", &wav_bytes(24_000)).await;
-    let ask = |headers: &'static [(&'static str, &'static str)], body: Value| {
+    let (picture_in, sound) = (picture(8, 6), wav_bytes(24_000));
+    let ask = |headers: &'static [(&'static str, &'static str)], spec: Value, input: Option<(&'static str, Vec<u8>)>| {
         let (env, token) = (&r.env, token.clone());
-        async move { env.post_json(&token, "/v1/jobs", headers, body).await }
+        async move { env.job_with(&token, headers, spec, input.as_ref().map(|(name, bytes)| (*name, bytes.as_slice()))).await }
     };
-    for (headers, body, status, code) in [
-        (&[][..], json!({"kind": "upscale"}), 400, "input_missing"),
-        (&[], json!({"kind": "upscale", "input": {"file_id": sound}}), 415, "unsupported_media"),
-        (&[], json!({"kind": "upscale", "input": {"file_id": picture_id}, "model": "elsewhere"}), 404, "model_not_found"),
-        (&[], upscale(&picture_id, "xinntao/Nothing"), 400, "unknown_upscale_model"),
-        (&[], json!({"kind": "upscale", "input": {"file_id": picture_id}, "params": {"scale": 2}}), 400, "invalid_params"),
-        (&[], json!({"kind": "upscale", "input": {"file_id": picture_id}, "priority": "batch"}), 400, "batch_not_supported"),
-        (&[("x-ai-priority", "batch")], json!({"kind": "upscale", "input": {"file_id": picture_id}}), 400, "batch_not_supported"),
-        (&[("x-ai-window", "win_1")], json!({"kind": "upscale", "input": {"file_id": picture_id}}), 400, "window_not_supported"),
-        (&[], json!({"kind": "upscale", "input": {"file_id": picture_id}, "priority": "now"}), 400, "invalid_priority"),
+    let photo = Some(("photo.png", picture_in.clone()));
+    for (headers, spec, input, status, code) in [
+        (&[][..], json!({"kind": "upscale"}), None, 400, "input_missing"),
+        (&[], json!({"kind": "upscale"}), Some(("song.wav", sound.clone())), 415, "unsupported_media"),
+        (&[], json!({"kind": "upscale", "model": "elsewhere"}), photo.clone(), 404, "model_not_found"),
+        (&[], upscale("xinntao/Nothing"), photo.clone(), 400, "unknown_upscale_model"),
+        (&[], json!({"kind": "upscale", "params": {"scale": 2}}), photo.clone(), 400, "invalid_params"),
+        (&[], json!({"kind": "upscale", "priority": "batch"}), photo.clone(), 400, "batch_not_supported"),
+        (&[("x-ai-priority", "batch")], json!({"kind": "upscale"}), photo.clone(), 400, "batch_not_supported"),
+        (&[("x-ai-window", "win_1")], json!({"kind": "upscale"}), photo.clone(), 400, "window_not_supported"),
+        (&[], json!({"kind": "upscale", "priority": "now"}), photo.clone(), 400, "invalid_priority"),
     ] {
-        let answer = ask(headers, body.clone()).await;
-        assert_eq!((answer.status.as_u16(), answer.code().as_str()), (status, code), "{body}");
+        let answer = ask(headers, spec.clone(), input).await;
+        assert_eq!((answer.status.as_u16(), answer.code().as_str()), (status, code), "{spec}");
     }
     assert!(r.fakes.log("model.log").is_empty() && r.fakes.log("helper.log").is_empty(), "nothing was run for any of them");
     // The token's policy has to name the service.
     let without = r.env.token("without", r#"{"models": ["*"], "services": ["separation"], "files_bytes": 1000000}"#);
-    let own = r.env.upload(&without, "photo.png", &picture(8, 6)).await;
-    assert_eq!(start(&r, &without, upscale(&own, X2)).await.code(), "service_not_allowed");
+    assert_eq!(r.env.job(&without, upscale(X2), Some(("photo.png", &picture_in))).await.code(), "service_not_allowed");
     let bare = r.env.token("bare", r#"{"models": ["*"], "services": ["upscale"]}"#);
-    assert_eq!(start(&r, &bare, upscale(&own, X2)).await.code(), "files_not_allowed");
+    assert_eq!(r.env.job(&bare, upscale(X2), Some(("photo.png", &picture_in))).await.code(), "files_not_allowed");
 }
 
 #[tokio::test]
 async fn a_picture_that_is_too_large_or_not_one_is_a_400_and_a_machine_without_the_upscaler_a_503() {
     let large = rig(Child::Picture { width: 6000, height: 5000, alpha: false }, Model::Enlarges).await;
     let token = large.env.token("app", WIDE_FILES);
-    let file = large.env.upload(&token, "huge.png", &picture(8, 6)).await;
-    let refused = start(&large, &token, upscale(&file, X2)).await;
+    let refused = large.env.job(&token, upscale(X2), Some(("huge.png", &picture(8, 6)))).await;
     assert_eq!((refused.status, refused.code().as_str()), (StatusCode::BAD_REQUEST, "image_too_large"), "30 million pixels is past the 24 million");
     assert!(large.fakes.log("model.log").is_empty());
 
     let broken = rig(Child::Says("unreadable"), Model::Enlarges).await;
     let token = broken.env.token("app", WIDE_FILES);
-    let file = broken.env.upload(&token, "broken.png", &picture(8, 6)).await;
-    assert_eq!(start(&broken, &token, upscale(&file, X2)).await.code(), "unreadable_image");
+    assert_eq!(broken.env.job(&token, upscale(X2), Some(("broken.png", &picture(8, 6)))).await.code(), "unreadable_image");
     let failing = rig(Child::Says("failed"), Model::Enlarges).await;
     let token = failing.env.token("app", WIDE_FILES);
-    let file = failing.env.upload(&token, "a.png", &picture(8, 6)).await;
-    let answer = start(&failing, &token, upscale(&file, X2)).await;
+    let answer = failing.env.job(&token, upscale(X2), Some(("a.png", &picture(8, 6)))).await;
     assert_eq!((answer.status, answer.code().as_str()), (StatusCode::SERVICE_UNAVAILABLE, "model_down"), "a child that cannot run is the machine's, not the picture's");
 
     // No program on this machine: the answer is the one a row that is down gives, and nothing is queued.
     let bare = Env::new(json!([]));
     let token = bare.token("app", WIDE_FILES);
-    let file = bare.upload(&token, "photo.png", &picture(8, 6)).await;
-    let answer = bare.post_json(&token, "/v1/jobs", &[], upscale(&file, X2)).await;
+    let answer = bare.job(&token, upscale(X2), Some(("photo.png", &picture(8, 6)))).await;
     assert_eq!((answer.status, answer.code().as_str()), (StatusCode::SERVICE_UNAVAILABLE, "model_down"));
-    assert_eq!(bare.get(&token, "/v1/jobs").await.json()["data"], json!([]));
 }
 
 #[tokio::test]
@@ -216,44 +183,26 @@ async fn the_model_failing_or_lying_fails_the_job_without_its_words_and_keeps_no
     for (model, code) in [(Model::Breaks, "engine_failed"), (Model::MakesJunk, "engine_failed"), (Model::MakesTooMuch, "engine_failed")] {
         let r = rig(Child::Picture { width: 8, height: 6, alpha: false }, model).await;
         let token = r.env.token("app", WIDE_FILES);
-        let file = r.env.upload(&token, "photo.png", &picture(8, 6)).await;
-        let id = start(&r, &token, upscale(&file, X2)).await.json()["id"].as_str().unwrap().to_string();
-        let job = until(&r, &token, &id, &["done", "failed"]).await;
-        assert_eq!((job["state"].as_str(), job["error"]["code"].as_str()), (Some("failed"), Some(code)), "{job}");
-        assert!(!job.to_string().contains("invalid gpu device"));
-        assert_eq!(job["outputs"], json!([]));
-        assert_eq!(r.env.get(&token, "/v1/files").await.json()["data"].as_array().unwrap().len(), 1, "the upload only");
-        assert_eq!(temp_files(&r), 0);
+        let job = run(&r, &token, upscale(X2), "photo.png", &picture(8, 6)).await;
+        assert_eq!(job.failure().as_deref(), Some(code), "{:?}", job.events());
+        assert!(!format!("{:?}", job.events()).contains("invalid gpu device"));
+        assert!(job.files().is_empty());
+        settled(&r).await;
     }
 }
 
+/// The upscaler's slot is one: a second job waits for the first and is not refused; both end with their callers.
 #[tokio::test]
-async fn a_result_that_does_not_fit_the_room_fails_the_job_with_files_full() {
-    let r = plain().await;
-    let upload = picture(8, 6);
-    let token = r.env.token("small", &format!(r#"{{"models": ["*"], "services": ["upscale"], "files_bytes": {}, "files_ttl_seconds": 60}}"#, upload.len() + 10));
-    let file = r.env.upload(&token, "photo.png", &upload).await;
-    let id = start(&r, &token, upscale(&file, X4)).await.json()["id"].as_str().unwrap().to_string();
-    let job = until(&r, &token, &id, &["done", "failed"]).await;
-    assert_eq!((job["state"].as_str(), job["error"]["code"].as_str()), (Some("failed"), Some("files_full")), "{job}");
-    assert_eq!(temp_files(&r), 0);
-}
-
-/// The upscaler's slot is one: a second job waits for the first and is not refused.
-#[tokio::test]
-async fn a_second_upscale_waits_for_the_first_and_both_can_be_deleted() {
+async fn a_second_upscale_waits_for_the_first_and_both_end_with_their_callers() {
     let r = rig(Child::Picture { width: 8, height: 6, alpha: false }, Model::Hangs).await;
     let token = r.env.token("app", WIDE_FILES);
-    let file = r.env.upload(&token, "photo.png", &picture(8, 6)).await;
-    let first = start(&r, &token, upscale(&file, X2)).await.json()["id"].as_str().unwrap().to_string();
+    let first = r.env.job_stream(&token, upscale(X2), Some(("photo.png", &picture(8, 6)))).await;
     model_started(&r, 1).await;
-    let second = start(&r, &token, upscale(&file, X2)).await.json()["id"].as_str().unwrap().to_string();
+    let second = r.env.job_stream(&token, upscale(X2), Some(("photo.png", &picture(8, 6)))).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(r.fakes.log("model.log").len(), 1, "the model has the first only");
-    let waiting = r.env.get(&token, &format!("/v1/jobs/{second}")).await.json();
-    assert_eq!((waiting["state"].as_str(), waiting["stage"].as_str()), (Some("queued"), Some("queued")), "the second waits at the router");
-    // The first, deleted, gives its place, and the second takes it.
-    assert_eq!(r.env.delete(&token, &format!("/v1/jobs/{first}")).await.status, StatusCode::OK);
+    // The first, gone, gives its place, and the second takes it.
+    drop(first);
     for _ in 0..400 {
         if r.fakes.log("model.log").len() == 2 {
             break;
@@ -261,7 +210,7 @@ async fn a_second_upscale_waits_for_the_first_and_both_can_be_deleted() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     assert_eq!(r.fakes.log("model.log").len(), 2, "the second reached the model");
-    assert_eq!(r.env.delete(&token, &format!("/v1/jobs/{second}")).await.status, StatusCode::OK);
+    drop(second);
     settled(&r).await;
     for _ in 0..100 {
         if !r.fakes.model_alive() {
@@ -270,8 +219,6 @@ async fn a_second_upscale_waits_for_the_first_and_both_can_be_deleted() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     assert!(!r.fakes.model_alive(), "the model does not go on with the GPU for nobody");
-    assert_eq!(r.env.get(&token, "/v1/files").await.json()["data"].as_array().unwrap().len(), 1, "the upload only");
-    assert_eq!(temp_files(&r), 0);
 }
 
 /// A token's own places are counted for this job like for any: one running, a second is a 429.
@@ -279,22 +226,22 @@ async fn a_second_upscale_waits_for_the_first_and_both_can_be_deleted() {
 async fn an_upscale_counts_against_the_tokens_running_jobs() {
     let r = rig(Child::Picture { width: 8, height: 6, alpha: false }, Model::Hangs).await;
     let token = r.env.token("app", r#"{"models": ["*"], "services": ["upscale"], "concurrency": {"interactive": 1, "user_job": 1, "batch": 1}, "rate_per_minute": 1000, "files_bytes": 104857600, "files_ttl_seconds": 3600}"#);
-    let file = r.env.upload(&token, "photo.png", &picture(8, 6)).await;
-    let id = start(&r, &token, upscale(&file, X2)).await.json()["id"].as_str().unwrap().to_string();
-    let refused = start(&r, &token, upscale(&file, X2)).await;
+    let input = picture(8, 6);
+    let first = r.env.job_stream(&token, upscale(X2), Some(("photo.png", &input))).await;
+    let refused = r.env.job(&token, upscale(X2), Some(("photo.png", &input))).await;
     assert_eq!((refused.status, refused.code().as_str()), (StatusCode::TOO_MANY_REQUESTS, "too_many_running"));
-    r.env.delete(&token, &format!("/v1/jobs/{id}")).await;
-    // The job's task gives its place back when it has seen the cancel (the delete took it out of the running ones at once).
-    let mut again = start(&r, &token, upscale(&file, X2)).await;
+    drop(first);
+    // The job's task gives its place back when it has seen the caller go.
+    let mut again = r.env.job_stream(&token, upscale(X2), Some(("photo.png", &input))).await;
     for _ in 0..200 {
-        if again.status != StatusCode::TOO_MANY_REQUESTS {
+        if again.status() != StatusCode::TOO_MANY_REQUESTS {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
-        again = start(&r, &token, upscale(&file, X2)).await;
+        again = r.env.job_stream(&token, upscale(X2), Some(("photo.png", &input))).await;
     }
-    assert_eq!(again.status, StatusCode::ACCEPTED, "the place is free again: {}", again.text());
-    r.env.delete(&token, &format!("/v1/jobs/{}", again.json()["id"].as_str().unwrap())).await;
+    assert_eq!(again.status(), StatusCode::OK, "the place is free again");
+    drop(again);
     settled(&r).await;
 }
 
@@ -304,20 +251,23 @@ async fn an_upscale_counts_against_the_tokens_running_jobs() {
 async fn the_upscaler_is_a_use_of_the_group_and_another_model_waits_for_it() {
     let r = rig(Child::Picture { width: 8, height: 6, alpha: false }, Model::Hangs).await;
     let token = r.env.token("app", WIDE_FILES);
-    let file = r.env.upload(&token, "photo.png", &picture(8, 6)).await;
-    let song = r.env.upload(&token, "song.wav", &wav_bytes(24_000)).await;
-    let upscaling = start(&r, &token, upscale(&file, X2)).await.json()["id"].as_str().unwrap().to_string();
+    let (photo, sound) = (picture(8, 6), wav_bytes(24_000));
+    let upscaling = r.env.job_stream(&token, upscale(X2), Some(("photo.png", &photo))).await;
     model_started(&r, 1).await;
     let held = r.env.state.serving.gpu.snapshot();
     let group = held.iter().find(|group| group.group == "g1").expect("the group of the machine's service");
     assert_eq!(group.models.iter().map(|model| (model.service.as_str(), model.model.as_str(), model.users)).collect::<Vec<_>>(), [("upscaler", "", 1)], "a use of the model `upscaler` of the group the separator's row is in");
     // A separation on the same group waits behind it, and the engine is not asked.
-    let separating = start(&r, &token, json!({"kind": "separation", "input": {"file_id": song}, "model": "sep"})).await.json()["id"].as_str().unwrap().to_string();
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    let separating = r.env.job(&token, json!({"kind": "separation", "model": "sep"}), Some(("song.wav", &sound)));
+    tokio::pin!(separating);
+    tokio::select! {
+        _ = &mut separating => panic!("the separation ended while the upscaler was in use"),
+        _ = tokio::time::sleep(Duration::from_millis(400)) => {}
+    }
     assert_eq!(r.engine.requests("separate"), 0, "the separator's model does not go on the group while the upscaler is in use");
-    assert_eq!(r.env.get(&token, &format!("/v1/jobs/{separating}")).await.json()["state"], "queued");
-    r.env.delete(&token, &format!("/v1/jobs/{upscaling}")).await;
-    assert_eq!(until(&r, &token, &separating, &["done", "failed"]).await["state"], "done", "it goes on when the upscaler lets go");
+    drop(upscaling);
+    let answer = separating.await;
+    assert!(answer.job().is_done(), "it goes on when the upscaler lets go");
     assert_eq!(r.engine.requests("separate"), 1);
 }
 
@@ -344,15 +294,13 @@ async fn the_real_picture_child_through_the_router() {
     let env = Env::configured(json!([{"service": "separator", "url": engine.url, "id": "sep", "group": "g1"}]), move |serving| serving.upscale = upscaler);
     let r = Rig { env, engine, fakes };
     let token = r.env.token("app", WIDE_FILES);
-    let file = r.env.upload(&token, "photo.png", &picture(12, 9)).await;
-    let id = start(&r, &token, upscale(&file, X4)).await.json()["id"].as_str().unwrap().to_string();
-    let done = until(&r, &token, &id, &["done", "failed"]).await;
-    assert_eq!(done["state"], "done", "{done}");
-    let content = r.env.get(&token, &format!("/v1/files/{}/content", done["outputs"][0]["file_id"].as_str().unwrap())).await;
-    assert_eq!((sides_of(&content.body), color_type_of(&content.body)), ((48, 36), 2));
+    let done = run(&r, &token, upscale(X4), "photo.png", &picture(12, 9)).await;
+    assert!(done.is_done(), "{:?}", done.events());
+    let content = &done.files()[0].body;
+    assert_eq!((sides_of(content), color_type_of(content)), ((48, 36), 2));
     // And what is not a picture is a 400 from the real child at the door.
-    let junk = r.env.upload(&token, "junk.png", &[&picture(8, 6)[..24], &[0u8; 40]].concat()).await;
-    let refused = start(&r, &token, upscale(&junk, X2)).await;
+    let junk = [&picture(8, 6)[..24], &[0u8; 40]].concat();
+    let refused = r.env.job(&token, upscale(X2), Some(("junk.png", &junk))).await;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.text());
-    assert_eq!(temp_files(&r), 0);
+    settled(&r).await;
 }

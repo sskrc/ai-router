@@ -1,8 +1,8 @@
-//! A job deleted in the moment its engine takes it (ai-router-job-cancel-race-2026-11-01.md).
+//! A job whose caller goes away in the moment its engine takes it (ai-router-job-cancel-race-2026-11-01.md).
 //!
 //! The engine here answers behind a gate: the request reaches the real mock
 //! engine at once, so the engine has made its job, and the answer that carries
-//! the job's id is held until the test lets it through. The delete is made in
+//! the job's id is held until the test lets it through. The caller leaves in
 //! between, so the order is fixed by the test and not by how loaded the machine
 //! is. The engine's job has to go all the same.
 
@@ -106,14 +106,13 @@ async fn rig() -> Rig {
     Rig { env, engine, gate }
 }
 
-/// Deletes the job while the engine's answer is held, then lets the answer through, and waits for the router to be done with the job.
-async fn delete_while_the_answer_is_held(r: &Rig, token: &str, body: Value) {
-    let started = r.env.post_json(token, "/v1/jobs", &[], body).await;
-    assert_eq!(started.status, StatusCode::ACCEPTED, "{}", started.text());
-    let id = started.json()["id"].as_str().unwrap().to_string();
+/// The caller goes away while the engine's answer is held, then the answer is let through, and the router is waited for to be done with the job.
+async fn leave_while_the_answer_is_held(r: &Rig, token: &str, spec: Value, input: Option<(&str, &[u8])>) {
+    let stream = r.env.job_stream(token, spec, input).await;
+    assert_eq!(stream.status(), StatusCode::OK);
     r.gate.held().await;
     assert_eq!(r.engine.jobs(), 1, "the engine has the job, and the router has not heard its id");
-    assert_eq!(r.env.delete(token, &format!("/v1/jobs/{id}")).await.status, StatusCode::OK);
+    drop(stream);
     r.gate.open();
     // The job's task is over when it gives its place back; what it leaves on the engine is what is looked at.
     for _ in 0..400 {
@@ -124,15 +123,13 @@ async fn delete_while_the_answer_is_held(r: &Rig, token: &str, body: Value) {
     }
     assert_eq!(r.engine.jobs(), 0, "the engine's job was deleted, so it does not go on with the GPU for nobody");
     assert_eq!(r.env.state.jobs.running(), 0);
-    assert_eq!(r.env.get(token, &format!("/v1/jobs/{id}")).await.status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
 async fn a_separation_deleted_as_the_engine_takes_it_does_not_leave_the_engines_job() {
     let r = rig().await;
     let token = r.env.token("app", WIDE_FILES);
-    let file = r.env.upload(&token, "song.wav", &wav_bytes(24_000)).await;
-    delete_while_the_answer_is_held(&r, &token, json!({"kind": "separation", "input": {"file_id": file}, "model": "sep"})).await;
+    leave_while_the_answer_is_held(&r, &token, json!({"kind": "separation", "model": "sep"}), Some(("song.wav", &wav_bytes(24_000)))).await;
     assert_eq!(r.engine.requests("separate"), 1);
     assert!(std::fs::read_dir(r.env.state.files.root().join("tmp")).map(|entries| entries.count()).unwrap_or(0) == 0, "nothing of the work stays on the disk");
 }
@@ -141,7 +138,7 @@ async fn a_separation_deleted_as_the_engine_takes_it_does_not_leave_the_engines_
 async fn a_music_job_deleted_as_the_engine_takes_it_does_not_leave_the_engines_job() {
     let r = rig().await;
     let token = r.env.token("app", WIDE_FILES);
-    delete_while_the_answer_is_held(&r, &token, json!({"kind": "music", "model": "music", "params": {"tags": "pop", "lyrics": "la"}})).await;
+    leave_while_the_answer_is_held(&r, &token, json!({"kind": "music", "model": "music", "params": {"tags": "pop", "lyrics": "la"}}), None).await;
     assert_eq!(r.engine.requests("generate"), 1);
 }
 
@@ -156,15 +153,14 @@ async fn a_turbo_job_deleted_as_turbo_takes_it_does_not_leave_turbos_job() {
         turbo.hold_answers();
         let env = Env::new(json!([{"service": "yue2-turbo", "url": turbo.url, "id": "turbo", "group": "g3", "api_key": KEY}]));
         let token = env.token("app", WIDE_FILES);
-        let body = if covering {
-            let file = env.upload(&token, "song.wav", &wav_bytes(24_000)).await;
-            json!({"kind": "cover", "input": {"file_id": file}, "params": {"tags": "rock", "lyrics": "[verse]\nla"}})
+        let sound = wav_bytes(24_000);
+        let (spec, input) = if covering {
+            (json!({"kind": "cover", "params": {"tags": "rock", "lyrics": "[verse]\nla"}}), Some(("song.wav", sound.as_slice())))
         } else {
-            json!({"kind": "music", "model": "turbo", "params": {"tags": "pop", "lyrics": "[verse]\nla"}})
+            (json!({"kind": "music", "model": "turbo", "params": {"tags": "pop", "lyrics": "[verse]\nla"}}), None)
         };
-        let started = env.post_json(&token, "/v1/jobs", &[], body).await;
-        assert_eq!(started.status, StatusCode::ACCEPTED, "{}", started.text());
-        let id = started.json()["id"].as_str().unwrap().to_string();
+        let stream = env.job_stream(&token, spec, input).await;
+        assert_eq!(stream.status(), StatusCode::OK);
         for _ in 0..1200 {
             if turbo.held() >= 1 {
                 break;
@@ -172,7 +168,7 @@ async fn a_turbo_job_deleted_as_turbo_takes_it_does_not_leave_turbos_job() {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         assert_eq!(turbo.jobs(), 1, "Turbo has the job, and the router has not heard its id (covering: {covering})");
-        assert_eq!(env.delete(&token, &format!("/v1/jobs/{id}")).await.status, StatusCode::OK);
+        drop(stream);
         tokio::time::sleep(Duration::from_millis(100)).await;
         turbo.release();
         for _ in 0..400 {
@@ -183,6 +179,5 @@ async fn a_turbo_job_deleted_as_turbo_takes_it_does_not_leave_turbos_job() {
         }
         assert_eq!(turbo.cancelled_jobs(), 1, "the job Turbo made was stopped, so it does not go on with the GPU for nobody (covering: {covering})");
         assert_eq!(env.state.jobs.running(), 0);
-        assert_eq!(env.get(&token, &format!("/v1/jobs/{id}")).await.status, StatusCode::NOT_FOUND);
     }
 }

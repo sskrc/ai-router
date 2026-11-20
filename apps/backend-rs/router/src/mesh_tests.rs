@@ -8,7 +8,7 @@
 //! by `real_child_*` when it is built beside the test programs.
 
 use crate::config::UpscaleConfig;
-use crate::testing::{Answer, Env, WIDE_FILES};
+use crate::testing::{Answer, Env, JobAnswer, WIDE_FILES};
 use crate::upscale::Upscaler;
 use ai_router_core::ai_service_client::mock::png_bytes;
 use ai_router_core::ai_service_client::mock_triposr::{glb_bytes, obj_text, MockMesh, MockTriposr, TriposrBehavior};
@@ -109,29 +109,26 @@ async fn rig() -> Rig {
 }
 
 impl Rig {
-    async fn picture(&self) -> String {
-        self.env.upload(&self.token, "face.png", &png_bytes(64, 64)).await
+    fn picture(&self) -> Vec<u8> {
+        png_bytes(64, 64)
     }
 
-    async fn start(&self, picture: &str, params: Value) -> Answer {
-        self.env.post_json(&self.token, "/v1/jobs", &[], json!({"kind": "mesh", "input": {"file_id": picture}, "params": params})).await
+    async fn start(&self, picture: &[u8], params: Value) -> Answer {
+        self.env.job(&self.token, json!({"kind": "mesh", "params": params}), Some(("face.png", picture))).await
     }
 
-    async fn started(&self, picture: &str, params: Value) -> String {
-        let answer = self.start(picture, params).await;
-        assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.text());
-        answer.json()["id"].as_str().unwrap().to_string()
+    /// The job asked for, its answer still streaming; dropping it is the caller going away.
+    async fn started(&self, picture: &[u8], params: Value) -> axum::response::Response {
+        let response = self.env.job_stream(&self.token, json!({"kind": "mesh", "params": params}), Some(("face.png", picture))).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        response
     }
 
-    async fn over(&self, id: &str) -> Value {
-        for _ in 0..600 {
-            let job = self.env.get(&self.token, &format!("/v1/jobs/{id}")).await.json();
-            if matches!(job["state"].as_str(), Some("done" | "failed")) {
-                return job;
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-        panic!("the job {id} never ended");
+    /// The job read to its end, as its record (`JobAnswer::record`) and its files.
+    async fn over(&self, response: axum::response::Response) -> (Value, JobAnswer) {
+        let answer = Env::finish(response).await;
+        let job = answer.job();
+        (job.record(), job)
     }
 
     async fn until_started(&self, inferences: usize) {
@@ -156,9 +153,9 @@ impl Rig {
         panic!("a job is still running or left a file");
     }
 
-    async fn meshes(&self) -> usize {
-        let listed = self.env.get(&self.token, "/v1/files").await.json();
-        listed["data"].as_array().unwrap().iter().filter(|file| file["filename"].as_str().is_some_and(|name| name.starts_with("mesh.")) && file["kind"] == "model").count()
+    /// What the router holds of the callers' files: nothing.
+    fn held(&self) -> usize {
+        std::fs::read_dir(self.env.state.files.root()).map(|entries| entries.flatten().map(|entry| std::fs::read_dir(entry.path()).map(|inner| inner.count()).unwrap_or(1)).sum()).unwrap_or(0)
     }
 }
 
@@ -167,20 +164,18 @@ impl Rig {
 #[tokio::test]
 async fn a_mesh_is_made_from_the_childs_picture_and_kept_as_a_model_file() {
     let r = rig_with(Child::making(), Some("secret"), Some("secret")).await;
-    let picture = r.picture().await;
+    let picture = r.picture();
     for (params, name, mime, expected) in [
         (json!({"mc_resolution": 128, "remove_background": false, "foreground_ratio": 0.7}), "mesh.glb", "model/gltf-binary", glb_bytes()),
         (json!({"format": "obj"}), "mesh.obj", "model/obj", obj_text().into_bytes()),
     ] {
-        let id = r.started(&picture, params.clone()).await;
-        let done = r.over(&id).await;
+        let (done, answer) = r.over(r.started(&picture, params.clone()).await).await;
         assert_eq!(done["state"], "done", "{done}");
-        assert_eq!(done["kind"], "mesh");
         let outputs = done["outputs"].as_array().unwrap();
         assert_eq!(outputs.len(), 1);
         assert_eq!((outputs[0]["name"].as_str(), outputs[0]["mime_type"].as_str(), outputs[0]["bytes"].as_u64()), (Some(name), Some(mime), Some(expected.len() as u64)), "{done}");
-        let content = r.env.get(&r.token, &format!("/v1/files/{}/content", outputs[0]["file_id"].as_str().unwrap())).await;
-        assert_eq!((content.status, content.header("content-type").as_deref()), (StatusCode::OK, Some(mime)));
+        let content = answer.files()[0];
+        assert_eq!(content.header("content-type"), Some(mime));
         assert_eq!(content.body, expected);
         // What the engine was sent: the child's picture and its documented fields.
         let form = r.mock.last_form().unwrap();
@@ -208,9 +203,9 @@ async fn a_mesh_is_made_from_the_childs_picture_and_kept_as_a_model_file() {
 #[tokio::test]
 async fn a_mesh_that_fails_says_why_and_leaves_nothing() {
     let r = rig().await;
-    let picture = r.picture().await;
+    let picture = r.picture();
     r.mock.set(TriposrBehavior { mesh: MockMesh::OutOfMemory, ..TriposrBehavior::default() });
-    let job = r.over(&r.started(&picture, json!({"mc_resolution": 320})).await).await;
+    let (job, _) = r.over(r.started(&picture, json!({"mc_resolution": 320})).await).await;
     assert_eq!((job["state"].as_str(), job["error"]["code"].as_str(), job["outputs"].clone()), (Some("failed"), Some("out_of_memory"), json!([])), "{job}");
     assert_eq!(r.mock.requests("/generate"), 1, "not asked again at a lower resolution");
     for (mesh, params) in [
@@ -222,10 +217,10 @@ async fn a_mesh_that_fails_says_why_and_leaves_nothing() {
         (MockMesh::BadRequest, json!({})),
     ] {
         r.mock.set(TriposrBehavior { mesh: mesh.clone(), ..TriposrBehavior::default() });
-        let job = r.over(&r.started(&picture, params).await).await;
+        let (job, _) = r.over(r.started(&picture, params).await).await;
         assert_eq!((job["state"].as_str(), job["error"]["code"].as_str(), job["outputs"].clone()), (Some("failed"), Some("engine_failed"), json!([])), "{mesh:?}: {job}");
     }
-    assert_eq!(r.meshes().await, 0);
+    assert_eq!(r.held(), 0);
     r.settled().await;
 }
 
@@ -234,8 +229,8 @@ async fn a_mesh_that_fails_says_why_and_leaves_nothing() {
 #[tokio::test]
 async fn an_engine_that_refuses_the_row_is_a_failed_job() {
     let r = rig_with(Child::making(), Some("secret"), None).await;
-    let picture = r.picture().await;
-    let job = r.over(&r.started(&picture, json!({})).await).await;
+    let picture = r.picture();
+    let (job, _) = r.over(r.started(&picture, json!({})).await).await;
     assert_eq!((job["state"].as_str(), job["error"]["code"].as_str()), (Some("failed"), Some("engine_failed")), "{job}");
     assert_eq!(r.mock.started(), 0);
     r.settled().await;
@@ -246,15 +241,15 @@ async fn an_engine_that_refuses_the_row_is_a_failed_job() {
 #[tokio::test]
 async fn params_the_engine_cannot_take_are_refused_before_the_job_waits() {
     let r = rig().await;
-    let picture = r.picture().await;
+    let picture = r.picture();
     for params in [json!({"format": "stl"}), json!({"mc_resolution": 33333}), json!({"mc_resolution": 8}), json!({"foreground_ratio": 2}), json!({"remove_background": 1}), json!({"unknown": true})] {
         let refused = r.start(&picture, params.clone()).await;
         assert_eq!((refused.status, refused.code().as_str()), (StatusCode::BAD_REQUEST, "invalid_params"), "{params}");
     }
-    let named = r.env.post_json(&r.token, "/v1/jobs", &[], json!({"kind": "mesh", "input": {"file_id": picture}, "engine": "triposr"})).await;
+    let named = r.env.job(&r.token, json!({"kind": "mesh", "engine": "triposr"}), Some(("face.png", &picture))).await;
     assert_eq!((named.status, named.code().as_str()), (StatusCode::BAD_REQUEST, "invalid_engine"));
     assert_eq!((r.child.runs("copy"), r.mock.requests("/generate")), (0, 0));
-    assert_eq!(r.env.get(&r.token, "/v1/jobs").await.json()["data"], json!([]));
+    assert_eq!(r.held(), 0);
 }
 
 /// A machine without the child that reads pictures cannot make a mesh, and says so when it is asked.
@@ -264,8 +259,7 @@ async fn a_machine_without_the_child_cannot_make_a_mesh() {
     let upscaler = Upscaler::from_config(&UpscaleConfig { helper: Some(PathBuf::from("/nonexistent/ai_router_image")), ..Default::default() });
     let env = Env::configured(json!([{"service": "triposr", "url": mock.url, "id": "mesh", "group": "g1"}]), move |serving| serving.upscale = upscaler);
     let token = env.token("app", &wide());
-    let picture = env.upload(&token, "face.png", &png_bytes(64, 64)).await;
-    let refused = env.post_json(&token, "/v1/jobs", &[], json!({"kind": "mesh", "input": {"file_id": picture}})).await;
+    let refused = env.job(&token, json!({"kind": "mesh"}), Some(("face.png", &png_bytes(64, 64)))).await;
     assert_eq!((refused.status, refused.code().as_str()), (StatusCode::SERVICE_UNAVAILABLE, "model_down"));
     assert_eq!(mock.requests("/generate"), 0);
 }
@@ -280,11 +274,11 @@ async fn a_picture_the_child_cannot_read_is_refused_before_the_job_waits() {
         (Child::says("failed"), StatusCode::SERVICE_UNAVAILABLE, "model_down"),
     ] {
         let r = rig_with(child, None, None).await;
-        let picture = r.picture().await;
+        let picture = r.picture();
         let refused = r.start(&picture, json!({})).await;
         assert_eq!((refused.status, refused.code().as_str()), (status, code));
         assert_eq!((r.child.runs("copy"), r.mock.requests("/generate")), (0, 0), "{code}");
-        assert_eq!(r.env.get(&r.token, "/v1/jobs").await.json()["data"], json!([]), "{code}: no job was made");
+        assert_eq!(r.env.state.jobs.running(), 0, "{code}: no job was made");
     }
 }
 
@@ -293,8 +287,8 @@ async fn a_picture_the_child_cannot_read_is_refused_before_the_job_waits() {
 async fn a_copy_that_fails_is_the_jobs_failure_and_nothing_is_sent() {
     for (code, said) in [("unreadable", "unreadable_image"), ("too_large", "image_too_large"), ("failed", "conversion_failed")] {
         let r = rig_with(Child::copy_says(code), None, None).await;
-        let picture = r.picture().await;
-        let job = r.over(&r.started(&picture, json!({})).await).await;
+        let picture = r.picture();
+        let (job, _) = r.over(r.started(&picture, json!({})).await).await;
         assert_eq!((job["state"].as_str(), job["error"]["code"].as_str()), (Some("failed"), Some(said)), "{job}");
         assert_eq!(r.mock.requests("/generate"), 0, "{code}");
         r.settled().await;
@@ -308,7 +302,7 @@ async fn a_copy_that_fails_is_the_jobs_failure_and_nothing_is_sent() {
 async fn a_row_is_not_down_while_the_router_waits_for_its_engine() {
     let r = rig().await;
     r.mock.set(TriposrBehavior { hold: true, status_waits: true, ..TriposrBehavior::default() });
-    let picture = r.picture().await;
+    let picture = r.picture();
     let first = r.started(&picture, json!({})).await;
     r.until_started(1).await;
     // The round could not get an answer from it (its status waits): found down.
@@ -324,8 +318,8 @@ async fn a_row_is_not_down_while_the_router_waits_for_its_engine() {
     r.mock.release();
     r.until_started(2).await;
     r.mock.release();
-    for id in [first, second] {
-        assert_eq!(r.over(&id).await["state"], "done");
+    for stream in [first, second] {
+        assert_eq!(r.over(stream).await.0["state"], "done");
     }
     r.settled().await;
     assert_eq!(liveness.reach_of("triposr", &r.mock.url), crate::liveness::Reach::Down, "nothing is held any more");
@@ -333,51 +327,49 @@ async fn a_row_is_not_down_while_the_router_waits_for_its_engine() {
     assert_eq!((refused.status, refused.code().as_str()), (StatusCode::SERVICE_UNAVAILABLE, "model_down"));
 }
 
-/// A job that is deleted while the engine makes its mesh keeps its row until the engine's request is over:
+/// A job whose caller goes away while the engine makes its mesh keeps its row until the engine's request is over:
 /// the next job on the row is not sent to the engine on top of an inference that goes on.
 #[tokio::test]
-async fn a_deleted_job_keeps_the_engine_until_its_request_returns() {
+async fn a_job_whose_caller_left_keeps_the_engine_until_its_request_returns() {
     let r = rig().await;
     r.mock.set(TriposrBehavior { hold: true, ..TriposrBehavior::default() });
-    let picture = r.picture().await;
+    let picture = r.picture();
     let first = r.started(&picture, json!({})).await;
     r.until_started(1).await;
-    // The job and what it made go at once; the engine's inference does not stop.
-    let deleted = r.env.delete(&r.token, &format!("/v1/jobs/{first}")).await;
-    assert_eq!(deleted.json()["deleted"], true);
-    assert_eq!(r.env.get(&r.token, &format!("/v1/jobs/{first}")).await.status, StatusCode::NOT_FOUND);
+    // The caller goes; the engine's inference does not stop.
+    drop(first);
+    tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(r.mock.in_flight(), 1, "the engine goes on");
     let second = r.started(&picture, json!({})).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!((r.mock.requests("/generate"), r.mock.started(), r.mock.peak_in_flight()), (1, 1, 1), "the second job waits for the row, as the engine's lock would make it");
-    // The engine is free: its request returns, the first job ends with nothing kept, and the second is sent.
+    // The engine is free: its request returns, the first job ends with nothing sent, and the second is sent.
     r.mock.release();
     r.until_started(2).await;
     assert_eq!(r.mock.peak_in_flight(), 1, "never two inferences at once");
     r.mock.release();
-    let done = r.over(&second).await;
+    let (done, answer) = r.over(second).await;
     assert_eq!(done["state"], "done", "{done}");
-    assert_eq!(r.meshes().await, 1, "what the first made went with it");
+    assert_eq!(answer.files().len(), 1);
     r.settled().await;
 }
 
-/// A job deleted while it waits for its row has not asked the engine for anything.
+/// A job whose caller goes while it waits for its row has not asked the engine for anything.
 #[tokio::test]
-async fn a_job_deleted_before_the_engine_is_asked_sends_nothing() {
+async fn a_job_that_ended_before_the_engine_was_asked_sends_nothing() {
     let r = rig().await;
     r.mock.set(TriposrBehavior { hold: true, ..TriposrBehavior::default() });
-    let picture = r.picture().await;
+    let picture = r.picture();
     let first = r.started(&picture, json!({})).await;
     r.until_started(1).await;
     let second = r.started(&picture, json!({})).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(r.env.delete(&r.token, &format!("/v1/jobs/{second}")).await.json()["deleted"], true);
+    drop(second);
     r.mock.release();
-    let done = r.over(&first).await;
+    let (done, _) = r.over(first).await;
     assert_eq!(done["state"], "done", "{done}");
     tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!((r.mock.requests("/generate"), r.child.runs("copy")), (1, 1), "the deleted job reached neither the child nor the engine");
-    assert_eq!(r.meshes().await, 1);
+    assert_eq!((r.mock.requests("/generate"), r.child.runs("copy")), (1, 1), "the second job reached neither the child nor the engine");
     r.settled().await;
 }
 
@@ -394,18 +386,10 @@ async fn real_child_the_engine_is_sent_a_png_of_at_most_2048() {
     let upscaler = Upscaler::default();
     let env = Env::configured(json!([{"service": "triposr", "url": mock.url, "id": "mesh", "group": "g1"}]), move |serving| serving.upscale = upscaler);
     let token = env.token("app", &wide());
-    let picture = env.upload(&token, "big.png", &png_bytes(4096, 1024)).await;
-    let started = env.post_json(&token, "/v1/jobs", &[], json!({"kind": "mesh", "input": {"file_id": picture}})).await;
-    assert_eq!(started.status, StatusCode::ACCEPTED, "{}", started.text());
-    let id = started.json()["id"].as_str().unwrap().to_string();
-    for _ in 0..600 {
-        let job = env.get(&token, &format!("/v1/jobs/{id}")).await.json();
-        if matches!(job["state"].as_str(), Some("done" | "failed")) {
-            assert_eq!(job["state"], "done", "{job}");
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
+    let answer = env.job(&token, json!({"kind": "mesh"}), Some(("big.png", &png_bytes(4096, 1024)))).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
+    let job = answer.job().record();
+    assert_eq!(job["state"], "done", "{job}");
     let form = mock.last_form().expect("the engine was asked");
     assert_eq!(form.image_type, "image/png");
     assert_eq!(&form.image[..8], b"\x89PNG\r\n\x1a\n");

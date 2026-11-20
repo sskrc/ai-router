@@ -177,22 +177,14 @@ async fn a_separation_goes_to_a_row_that_has_the_model() {
     r.env.learn().await;
     r.env.found("separator", "http://127.0.0.1:9", Reach::Down);
     for (model, engine, other) in [("four-stems", &r.second_separator, &r.separator), ("two-stems", &r.separator, &r.second_separator)] {
-        let file = r.env.upload(&token, "song.wav", &wav_bytes(24_000)).await;
-        let started = r.env.post_json(&token, "/v1/jobs", &[], json!({"kind": "separation", "input": {"file_id": file}, "params": {"separation_model": model}})).await;
-        assert_eq!(started.status, StatusCode::ACCEPTED, "{}", started.text());
-        let id = started.json()["id"].as_str().unwrap().to_string();
-        for _ in 0..400 {
-            if r.env.get(&token, &format!("/v1/jobs/{id}")).await.json()["state"] == "done" {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        }
+        let started = r.env.job(&token, json!({"kind": "separation", "params": {"separation_model": model}}), Some(("song.wav", &wav_bytes(24_000)))).await;
+        assert_eq!(started.status, StatusCode::OK, "{}", started.text());
+        assert!(started.job().is_done(), "{}", started.text());
         assert_eq!(engine.last_body("separate").unwrap()["model"], model, "the row that has {model} did it");
         assert!(other.last_body("separate").is_none_or(|body| body["model"] != model));
     }
     // A model no row has is the engine's refusal, as before.
-    let file = r.env.upload(&token, "song.wav", &wav_bytes(24_000)).await;
-    let refused = r.env.post_json(&token, "/v1/jobs", &[], json!({"kind": "separation", "input": {"file_id": file}, "params": {"separation_model": "no-such"}})).await;
+    let refused = r.env.job(&token, json!({"kind": "separation", "params": {"separation_model": "no-such"}}), Some(("song.wav", &wav_bytes(24_000)))).await;
     assert_eq!((refused.status, refused.code().as_str()), (StatusCode::BAD_REQUEST, "unknown_separation_model"));
 }
 
@@ -203,24 +195,18 @@ async fn a_song_goes_to_the_family_named() {
     let r = rig().await;
     let token = r.env.token("app", WIDE_FILES);
     r.env.learn().await;
-    let turbo = r.env.post_json(&token, "/v1/jobs", &[], json!({"kind": "music", "engine": "yue2-turbo", "params": {"tags": "pop", "lyrics": "[verse]\nla la"}})).await;
-    assert_eq!(turbo.status, StatusCode::ACCEPTED, "{}", turbo.text());
-    let gen = r.env.post_json(&token, "/v1/jobs", &[], json!({"kind": "music", "engine": "music-gen", "params": {"tags": "pop", "lyrics": "[verse]\nla la"}})).await;
-    assert_eq!(gen.status, StatusCode::ACCEPTED, "{}", gen.text());
+    let turbo = r.env.job(&token, json!({"kind": "music", "engine": "yue2-turbo", "params": {"tags": "pop", "lyrics": "[verse]\nla la"}}), None).await;
+    assert_eq!(turbo.status, StatusCode::OK, "{}", turbo.text());
+    let gen = r.env.job(&token, json!({"kind": "music", "engine": "music-gen", "params": {"tags": "pop", "lyrics": "[verse]\nla la"}}), None).await;
+    assert_eq!(gen.status, StatusCode::OK, "{}", gen.text());
     for (engine, answer) in [("yue2-turbo", &turbo), ("music-gen", &gen)] {
-        let id = answer.json()["id"].as_str().unwrap().to_string();
-        for _ in 0..400 {
-            if r.env.get(&token, &format!("/v1/jobs/{id}")).await.json()["state"] == "done" {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        }
+        assert!(answer.job().is_done(), "{}", answer.text());
         let ran = if engine == "yue2-turbo" { r.turbo.requests("submit") > 0 } else { r.separator.last_body("generate").is_some() };
         assert!(ran, "{engine} made the song");
     }
-    let wrong = r.env.post_json(&token, "/v1/jobs", &[], json!({"kind": "music", "engine": "kokoro", "params": {"tags": "pop"}})).await;
+    let wrong = r.env.job(&token, json!({"kind": "music", "engine": "kokoro", "params": {"tags": "pop"}}), None).await;
     assert_eq!((wrong.status, wrong.code().as_str()), (StatusCode::BAD_REQUEST, "invalid_engine"));
-    let separation = r.env.post_json(&token, "/v1/jobs", &[], json!({"kind": "separation", "engine": "music-gen", "input": {"file_id": "file_x"}})).await;
+    let separation = r.env.job(&token, json!({"kind": "separation", "engine": "music-gen"}), Some(("song.wav", &wav_bytes(24_000)))).await;
     assert_eq!(separation.code(), "invalid_engine", "an engine is a song's family");
 }
 

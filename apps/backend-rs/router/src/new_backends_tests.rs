@@ -44,18 +44,21 @@ async fn rig() -> Rig {
 async fn the_new_jobs_are_admitted_by_their_input() {
     let r = rig().await;
     let token = r.env.token("app", &wide());
-    let picture = r.env.upload(&token, "face.png", &png_bytes(64, 64)).await;
-    let sound = r.env.upload(&token, "song.wav", &wav_bytes(2_000)).await;
-    let start = |body: Value| r.env.post_json(&token, "/v1/jobs", &[], body);
+    let (picture, sound) = (png_bytes(64, 64), wav_bytes(2_000));
+    let start = |spec: Value, input: &'static str, bytes: &[u8]| {
+        let bytes = bytes.to_vec();
+        let (env, token) = (&r.env, token.clone());
+        async move { env.job(&token, spec, if input.is_empty() { None } else { Some((input, bytes.as_slice())) }).await }
+    };
 
-    let missing = start(json!({"kind": "mesh"})).await;
+    let missing = start(json!({"kind": "mesh"}), "", &[]).await;
     assert_eq!((missing.status, missing.code().as_str()), (StatusCode::BAD_REQUEST, "input_missing"));
-    for body in [json!({"kind": "mesh", "input": {"file_id": sound}}), json!({"kind": "video", "input": {"file_id": sound}, "params": {"prompt": "a fox"}})] {
-        let wrong = start(body).await;
+    for spec in [json!({"kind": "mesh"}), json!({"kind": "video", "params": {"prompt": "a fox"}})] {
+        let wrong = start(spec, "song.wav", &sound).await;
         assert_eq!((wrong.status, wrong.code().as_str()), (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media"), "a sound is neither's input");
     }
     for kind in ["video", "mesh"] {
-        let named = start(json!({"kind": kind, "input": {"file_id": picture}, "engine": "music-gen"})).await;
+        let named = start(json!({"kind": kind, "engine": "music-gen"}), "face.png", &picture).await;
         assert_eq!((named.status, named.code().as_str()), (StatusCode::BAD_REQUEST, "invalid_engine"), "no family to name for {kind}");
     }
     assert_eq!(r.mesh.requests("/generate") + r.video.requests("create"), 0);
@@ -75,15 +78,14 @@ fn without_the_new_kinds() -> String {
 async fn a_job_of_a_new_kind_needs_the_kind_in_the_policy_and_a_row() {
     let r = rig().await;
     let narrow = r.env.token("old-app", &without_the_new_kinds());
-    let picture = r.env.upload(&narrow, "face.png", &png_bytes(64, 64)).await;
-    for body in [json!({"kind": "mesh", "input": {"file_id": picture}}), json!({"kind": "video", "params": {"prompt": "a fox"}})] {
-        let refused = r.env.post_json(&narrow, "/v1/jobs", &[], body).await;
+    let picture = png_bytes(64, 64);
+    for spec in [json!({"kind": "mesh"}), json!({"kind": "video", "params": {"prompt": "a fox"}})] {
+        let refused = r.env.job(&narrow, spec, Some(("face.png", &picture))).await;
         assert_eq!((refused.status, refused.code().as_str()), (StatusCode::FORBIDDEN, "service_not_allowed"));
     }
     let bare = Env::new(json!([{"service": "kokoro", "url": "http://127.0.0.1:9", "id": "v", "group": "g"}]));
     let token = bare.token("app", &wide());
-    let picture = bare.upload(&token, "face.png", &png_bytes(64, 64)).await;
-    let none = bare.post_json(&token, "/v1/jobs", &[], json!({"kind": "mesh", "input": {"file_id": picture}})).await;
+    let none = bare.job(&token, json!({"kind": "mesh"}), Some(("face.png", &png_bytes(64, 64)))).await;
     assert_eq!((none.status, none.code().as_str()), (StatusCode::NOT_FOUND, "model_not_found"));
 }
 

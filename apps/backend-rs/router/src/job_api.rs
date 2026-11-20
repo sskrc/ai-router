@@ -1,11 +1,14 @@
-//! `POST /v1/jobs`, `GET /v1/jobs`, `GET /v1/jobs/{id}` and `DELETE /v1/jobs/{id}`:
-//! the long work of the engines (ai-router-2026-11-01.md section 6).
+//! `POST /v1/jobs`: the long work of the engines, in one request
+//! (router-holds-no-files-2026-11-20.md J3, J4).
 //!
 //! ```text
-//! POST /v1/jobs {"kind": "separation", "input": {"file_id": "file_…"}, "model": "<row>",
-//!                "params": {"separation_model": "…", "stems": ["vocals"]}, "priority": "user_job"}
-//!   -> 202 {"id": "job_…", "object": "job", "kind", "state": "queued", "progress", "stage", "error",
-//!           "outputs": [{"file_id", "name", "mime_type", "bytes"}], "warnings": [], "created_at", "expires_at"}
+//! POST /v1/jobs   multipart/form-data
+//!   spec   (application/json) {"kind": "separation", "model": "<row>", "engine"?, "priority"?,
+//!                              "params": {"separation_model": "…", "stems": ["vocals"]}}
+//!   input  (a file, when the kind reads one)
+//!   -> 200 multipart/mixed, streamed until the job ends: `progress` and `heartbeat` events
+//!      (application/json parts), one part for each file the job made (the bytes, with
+//!      `X-AI-Output-Meta`), and a last `done` or `failed`.
 //! ```
 //!
 //! The kinds are `separation` (a sound into its stems), `music` (a song and its
@@ -14,34 +17,33 @@
 //! this machine and not a row of the table: `upscale`), `video` (a clip with its
 //! sound from a prompt and, if given, a first picture: a `hyperflow` row,
 //! `video_job`) and `mesh` (a 3D mesh from a picture: a `triposr` row,
-//! `mesh_job`). The input is a file the
-//! token kept (`file_id`): the job reads it from the store, makes what its engine
-//! takes from it, and keeps what the engine makes as files of the token's own
-//! (they are read with `GET /v1/files/{id}`). The job is the token's alone.
+//! `mesh_job`). The one input file is the part `input`, whatever the kind. The
+//! job reads it from the work directory, makes what its engine takes from it,
+//! and streams what the engine makes: nothing of the caller's is kept when the
+//! request is over, and a caller that goes away ends the job.
 //!
 //! What can be checked without waiting is checked when the job is asked for (a
-//! `400` with a code, the engine's own lists and abilities asked first); the
-//! job then waits for its engine's turn like any call, and says as it goes how
-//! far it is.
+//! `400` with a code, the engine's own lists and abilities asked first, before
+//! the answer begins); the job then waits for its engine's turn like any call,
+//! and says as it goes how far it is (`stream`).
 
 use crate::api::{ApiError, AppState, Principal};
 use crate::calls::{upstream_failed, Call, Wanted};
 use crate::chat_request::invalid;
 use crate::completion::requested_class;
 use crate::engine_info::Need;
-use crate::files::{owner_of, FileError};
-use crate::inputs::Input;
-use crate::job_runner::{self, Work};
-use crate::jobs::{self, Kind};
+use crate::files::FileError;
+use crate::inputs::{read_form, FormLimits, Input};
+use crate::job_runner::Work;
+use crate::jobs::Kind;
 use crate::{image_api, mesh_job, video_job};
 use crate::policy::ServiceKind;
 use crate::sniff::Kind as FileKind;
 use crate::upscale::ImageError;
-use axum::body::Bytes;
-use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
-use axum::{Extension, Json};
+use axum::extract::{Request, State};
+use axum::http::StatusCode;
+use axum::response::Response;
+use axum::Extension;
 use ai_router_core::ai_service_client::heavy::{JOB_OUTPUTS_MAX, MUSIC_LYRICS_MAX_CHARS, MUSIC_TAGS_MAX_CHARS, SCORE_MAX_CHARS};
 use ai_router_core::ai_service_client::music::{MusicAskWire, MusicEngine, MusicLength, MusicPlan};
 use ai_router_core::ai_service_client::{AiService, ImageRequest, SeparationOptions};
@@ -51,8 +53,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::time::Duration;
 
-/// The most jobs a list shows.
-const LIST_MAX: usize = 100;
+/// The most a job's `spec` part may be (a score of 64,000 characters, in any script, and the rest).
+const SPEC_MAX_BYTES: usize = 512 * 1024;
 /// How long the engine may take to answer what it can do.
 const ASK_TIMEOUT: Duration = Duration::from_secs(30);
 /// The most songs one YuE2-Turbo job makes (a pair).
@@ -60,10 +62,8 @@ const MUSIC_CANDIDATES_MAX: u8 = 2;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Request {
+struct Spec {
     kind: String,
-    #[serde(default)]
-    input: Option<InputRef>,
     #[serde(default)]
     model: Option<String>,
     /// The family of engine (`music-gen`, `yue2-turbo`) that makes a song or a
@@ -74,12 +74,6 @@ struct Request {
     params: Option<Value>,
     #[serde(default)]
     priority: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct InputRef {
-    file_id: String,
 }
 
 #[derive(Deserialize, Default)]
@@ -355,10 +349,15 @@ fn image_request(call: &Call, params: ImageParams) -> Result<ImageRequest, ApiEr
     image_api::request_for_limits(call.row.image_count_limit(), call.row.image_side_limit(), &ask)
 }
 
-pub async fn create(State(state): State<AppState>, Extension(principal): Extension<Principal>, headers: HeaderMap, body: Bytes) -> Result<Response, ApiError> {
+pub async fn create(State(state): State<AppState>, Extension(principal): Extension<Principal>, request: Request) -> Result<Response, ApiError> {
     let token = principal.0;
-    let request: Request = serde_json::from_slice(&body).map_err(|_| invalid("invalid_json"))?;
-    drop(body);
+    let headers = request.headers().clone();
+    // A token that may not ask for jobs is refused before anything of its body is read.
+    if token.policy.files_bytes == 0 {
+        return Err(FileError::NotAllowed.api());
+    }
+    let mut form = read_form(&state, &token.id, request, FormLimits { file_fields: &["input"], max_files: 1, max_total: state.files.config().max_file_bytes(), long_texts: &[("spec", SPEC_MAX_BYTES)] }).await?;
+    let request: Spec = serde_json::from_str(form.text("spec").ok_or_else(|| invalid("spec_missing"))?).map_err(|_| invalid("invalid_spec"))?;
     let kind = Kind::parse(request.kind.trim()).ok_or_else(|| invalid("invalid_kind"))?;
     // A cover is YuE2-Turbo's, or a music-gen engine's when the caller names that family; a song by the family the caller names, or any.
     let engine = request.engine.as_deref().map(|name| serde_json::from_value::<Family>(Value::String(name.trim().to_string())).map_err(|_| invalid("invalid_engine"))).transpose()?;
@@ -372,10 +371,6 @@ pub async fn create(State(state): State<AppState>, Extension(principal): Extensi
     if !token.policy.allows_service(service_of(kind)) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "service_not_allowed"));
     }
-    // What a job makes is kept as files: a token with no room for files has no jobs.
-    if token.policy.files_bytes == 0 {
-        return Err(FileError::NotAllowed.api());
-    }
     // The upscaler is a program of this machine: no row to name, and not there on a machine without it.
     if kind == Kind::Upscale {
         if request.model.as_deref().map(str::trim).is_some_and(|model| !model.is_empty() && model != crate::upscale::ROW_ID) {
@@ -385,9 +380,10 @@ pub async fn create(State(state): State<AppState>, Extension(principal): Extensi
             return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_down"));
         }
     }
-    let input = match (input_rule(kind), request.input) {
-        (InputRule::Needs(kinds) | InputRule::May(kinds), Some(reference)) => {
-            let input = Input::stored(&state, &owner_of(&token), reference.file_id.trim()).await?;
+    let uploaded = form.take_files("input").pop();
+    let input = match (input_rule(kind), uploaded) {
+        (InputRule::Needs(kinds) | InputRule::May(kinds), Some(upload)) => {
+            let input = Input::from_upload(upload)?;
             input.must_be(kinds)?;
             Some(input)
         }
@@ -435,53 +431,10 @@ pub async fn create(State(state): State<AppState>, Extension(principal): Extensi
             Work::Video { input, ask: video_job::ask_of(&state, &call, request.params).await? }
         }
     };
-    let ttl_ms = (token.policy.files_ttl_seconds as i64).saturating_mul(1000);
-    let record = state.db.run({
-        let owner = call.owner.clone();
-        move |db| jobs::create(db, &owner, kind, ttl_ms)
-    })
-    .await
-    .map_err(|error| {
-        tracing::error!(%error, "a job could not be recorded");
-        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
-    })?;
-    let cancel = state.jobs.start(&record.id);
-    job_runner::spawn(state.clone(), call, record.id.clone(), work, cancel);
-    Ok((StatusCode::ACCEPTED, Json(record.json())).into_response())
+    Ok(stream::answer(state, call, work))
 }
 
-fn internal(error: crate::error::Error) -> ApiError {
-    tracing::error!(%error, "the jobs could not be read");
-    ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
-}
-
-fn not_found() -> ApiError {
-    ApiError::new(StatusCode::NOT_FOUND, "job_not_found")
-}
-
-pub async fn list(State(state): State<AppState>, Extension(principal): Extension<Principal>) -> Result<Json<Value>, ApiError> {
-    let owner = owner_of(&principal.0);
-    let listed = state.db.run(move |db| jobs::list(db, &owner, LIST_MAX)).await.map_err(internal)?;
-    Ok(Json(serde_json::json!({"object": "list", "data": listed.iter().map(jobs::Record::json).collect::<Vec<_>>(), "has_more": false})))
-}
-
-pub async fn show(State(state): State<AppState>, Extension(principal): Extension<Principal>, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
-    let owner = owner_of(&principal.0);
-    let found = state.db.run(move |db| jobs::get(db, &owner, &id)).await.map_err(internal)?;
-    found.map(|record| Json(record.json())).ok_or_else(not_found)
-}
-
-/// Stop the job if it runs, and remove it with what it made.
-pub async fn delete(State(state): State<AppState>, Extension(principal): Extension<Principal>, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
-    let owner = owner_of(&principal.0);
-    let (held, found) = (id.clone(), owner.clone());
-    let record = state.db.run(move |db| jobs::get(db, &found, &held)).await.map_err(internal)?.ok_or_else(not_found)?;
-    state.jobs.stop(&record.id);
-    let (held, found) = (record.id.clone(), owner.clone());
-    state.db.run(move |db| jobs::delete(db, &found, &held)).await.map_err(internal)?;
-    state.files.delete_job_outputs(&owner, &record.id).await;
-    Ok(Json(serde_json::json!({"id": record.id, "object": "job", "deleted": true})))
-}
+mod stream;
 
 #[cfg(test)]
 mod cancel_race_tests;

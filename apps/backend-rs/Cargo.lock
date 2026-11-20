@@ -78,6 +78,7 @@ dependencies = [
  "ai-contract",
  "base64",
  "bytes",
+ "futures-util",
  "reqwest",
  "serde",
  "serde_json",

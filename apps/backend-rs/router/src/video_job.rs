@@ -27,8 +27,7 @@ use crate::calls::Call;
 use crate::chat_request::invalid;
 use crate::inputs::Input;
 use crate::job_runner::{engine_failed, keep, stage, Done, Failure, Temp};
-use crate::jobs;
-use crate::sniff::Kind;
+use crate::jobs::Run;
 use ai_router_core::ai_service_client::hyperflow::{self, Hyperflow, VideoRequest};
 use serde::Deserialize;
 use serde_json::Value;
@@ -226,11 +225,11 @@ async fn readable(call: &Call, path: &std::path::Path) -> Result<(), Failure> {
 }
 
 /// Make the video (from `input`, the first picture, if there is one) and keep it.
-pub(crate) async fn run(state: &AppState, call: &Call, id: &str, input: Option<&Input>, ask: &VideoAsk, cancel: &CancellationToken) -> Result<Done, Failure> {
+pub(crate) async fn run(state: &AppState, call: &Call, run: &Run, input: Option<&Input>, ask: &VideoAsk, cancel: &CancellationToken) -> Result<Done, Failure> {
     let engine = Hyperflow::for_row(state.serving.http.ai.clone(), &call.row);
     let first = match input {
         Some(input) => {
-            stage(state, id, None, "preparing");
+            stage(run, None, "preparing");
             Some(first_picture(state, call, input, &ask.res).await?)
         }
         None => None,
@@ -238,12 +237,12 @@ pub(crate) async fn run(state: &AppState, call: &Call, id: &str, input: Option<&
     if cancel.is_cancelled() {
         return Err(Failure::Cancelled);
     }
-    stage(state, id, None, "generating");
+    stage(run, None, "generating");
     let request = VideoRequest { prompt: ask.prompt.clone(), steps: ask.steps, frames: ask.frames, res: ask.res.clone(), seed: ask.seed, first };
     // One deadline for the start's waits (a full engine) and the engine's work together.
     let give_up_at = tokio::time::Instant::now() + hyperflow::JOB_MAX_WAIT;
     let engine_id = engine.submit(&request, cancel, give_up_at).await.map_err(|error| engine_failed(call, &error))?;
-    let progress = |job: &hyperflow::HyperflowJob| jobs::progress(&state.db, id, job.progress, Some("generating"));
+    let progress = |job: &hyperflow::HyperflowJob| run.progress(job.progress, Some("generating"));
     let done = engine
         .await_job(&engine_id, cancel, give_up_at.saturating_duration_since(tokio::time::Instant::now()), progress)
         .await
@@ -255,7 +254,7 @@ pub(crate) async fn run(state: &AppState, call: &Call, id: &str, input: Option<&
             }
             hyperflow::JobEnd::Other(said) => engine_failed(call, &said),
         })?;
-    stage(state, id, Some(1.0), "receiving");
+    stage(run, Some(1.0), "receiving");
     let video = Temp::new(state)?;
     let fetched = engine.fetch_output(&done, video.path(), hyperflow::OUTPUT_MAX_BYTES, cancel).await;
     // The video is taken (or could not be): the engine may let the job and its file go. What it says of that
@@ -266,11 +265,8 @@ pub(crate) async fn run(state: &AppState, call: &Call, id: &str, input: Option<&
         return Err(Failure::Cancelled);
     }
     readable(call, video.path()).await?;
-    let path = video.path().to_path_buf();
-    let output = keep(state, call, id, path, "video.webm", Kind::Video, "video/webm", cancel).await;
-    // `keep` moved the file when it took it; what it did not take goes.
-    drop(video);
-    Ok(Done { outputs: vec![output?], warnings: Vec::new() })
+    let output = keep(state, call, video, "video.webm", "video/webm", cancel).await?;
+    Ok(Done { outputs: vec![output], warnings: Vec::new() })
 }
 
 #[cfg(test)]

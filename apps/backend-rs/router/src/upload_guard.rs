@@ -216,10 +216,16 @@ impl Part<'_> {
 
     /// A part that is text, read as it comes up to `MAX_TEXT_FIELD`: longer is
     /// `field_too_large` (and no more of it is read), not UTF-8 `invalid_field`.
-    pub async fn text(mut self) -> Result<String, ApiError> {
+    pub async fn text(self) -> Result<String, ApiError> {
+        self.text_up_to(None).await
+    }
+
+    /// [`Self::text`] with a limit of its own (`max`, in bytes) for a field that is allowed to be long.
+    pub async fn text_up_to(mut self, max: Option<usize>) -> Result<String, ApiError> {
+        let max = max.unwrap_or(MAX_TEXT_FIELD);
         let mut text = Vec::new();
         while let Some(chunk) = self.chunk().await? {
-            if text.len() + chunk.len() > MAX_TEXT_FIELD {
+            if text.len() + chunk.len() > max {
                 return Err(invalid("field_too_large"));
             }
             text.extend_from_slice(&chunk);

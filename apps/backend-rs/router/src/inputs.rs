@@ -37,6 +37,8 @@ pub struct FormLimits {
     pub max_files: usize,
     /// All the files together, in bytes.
     pub max_total: u64,
+    /// Text fields that may be longer than the usual (a job's `spec`): the name and its most bytes.
+    pub long_texts: &'static [(&'static str, usize)],
 }
 
 impl Form {
@@ -75,7 +77,8 @@ pub async fn read_form(state: &AppState, token: &str, request: Request, limits: 
     while let Some(mut part) = parts.next().await? {
         let name = part.name().unwrap_or_default().to_string();
         if !limits.file_fields.contains(&name.as_str()) {
-            texts.push((name, part.text().await?));
+            let max = limits.long_texts.iter().find(|(field, _)| *field == name).map(|(_, max)| *max);
+            texts.push((name, part.text_up_to(max).await?));
             continue;
         }
         if files.len() >= limits.max_files {

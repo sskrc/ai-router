@@ -7,7 +7,7 @@
 use crate::liveness::Reach;
 use crate::testing::{Env, Worker, WIDE_FILES};
 use ai_router_client::files::StoredFile;
-use ai_router_client::jobs::{JobKind, JobRequest, JobState};
+use ai_router_client::jobs::{JobEvent, JobInput, JobKind, JobRequest, JobState};
 use ai_router_client::search::{SearchAnswer, SearchInfobox, SearchInstantAnswer, SearchRequest, SearchResult};
 use ai_router_client::services::{GeneratedImage, ImageRequest, SpeechRequest, Upload};
 use ai_router_client::windows::{Demand, Renew, WindowWork};
@@ -300,38 +300,97 @@ async fn the_ai_services_answer_in_the_clients_types() {
     assert_eq!(texts.vectors[1].as_deref(), Some(&[8.0, 1.0][..]));
 }
 
-/// A job is asked for with its file, followed to the end, and its outputs are files of the store.
+/// A job is asked for with its file in the request, and the client reads the answer as it comes: the
+/// progress, each file as a stream (the Japanese name whole), the warnings and the end.
 #[tokio::test]
-async fn a_job_is_started_followed_and_removed() {
+async fn a_job_is_run_and_its_stream_read() {
+    use futures::StreamExt;
     let r = rig().await;
     let token = r.env.token("app", WIDE_FILES);
     let client = serve(&r.env, &token).await;
-    let file = client.upload_file("song.wav", wav_bytes(24_000)).await.unwrap();
-    let request = JobRequest { input_file_id: Some(file.id.clone()), model: Some("sep".to_string()), class: Some(LeaseClass::UserJob), ..JobRequest::new(JobKind::Separation) };
-    let started = client.create_job(&request).await.unwrap();
-    assert!(started.id.starts_with("job_") && started.kind == JobKind::Separation);
-    assert!(!started.state.is_over() || started.state == JobState::Done);
-    let mut job = started;
-    for _ in 0..600 {
-        if job.state.is_over() {
+    let sound = wav_bytes(24_000);
+    let request = JobRequest { model: Some("sep".to_string()), class: Some(LeaseClass::UserJob), ..JobRequest::new(JobKind::Separation) };
+    let mut stream = client.job(&request, vec![JobInput::input("歌.wav", "audio/wav", sound.clone())]);
+    let (mut states, mut files, mut ended) = (Vec::new(), Vec::new(), None);
+    while let Some(event) = stream.next().await {
+        match event.unwrap() {
+            JobEvent::Progress { state, .. } => states.push(state),
+            JobEvent::Heartbeat | JobEvent::Warning { .. } => {}
+            JobEvent::Output { name, filename, content_type, meta, mut body } => {
+                let mut bytes = Vec::new();
+                while let Some(piece) = body.next().await {
+                    bytes.extend_from_slice(&piece.unwrap());
+                }
+                assert_eq!(meta["bytes"].as_u64(), Some(bytes.len() as u64));
+                files.push((name, filename, content_type, bytes.len()));
+            }
+            JobEvent::Done => ended = Some("done".to_string()),
+            JobEvent::Failed { code, .. } => ended = Some(code),
+        }
+    }
+    assert_eq!(ended.as_deref(), Some("done"));
+    assert_eq!(states.first(), Some(&JobState::Queued));
+    assert!(states.contains(&JobState::Running));
+    assert_eq!(files.iter().map(|file| file.0.as_str()).collect::<Vec<_>>(), ["vocals.wav", "instrumental.wav"]);
+    assert!(files.iter().all(|file| file.2 == "audio/wav" && file.3 > 44));
+
+    // What the router refuses before it starts is the first item, and the stream ends.
+    let mut refused = client.job(&JobRequest { model: Some("sep".to_string()), ..JobRequest::new(JobKind::Separation) }, Vec::new());
+    let error = refused.next().await.unwrap().unwrap_err();
+    assert_eq!((error.status(), error.code()), (Some(400), Some("input_missing")));
+    assert!(refused.next().await.is_none());
+
+    // A caller that stops reading ends the job: its engine's job is let go.
+    r.engine.set(Behavior { polls_to_finish: 100_000, ..Behavior::default() });
+    let mut stream = client.job(&request, vec![JobInput::input("song.wav", "audio/wav", sound)]);
+    while !matches!(stream.next().await, Some(Ok(JobEvent::Progress { state: JobState::Running, .. }))) {}
+    for _ in 0..1000 {
+        if r.engine.jobs() == 1 {
             break;
         }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-        job = client.job(&job.id).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert_eq!(job.state, JobState::Done, "{job:?}");
-    assert_eq!(job.progress, Some(1.0));
-    assert_eq!(job.outputs.iter().map(|output| output.name.as_str()).collect::<Vec<_>>(), ["vocals.wav", "instrumental.wav"]);
-    let stem = &job.outputs[0];
-    assert_eq!(client.file_content(&stem.file_id, 1 << 24).await.unwrap().len() as u64, stem.bytes);
-    assert_eq!(client.jobs().await.unwrap().len(), 1);
-    client.delete_job(&job.id).await.unwrap();
-    assert_eq!(client.job(&job.id).await.unwrap_err().code(), Some("job_not_found"));
-    assert_eq!(client.file(&stem.file_id).await.unwrap_err().code(), Some("file_not_found"), "what it made goes with it");
+    assert_eq!(r.engine.jobs(), 1);
+    drop(stream);
+    for _ in 0..1000 {
+        if r.engine.jobs() == 0 && r.env.state.jobs.running() == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!((r.engine.jobs(), r.env.state.jobs.running()), (0, 0));
+}
 
-    let no_file = client.create_job(&JobRequest { model: Some("sep".to_string()), ..JobRequest::new(JobKind::Separation) }).await.unwrap_err();
-    assert_eq!(no_file.status(), Some(400));
-    assert_eq!(no_file.code(), Some("input_missing"));
+/// A router that stops in the middle of a job is a failed job, `router_restarted`: the stream ends with no
+/// `done`, and a file that was cut says so.
+#[tokio::test]
+async fn a_stream_that_ends_before_the_job_is_a_failed_job() {
+    use futures::StreamExt;
+    async fn cut() -> impl IntoResponse {
+        let body = "--B\r\nContent-Type: application/json\r\n\r\n{\"type\":\"progress\",\"state\":\"running\"}\r\n--B\r\nContent-Type: audio/wav\r\nContent-Disposition: attachment; name=\"a.wav\"; filename=\"a.wav\"\r\nX-AI-Output-Meta: {\"name\":\"a.wav\"}\r\n\r\nRIFFpartial";
+        ([("Content-Type", "multipart/mixed; boundary=B")], body)
+    }
+    let app = axum::Router::new().route("/v1/jobs", post(cut));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let clients = ai_router_core::http::Clients::new().unwrap();
+    let client = RouterClient::of(&clients.ai, &format!("http://{address}"), "token").unwrap();
+    let mut stream = client.job(&JobRequest::new(JobKind::Music), Vec::new());
+    let mut last = None;
+    while let Some(event) = stream.next().await {
+        match event.unwrap() {
+            JobEvent::Output { mut body, .. } => {
+                let mut pieces = Vec::new();
+                while let Some(piece) = body.next().await {
+                    pieces.push(piece);
+                }
+                assert!(pieces.last().is_some_and(|piece| piece.is_err()), "the file that was cut ends with an error");
+            }
+            other => last = Some(other),
+        }
+    }
+    assert!(matches!(&last, Some(JobEvent::Failed { code, .. }) if code == "router_restarted"), "{last:?}");
 }
 
 /// The web search, read into the client's types: the request the client writes is the one

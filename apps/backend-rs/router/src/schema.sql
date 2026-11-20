@@ -108,30 +108,6 @@ CREATE TABLE memos (
 
 CREATE INDEX memos_created ON memos(created_at);
 
--- A job a token asked for (separation, upscale, music, cover). The state is
--- the router's own: the engine's job is the router's to follow, and a job
--- that was running when the router stopped is failed when it starts again.
-CREATE TABLE jobs (
-    id         TEXT PRIMARY KEY,
-    owner      TEXT NOT NULL,
-    kind       TEXT NOT NULL,
-    -- queued, running, done or failed
-    state      TEXT NOT NULL,
-    progress   REAL,
-    stage      TEXT,
-    -- The code of why it failed.
-    error      TEXT,
-    -- A JSON array of the files it made: {file_id, name, mime_type, bytes}.
-    outputs    TEXT NOT NULL,
-    -- A JSON array of what it says of how it went (an output cut at its limit).
-    warnings   TEXT NOT NULL,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    expires_at INTEGER NOT NULL
-) WITHOUT ROWID;
-
-CREATE INDEX jobs_owner ON jobs(owner, created_at);
-
 -- What only the router knows: the key that seals what a caller holds for the
 -- router to read back (`content_key`: the compatible API's web search results).
 -- It is made when it is first asked for, and never leaves this file.

@@ -2,7 +2,7 @@
 //! what it does not believe. The video goes through the real ffprobe of the host, as the router runs it.
 
 use crate::liveness::{probe, Probes, Reach};
-use crate::testing::{Env, WIDE_FILES};
+use crate::testing::{Env, JobAnswer, WIDE_FILES};
 use ai_router_core::ai_service_client::mock::png_bytes;
 use ai_router_core::ai_service_client::mock_hyperflow::{webm_bytes, HyperflowBehavior, MockHyperflow, Output, UrlShape};
 use axum::http::StatusCode;
@@ -46,44 +46,37 @@ fn fox() -> Value {
     json!({"kind": "video", "params": {"prompt": "a red fox in the snow"}})
 }
 
-async fn until(r: &Rig, token: &str, id: &str, states: &[&str]) -> Value {
-    for _ in 0..800 {
-        let job = r.env.get(token, &format!("/v1/jobs/{id}")).await.json();
-        if states.contains(&job["state"].as_str().unwrap_or_default()) {
-            return job;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    panic!("the job {id} never reached {states:?}");
+/// A job asked for, its answer still streaming: dropping it is the caller going away.
+async fn start(r: &Rig, token: &str, spec: Value, input: Option<(&str, &[u8])>) -> axum::response::Response {
+    let response = r.env.job_stream(token, spec, input).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response
 }
 
-async fn start(r: &Rig, token: &str, body: Value) -> String {
-    let started = r.env.post_json(token, "/v1/jobs", &[], body).await;
-    assert_eq!(started.status, StatusCode::ACCEPTED, "{}", started.text());
-    started.json()["id"].as_str().unwrap().to_string()
+/// The job read to its end: its record (`JobAnswer::record`) and its parts.
+async fn over(response: axum::response::Response) -> (Value, JobAnswer) {
+    let answer = Env::finish(response).await;
+    let job = answer.job();
+    (job.record(), job)
 }
 
 fn temp_files(r: &Rig) -> usize {
     std::fs::read_dir(r.env.state.files.root().join("tmp")).map(|entries| entries.count()).unwrap_or(0)
 }
 
-/// A clip is made, and kept as a video file of the token's; the engine is asked as the row's key says.
+/// A clip is made and comes in the answer; the engine is asked as the row's key says.
 #[tokio::test]
-async fn a_clip_is_made_and_kept_as_a_video_file_of_the_token() {
+async fn a_clip_is_made_and_comes_in_the_answer() {
     let r = rig().await;
     let token = r.env.token("app", &wide());
-    let id = start(&r, &token, json!({"kind": "video", "params": {"prompt": " a red fox in the snow ", "steps": 6, "frames": 73, "res": "704x384", "seed": 12}})).await;
-    let done = until(&r, &token, &id, &["done", "failed"]).await;
+    let (done, answer) = over(start(&r, &token, json!({"kind": "video", "params": {"prompt": " a red fox in the snow ", "steps": 6, "frames": 73, "res": "704x384", "seed": 12}}), None).await).await;
     assert_eq!(done["state"], "done", "{done}");
     assert_eq!(done["warnings"], json!([]));
     let outputs = done["outputs"].as_array().unwrap();
     assert_eq!(outputs.len(), 1);
     let output = &outputs[0];
     assert_eq!((output["name"].as_str(), output["mime_type"].as_str(), output["bytes"].as_u64()), (Some("video.webm"), Some("video/webm"), Some(webm_bytes().len() as u64)));
-    let file = r.env.get(&token, &format!("/v1/files/{}", output["file_id"].as_str().unwrap())).await.json();
-    assert_eq!(file["kind"], "video");
-    let content = r.env.get(&token, &format!("/v1/files/{}/content", output["file_id"].as_str().unwrap())).await;
-    assert_eq!(content.body, webm_bytes());
+    assert_eq!(answer.files()[0].body, webm_bytes());
     assert_eq!(r.video.last_body("create").unwrap(), json!({"prompt": "a red fox in the snow", "mode": "t2v", "steps": 6, "frames": 73, "res": "704x384", "seed": 12}));
     let keys = r.video.keys_seen();
     assert!(!keys.is_empty() && keys.iter().all(|key| key.as_deref() == Some(KEY)) && !r.video.bearer_seen());
@@ -96,9 +89,7 @@ async fn a_clip_is_made_and_kept_as_a_video_file_of_the_token() {
 async fn a_first_picture_is_sent_as_a_picture() {
     let r = rig().await;
     let token = r.env.token("app", &wide());
-    let picture = r.env.upload(&token, "fox.png", &png_bytes(64, 48)).await;
-    let id = start(&r, &token, json!({"kind": "video", "input": {"file_id": picture}, "params": {"prompt": "it turns its head"}})).await;
-    let done = until(&r, &token, &id, &["done", "failed"]).await;
+    let (done, _) = over(start(&r, &token, json!({"kind": "video", "params": {"prompt": "it turns its head"}}), Some(("fox.png", &png_bytes(64, 48)))).await).await;
     assert_eq!(done["state"], "done", "{done}");
     let body = r.video.last_body("create").unwrap();
     assert_eq!(body["mode"], "i2v");
@@ -112,9 +103,8 @@ async fn without_the_picture_child_a_png_goes_as_it_is() {
     let r = rig_without_the_picture_child().await;
     let token = r.env.token("app", &wide());
     let png = png_bytes(64, 48);
-    let picture = r.env.upload(&token, "fox.png", &png).await;
-    let id = start(&r, &token, json!({"kind": "video", "input": {"file_id": picture}, "params": {"prompt": "it turns its head"}})).await;
-    assert_eq!(until(&r, &token, &id, &["done", "failed"]).await["state"], "done");
+    let (done, _) = over(start(&r, &token, json!({"kind": "video", "params": {"prompt": "it turns its head"}}), Some(("fox.png", &png))).await).await;
+    assert_eq!(done["state"], "done");
     let body = r.video.last_body("create").unwrap();
     assert_eq!(base64::engine::general_purpose::STANDARD.decode(body["first"].as_str().unwrap()).unwrap(), png);
 }
@@ -139,12 +129,12 @@ async fn what_the_engine_cannot_take_is_refused_before_it_is_asked() {
         (json!({"prompt": "a", "seed": 2147483648u64}), "invalid_seed"),
         (json!({"prompt": "a", "seed": -1}), "invalid_params"),
     ] {
-        let refused = r.env.post_json(&token, "/v1/jobs", &[], json!({"kind": "video", "params": params})).await;
+        let refused = r.env.job(&token, json!({"kind": "video", "params": params}), None).await;
         assert_eq!((refused.status, refused.code().as_str()), (StatusCode::BAD_REQUEST, code), "{params}");
     }
-    let named = r.env.post_json(&token, "/v1/jobs", &[], json!({"kind": "video", "engine": "hyperflow", "params": {"prompt": "a"}})).await;
+    let named = r.env.job(&token, json!({"kind": "video", "engine": "hyperflow", "params": {"prompt": "a"}}), None).await;
     assert_eq!((named.status, named.code().as_str()), (StatusCode::BAD_REQUEST, "invalid_engine"));
-    assert_eq!((r.video.requests("create"), r.env.get(&token, "/v1/jobs").await.json()["data"].as_array().unwrap().len()), (0, 0));
+    assert_eq!((r.video.requests("create"), r.env.state.jobs.running()), (0, 0));
 }
 
 /// A picture's sides are read from its header, without decoding it.
@@ -194,19 +184,17 @@ async fn a_first_picture_that_cannot_be_sent_is_refused_when_asked() {
     let mut cut = png_bytes(64, 48);
     cut.truncate(20);
     for (name, bytes, code) in [("big.png", huge, "image_too_large"), ("a.gif", gif, "unsupported_image"), ("big.jpg", jpeg, "image_too_large"), ("cut.png", cut, "unreadable_image")] {
-        let picture = r.env.upload(&token, name, &bytes).await;
-        let refused = r.env.post_json(&token, "/v1/jobs", &[], json!({"kind": "video", "input": {"file_id": picture}, "params": {"prompt": "it moves"}})).await;
+        let refused = r.env.job(&token, json!({"kind": "video", "params": {"prompt": "it moves"}}), Some((name, &bytes))).await;
         assert_eq!((refused.status, refused.code().as_str()), (StatusCode::BAD_REQUEST, code), "{name}");
     }
-    assert_eq!((r.video.requests("create"), r.env.get(&token, "/v1/jobs").await.json()["data"].as_array().unwrap().len()), (0, 0));
+    assert_eq!((r.video.requests("create"), r.env.state.jobs.running()), (0, 0));
 }
 
 async fn failed_with(r: &Rig, token: &str, code: &str) -> Value {
-    let id = start(r, token, fox()).await;
-    let over = until(r, token, &id, &["done", "failed"]).await;
-    assert_eq!((over["state"].as_str(), over["error"]["code"].as_str(), over["outputs"].clone()), (Some("failed"), Some(code), json!([])), "{over}");
+    let (end, _) = over(start(r, token, fox(), None).await).await;
+    assert_eq!((end["state"].as_str(), end["error"]["code"].as_str(), end["outputs"].clone()), (Some("failed"), Some(code), json!([])), "{end}");
     assert_eq!(temp_files(r), 0);
-    over
+    end
 }
 
 /// The engine says it failed: the job fails `engine_failed`, and the engine's words are not the caller's.
@@ -243,8 +231,7 @@ async fn a_taken_clip_is_let_go_and_an_engine_that_cannot_is_no_failure() {
     ] {
         let before = r.video.deleted_jobs();
         r.video.set(behavior);
-        let id = start(&r, &token, fox()).await;
-        let done = until(&r, &token, &id, &["done", "failed"]).await;
+        let (done, _) = over(start(&r, &token, fox(), None).await).await;
         assert_eq!(done["state"], "done", "{done}");
         assert_eq!(r.video.deleted_jobs() - before, deleted);
     }
@@ -269,7 +256,7 @@ async fn an_output_that_is_elsewhere_or_not_a_video_is_not_kept() {
         failed_with(&r, &token, "engine_failed").await;
         assert!(r.video.requests("out") > 0, "{output:?}");
     }
-    assert_eq!(r.env.get(&token, "/v1/files").await.json()["data"].as_array().map(Vec::len).unwrap_or(0), 0, "no file of a refused video is kept");
+    assert_eq!(temp_files(&r), 0, "no file of a refused video is kept");
 }
 
 /// A start whose answer is lost is not sent twice; the job the engine made is stopped, and ours fails.
@@ -288,28 +275,28 @@ async fn a_busy_engine_is_tried_again() {
     let r = rig().await;
     let token = r.env.token("app", &wide());
     r.video.set(HyperflowBehavior { polls_to_finish: 1, refuse: 1, refuse_status: 503, retry_after: Some("0".to_string()), ..Default::default() });
-    let id = start(&r, &token, fox()).await;
-    assert_eq!(until(&r, &token, &id, &["done", "failed"]).await["state"], "done");
+    assert_eq!(over(start(&r, &token, fox(), None).await).await.0["state"], "done");
     // One job was made, and it was let go of when its clip was taken.
     assert_eq!((r.video.requests("create"), r.video.jobs() + r.video.deleted_jobs()), (2, 1));
 }
 
-/// A deleted job stops the engine's, and the engine's turn is not given to the next job before it has stopped.
+/// A job whose caller went stops the engine's, and the engine's turn is not given to the next job before it has stopped.
 #[tokio::test]
-async fn a_deleted_job_stops_the_engines_before_the_next_takes_the_device() {
+async fn a_job_whose_caller_went_stops_the_engines_before_the_next_takes_the_device() {
     let r = rig().await;
     let token = r.env.token("app", &wide());
     r.video.set(HyperflowBehavior { polls_to_finish: 100_000, ..Default::default() });
-    let (first, second) = (start(&r, &token, fox()).await, start(&r, &token, fox()).await);
+    let first = start(&r, &token, fox(), None).await;
     for _ in 0..400 {
         if r.video.requests("job") > 0 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
+    let second = start(&r, &token, fox(), None).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!((r.video.jobs(), r.video.running_jobs()), (1, 1), "the second job waits for the row; the engine has one");
-    assert_eq!(until(&r, &token, &second, &["queued", "running", "failed"]).await["state"], "queued");
-    assert_eq!(r.env.delete(&token, &format!("/v1/jobs/{first}")).await.status, StatusCode::OK);
+    drop(first);
     for _ in 0..800 {
         if r.video.jobs() == 2 {
             break;
@@ -318,10 +305,9 @@ async fn a_deleted_job_stops_the_engines_before_the_next_takes_the_device() {
     }
     assert_eq!(r.video.jobs(), 2, "the second job took the device");
     assert_eq!(r.video.cancelled_jobs(), 1, "and the first was stopped on the engine before");
-    assert_eq!(r.env.get(&token, &format!("/v1/jobs/{first}")).await.status, StatusCode::NOT_FOUND);
-    assert_eq!(r.env.delete(&token, &format!("/v1/jobs/{second}")).await.status, StatusCode::OK);
+    drop(second);
     for _ in 0..800 {
-        if r.video.running_jobs() == 0 {
+        if r.video.running_jobs() == 0 && r.env.state.jobs.running() == 0 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;

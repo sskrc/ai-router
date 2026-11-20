@@ -24,10 +24,8 @@
 
 use crate::api::AppState;
 use crate::calls::Call;
-use crate::files::FileError;
 use crate::inputs::Input;
-use crate::jobs::{self, Output};
-use crate::sniff::Kind;
+use crate::jobs::Run;
 use ai_router_core::ai_service_client::heavy::{audio_extension, separation_stem_max_bytes, IMAGE_OUTPUT_MAX_BYTES, MUSIC_OUTPUT_MAX_BYTES, SCORE_OUTPUT_MAX_BYTES};
 use ai_router_core::ai_service_client::music::{MusicAskWire, MusicEngine};
 use ai_router_core::ai_service_client::yue2_turbo::COVER_MAX_BYTES;
@@ -78,12 +76,25 @@ pub(crate) struct Done {
     pub(crate) warnings: Vec<String>,
 }
 
+/// A file a job made: its place, and what the answer says of it.
+pub(crate) struct Output {
+    pub(crate) file: Temp,
+    pub(crate) name: String,
+    pub(crate) mime: String,
+    pub(crate) bytes: u64,
+}
+
 /// A file of the store's temporary directory, removed when dropped.
 pub(crate) struct Temp(PathBuf);
 
 impl Temp {
     pub(crate) fn new(state: &AppState) -> Result<Self, Failure> {
         state.files.temp_path().map(Temp).map_err(|_| Failure::Code("internal"))
+    }
+
+    /// A file made elsewhere in the work directory, which this owns from now.
+    pub(crate) fn from_path(path: PathBuf) -> Self {
+        Temp(path)
     }
 
     pub(crate) fn path(&self) -> &Path {
@@ -97,22 +108,6 @@ impl Drop for Temp {
     }
 }
 
-/// Run the job `id` in the background.
-pub fn spawn(state: AppState, call: Call, id: String, work: Work, cancel: CancellationToken) {
-    tokio::spawn(async move {
-        let outcome = execute(&state, &call, &id, work, &cancel).await;
-        match outcome {
-            Ok(done) if !cancel.is_cancelled() => jobs::finish_ok(&state.db, &id, &done.outputs, &done.warnings),
-            Ok(_) | Err(Failure::Cancelled) => {
-                // Deleted while it ran: what it made goes with it.
-                state.files.delete_job_outputs(&call.owner, &id).await;
-            }
-            Err(Failure::Code(code)) => jobs::finish_failed(&state.db, &id, code),
-        }
-        state.jobs.ended(&id);
-    });
-}
-
 /// What the engine's error came to: a stop is not a failure. The engine's
 /// words go to the log with the row, not to the caller.
 pub(crate) fn engine_failed(call: &Call, error: &str) -> Failure {
@@ -124,40 +119,41 @@ pub(crate) fn engine_failed(call: &Call, error: &str) -> Failure {
     Failure::Code("engine_failed")
 }
 
-pub(crate) fn stage(state: &AppState, id: &str, progress: Option<f64>, stage: &str) {
-    jobs::progress(&state.db, id, progress, Some(stage));
+pub(crate) fn stage(run: &Run, progress: Option<f64>, stage: &str) {
+    run.progress(progress, Some(stage));
 }
 
-async fn execute(state: &AppState, call: &Call, id: &str, work: Work, cancel: &CancellationToken) -> Result<Done, Failure> {
+/// What a job made, and says: the files (in the work directory, removed when
+/// dropped) the answer streams, and the codes of how it went.
+pub(crate) async fn execute(state: &AppState, call: &Call, run: &Run, work: Work, cancel: &CancellationToken) -> Result<Done, Failure> {
     let _turn = tokio::select! {
         turn = call.engage(state, JOB_WAIT) => turn.map_err(|_| Failure::Code("model_busy"))?,
         _ = cancel.cancelled() => return Err(Failure::Cancelled),
     };
-    stage(state, id, None, "starting");
+    stage(run, None, "starting");
     match work {
-        Work::Separation { input, options } => separate(state, call, id, &input, &options, cancel).await,
-        Work::Music { ask } => compose(state, call, id, &ask, None, cancel).await,
-        Work::Cover { input, ask } => compose(state, call, id, &ask, Some(&input), cancel).await,
-        Work::Upscale { input, spec } => upscale(state, call, id, &input, spec, cancel).await,
-        Work::Image { request } => generate_image(state, call, id, &request, cancel).await,
-        Work::Mesh { input, ask } => crate::mesh_job::run(state, call, id, &input, &ask, cancel).await,
-        Work::Video { input, ask } => crate::video_job::run(state, call, id, input.as_ref(), &ask, cancel).await,
+        Work::Separation { input, options } => separate(state, call, run, &input, &options, cancel).await,
+        Work::Music { ask } => compose(state, call, run, &ask, None, cancel).await,
+        Work::Cover { input, ask } => compose(state, call, run, &ask, Some(&input), cancel).await,
+        Work::Upscale { input, spec } => upscale(state, call, run, &input, spec, cancel).await,
+        Work::Image { request } => generate_image(state, call, run, &request, cancel).await,
+        Work::Mesh { input, ask } => crate::mesh_job::run(state, call, run, &input, &ask, cancel).await,
+        Work::Video { input, ask } => crate::video_job::run(state, call, run, input.as_ref(), &ask, cancel).await,
     }
 }
 
-/// A file the job made, kept for the token: its place in the job's answer.
-pub(crate) async fn keep(state: &AppState, call: &Call, id: &str, path: PathBuf, name: &str, kind: Kind, mime: &str, cancel: &CancellationToken) -> Result<Output, Failure> {
+/// A file the job made, to be streamed to the caller: it is checked against
+/// the one-file limit, and stays where it is made (the work directory).
+pub(crate) async fn keep(state: &AppState, call: &Call, temp: Temp, name: &str, mime: &str, cancel: &CancellationToken) -> Result<Output, Failure> {
     if cancel.is_cancelled() {
-        let _ = std::fs::remove_file(&path);
         return Err(Failure::Cancelled);
     }
-    let record = state.files.adopt_output(&call.owner, &call.token.policy, path, name, kind, mime, Some(id)).await.map_err(|error| {
-        if matches!(error, FileError::Failed(_)) {
-            tracing::error!(row = call.row_id, "a job's output could not be kept");
-        }
-        Failure::Code(error.code())
-    })?;
-    Ok(Output { file_id: record.id, name: record.name, mime_type: record.mime, bytes: record.bytes })
+    let bytes = std::fs::metadata(temp.path()).map(|meta| meta.len()).map_err(|_| Failure::Code("internal"))?;
+    if bytes > state.files.config().max_file_bytes() {
+        tracing::warn!(row = call.row_id, "a job's output is larger than a file may be");
+        return Err(Failure::Code("file_too_large"));
+    }
+    Ok(Output { file: temp, name: crate::files::clean_name(name), mime: mime.to_string(), bytes })
 }
 
 // ----------------------------------------------------------------- upscale
@@ -169,46 +165,43 @@ fn upscaled_name(input: &Input, scale: u32) -> String {
     format!("{stem}-x{scale}.png")
 }
 
-async fn upscale(state: &AppState, call: &Call, id: &str, input: &Input, spec: &ImageUpscaleModelSpec, cancel: &CancellationToken) -> Result<Done, Failure> {
+async fn upscale(state: &AppState, call: &Call, run: &Run, input: &Input, spec: &ImageUpscaleModelSpec, cancel: &CancellationToken) -> Result<Done, Failure> {
     let dest = Temp::new(state)?;
-    let report = |fraction: f64, stage: &str| jobs::progress(&state.db, id, Some(fraction), Some(stage));
+    let report = |fraction: f64, stage: &str| run.progress(Some(fraction), Some(stage));
     let max_bytes = state.files.config().max_file_bytes();
     state.serving.upscale.make(&input.path, spec, dest.path(), max_bytes, &report, cancel).await.map_err(|failure| match failure {
         crate::upscale::Failure::Cancelled => Failure::Cancelled,
         crate::upscale::Failure::Code(code) => Failure::Code(code),
     })?;
-    let path = dest.path().to_path_buf();
-    let output = keep(state, call, id, path, &upscaled_name(input, spec.scale), Kind::Image, "image/png", cancel).await;
-    // `keep` moved the file when it took it; what it did not take goes.
-    drop(dest);
-    Ok(Done { outputs: vec![output?], warnings: Vec::new() })
+    let output = keep(state, call, dest, &upscaled_name(input, spec.scale), "image/png", cancel).await?;
+    Ok(Done { outputs: vec![output], warnings: Vec::new() })
 }
 
 // ------------------------------------------------------------------- image
 
-async fn generate_image(state: &AppState, call: &Call, id: &str, request: &ImageRequest, cancel: &CancellationToken) -> Result<Done, Failure> {
+async fn generate_image(state: &AppState, call: &Call, run: &Run, request: &ImageRequest, cancel: &CancellationToken) -> Result<Done, Failure> {
     let service = AiService::for_row(state.serving.http.ai.clone(), &call.row);
-    stage(state, id, None, "generating");
+    stage(run, None, "generating");
     let started = service.generate_image(request, START_TIMEOUT).await.map_err(|error| engine_failed(call, &error))?;
-    let progress = |job: &RemoteJob| jobs::progress(&state.db, id, job.progress.map(f64::from), job.stage.as_deref().or(Some("generating")));
+    let progress = |job: &RemoteJob| run.progress(job.progress.map(f64::from), job.stage.as_deref().or(Some("generating")));
     let shape = |output: &ai_router_core::ai_service_client::RemoteOutput| output.name.starts_with("image-").then_some((OutputShape::Png, IMAGE_OUTPUT_MAX_BYTES));
     let mut finished = crate::engine_jobs::finish(&service, &started, cancel, &state.files, shape, progress).await.map_err(|error| engine_failed(call, &error))?;
     if finished.made.len() != request.count as usize {
         return Err(engine_failed(call, "the engine made another number of pictures than asked"));
     }
-    stage(state, id, Some(1.0), "receiving");
+    stage(run, Some(1.0), "receiving");
     let mut outputs = Vec::new();
     for made in &mut finished.made {
-        outputs.push(keep(state, call, id, made.take(), &format!("{}.png", made.name), Kind::Image, "image/png", cancel).await?);
+        outputs.push(keep(state, call, Temp::from_path(made.take()), &format!("{}.png", made.name), "image/png", cancel).await?);
     }
     Ok(Done { outputs, warnings: finished.warnings })
 }
 
 // -------------------------------------------------------------- separation
 
-async fn separate(state: &AppState, call: &Call, id: &str, input: &Input, options: &SeparationOptions, cancel: &CancellationToken) -> Result<Done, Failure> {
+async fn separate(state: &AppState, call: &Call, run: &Run, input: &Input, options: &SeparationOptions, cancel: &CancellationToken) -> Result<Done, Failure> {
     let service = AiService::for_row(state.serving.http.ai.clone(), &call.row);
-    stage(state, id, None, "extracting");
+    stage(run, None, "extracting");
     let wav = Temp::new(state)?;
     ai_router_core::transcription::extract_audio_section_wav(&input.path, wav.path(), 0.0, SEPARATION_MAX_SECONDS, MediaJobClass::ConvertMedia).await.map_err(|error| {
         let said: String = error.chars().take(200).collect();
@@ -219,21 +212,21 @@ async fn separate(state: &AppState, call: &Call, id: &str, input: &Input, option
         return Err(Failure::Cancelled);
     }
     let wav_bytes = std::fs::metadata(wav.path()).map(|meta| meta.len()).map_err(|_| Failure::Code("conversion_failed"))?;
-    stage(state, id, None, "separating");
+    stage(run, None, "separating");
     // The request is not given up on a cancel (ai-router-job-cancel-race-2026-11-01.md): the engine may have taken
     // the job already, and its id is in the answer that would be dropped. It is waited for (at most START_TIMEOUT), and the cancel is
     // seen by `finish`, which deletes the engine's job by that id.
     let started = service.separate(wav.path(), options, START_TIMEOUT).await.map_err(|error| engine_failed(call, &error))?;
-    let progress = |job: &RemoteJob| jobs::progress(&state.db, id, job.progress.map(f64::from), Some("separating"));
+    let progress = |job: &RemoteJob| run.progress(job.progress.map(f64::from), Some("separating"));
     let shape = |_: &ai_router_core::ai_service_client::RemoteOutput| Some((OutputShape::Audio, separation_stem_max_bytes(wav_bytes)));
     let mut finished = crate::engine_jobs::finish(&service, &started, cancel, &state.files, shape, progress).await.map_err(|error| engine_failed(call, &error))?;
     drop(wav);
-    stage(state, id, Some(1.0), "receiving");
+    stage(run, Some(1.0), "receiving");
     let mut outputs = Vec::new();
     for made in &mut finished.made {
         let extension = audio_extension(&made.content_type).ok_or(Failure::Code("engine_failed"))?;
         let mime = made.content_type.split(';').next().unwrap_or_default().trim().to_string();
-        outputs.push(keep(state, call, id, made.take(), &format!("{}.{extension}", made.name), Kind::Audio, &mime, cancel).await?);
+        outputs.push(keep(state, call, Temp::from_path(made.take()), &format!("{}.{extension}", made.name), &mime, cancel).await?);
     }
     let mut warnings = finished.warnings;
     // A recording longer than the engine is given is cut at the limit.
@@ -297,52 +290,48 @@ fn start_token(engine: &MusicEngine, cancel: &CancellationToken) -> Cancellation
 
 /// A piece of music (or a cover of `source`) made by the row's engine; each
 /// song's sound and score are kept.
-async fn compose(state: &AppState, call: &Call, id: &str, ask: &MusicAskWire, source: Option<&Input>, cancel: &CancellationToken) -> Result<Done, Failure> {
+async fn compose(state: &AppState, call: &Call, run: &Run, ask: &MusicAskWire, source: Option<&Input>, cancel: &CancellationToken) -> Result<Done, Failure> {
     let engine = MusicEngine::for_row(state.serving.http.ai.clone(), &call.row).ok_or(Failure::Code("engine_failed"))?;
     let started = match source {
         Some(input) => {
-            stage(state, id, None, "extracting");
+            stage(run, None, "extracting");
             let flac = Temp::new(state)?;
             cover_flac(call, &input.path, flac.path()).await?;
             if cancel.is_cancelled() {
                 return Err(Failure::Cancelled);
             }
-            stage(state, id, None, "composing");
-            engine.start_cover(flac.path(), ask, id, &start_token(&engine, cancel)).await
+            stage(run, None, "composing");
+            engine.start_cover(flac.path(), ask, &run.id, &start_token(&engine, cancel)).await
         }
         None => {
-            stage(state, id, None, "composing");
-            engine.start(ask, id, &start_token(&engine, cancel)).await
+            stage(run, None, "composing");
+            engine.start(ask, &run.id, &start_token(&engine, cancel)).await
         }
     };
     let engine_id = started.map_err(|error| engine_failed(call, &error))?;
-    let outcome = songs_of(state, call, id, &engine, &engine_id, cancel).await;
+    let outcome = songs_of(state, call, run, &engine, &engine_id, cancel).await;
     // The engine lets its outputs go (YuE2-Turbo keeps its own until they expire).
     engine.finish(&engine_id).await;
     outcome
 }
 
-async fn songs_of(state: &AppState, call: &Call, id: &str, engine: &MusicEngine, engine_id: &str, cancel: &CancellationToken) -> Result<Done, Failure> {
+async fn songs_of(state: &AppState, call: &Call, run: &Run, engine: &MusicEngine, engine_id: &str, cancel: &CancellationToken) -> Result<Done, Failure> {
     let done = engine
-        .await_done(engine_id, cancel, |progress| jobs::progress(&state.db, id, progress.fraction.map(f64::from), progress.stage.as_deref().or(Some("composing"))))
+        .await_done(engine_id, cancel, |progress| run.progress(progress.fraction.map(f64::from), progress.stage.as_deref().or(Some("composing"))))
         .await
         .map_err(|error| engine_failed(call, &error))?;
     if done.songs.is_empty() {
         let said = done.failures.first().cloned().unwrap_or_default();
         return Err(engine_failed(call, &said));
     }
-    stage(state, id, Some(1.0), "receiving");
+    stage(run, Some(1.0), "receiving");
     let (mut outputs, mut warnings) = (Vec::new(), Vec::new());
     for (number, song) in done.songs.iter().enumerate() {
         let number = number + 1;
         if let Some(part) = &song.audio {
             let temp = Temp::new(state)?;
             let extension = engine.fetch_audio(part, temp.path(), MUSIC_OUTPUT_MAX_BYTES).await.map_err(|error| engine_failed(call, &error))?;
-            let path = temp.path().to_path_buf();
-            let output = keep(state, call, id, path, &format!("music-{number}.{extension}"), Kind::Audio, mime_of_extension(extension), cancel).await;
-            // `keep` moved the file when it took it; what it did not take goes.
-            drop(temp);
-            outputs.push(output?);
+            outputs.push(keep(state, call, temp, &format!("music-{number}.{extension}"), mime_of_extension(extension), cancel).await?);
         }
         if let Some(part) = &song.score {
             let text = engine.fetch_score(part).await.map_err(|error| engine_failed(call, &error))?;
@@ -351,10 +340,7 @@ async fn songs_of(state: &AppState, call: &Call, id: &str, engine: &MusicEngine,
             }
             let temp = Temp::new(state)?;
             std::fs::write(temp.path(), text.as_bytes()).map_err(|_| Failure::Code("internal"))?;
-            let path = temp.path().to_path_buf();
-            let output = keep(state, call, id, path, &format!("score-{number}.abc"), Kind::Text, "text/vnd.abc", cancel).await;
-            drop(temp);
-            outputs.push(output?);
+            outputs.push(keep(state, call, temp, &format!("score-{number}.abc"), "text/vnd.abc", cancel).await?);
         }
         if song.truncated && !warnings.iter().any(|code| code == "truncated") {
             warnings.push("truncated".to_string());

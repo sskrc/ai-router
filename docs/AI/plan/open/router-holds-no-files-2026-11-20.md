@@ -62,7 +62,7 @@ SSE の `event: ai_router_wait`、`data: {"stage":"slot"|"queue"|"loading","ahea
 
 | 段 | 中身 | 状態 |
 | --- | --- | --- |
-| F1 | ジョブを 1 本の要求に (上の取り決め)。`jobs` 表・`GET/DELETE /v1/jobs/:id` を消し、走行中はメモリ。切断で取り消し。heartbeat。`ai-router-client` の `job` を流れにする。試験: 切断で取り消し・作業ファイルが消える・成果物の part | |
+| F1 | ジョブを 1 本の要求に (上の取り決め)。`jobs` 表・`GET/DELETE /v1/jobs/:id` を消し、走行中はメモリ。切断で取り消し。heartbeat。`ai-router-client` の `job` を流れにする。試験: 切断で取り消し・作業ファイルが消える・成果物の part | ✅ ([jobs-in-one-request-2026-11-20.md](../../prs/jobs-in-one-request-2026-11-20.md)) |
 | F2 | `/v1/files`・`files` 表・`blobs/`・`response_format:"url"`・設定 `[files]` のうち預ける分のキー・方針 `files_bytes`/`files_ttl_seconds` を消し、`jobs`/`memo` の方針に替える。`/v1/capabilities` の `token` も合わせる。管理画面の方針の欄・`locales`・文書 (`docs/api/reference.md` ほか) も。試験 J1 (要求の後に何も残らない) | |
 | W1 | 待ちの出来事を `queue`・`loading` に広げ、2 回目以降のステップでも出す。ジョブの `progress.state` にも同じ `queued`/`loading`。試験 (ヘッダ無しの流れが変わらない・ヘッダありで 3 種が出る) | |
 | S1 | `ai-router-client` に `speech_stream`・`transcribe_stream`。`docs/backends/tts-wrapper.md` を今の動きに直す | |

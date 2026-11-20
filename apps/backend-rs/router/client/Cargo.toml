@@ -28,6 +28,9 @@ serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "multipart"] }
 bytes = "1"
 base64 = "0.22"
+# A job's answer is read as it comes (`jobs::job`): by a task, into channels.
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+futures-util = { version = "0.3", default-features = false }
 
 [dev-dependencies]
 tokio = { version = "1.42.0", features = ["full", "test-util"] }

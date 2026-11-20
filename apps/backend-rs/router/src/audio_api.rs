@@ -79,7 +79,7 @@ pub async fn transcriptions(State(state): State<AppState>, Extension(principal):
     if !token.policy.allows_service(ServiceKind::Whisper) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "service_not_allowed"));
     }
-    let mut form = read_form(&state, &token.id, request, FormLimits { file_fields: &["file"], max_files: 1, max_total: state.files.config().max_file_bytes() }).await?;
+    let mut form = read_form(&state, &token.id, request, FormLimits { file_fields: &["file"], max_files: 1, max_total: state.files.config().max_file_bytes(), long_texts: &[] }).await?;
     let format = form.text("response_format").unwrap_or("json").to_string();
     if !FORMATS.contains(&format.as_str()) {
         return Err(invalid("unsupported_response_format"));

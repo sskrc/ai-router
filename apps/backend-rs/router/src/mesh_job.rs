@@ -57,7 +57,7 @@ use crate::calls::Call;
 use crate::chat_request::invalid;
 use crate::inputs::Input;
 use crate::job_runner::{engine_failed, keep, stage, Done, Failure, Temp};
-use crate::sniff::Kind;
+use crate::jobs::Run;
 use crate::upscale::ImageError;
 use ai_router_core::ai_service_client::triposr::{
     GenerateError, MeshFormat, MeshRequest, Triposr, FOREGROUND_RATIO_DEFAULT, FOREGROUND_RATIO_MAX, FOREGROUND_RATIO_MIN, GENERATE_TIMEOUT, IMAGE_MAX_BYTES, MC_RESOLUTION_DEFAULT, MC_RESOLUTION_MAX,
@@ -147,8 +147,8 @@ fn mesh_limit(files_max_bytes: u64) -> u64 {
 }
 
 /// Make the mesh from `input` and keep it.
-pub(crate) async fn run(state: &AppState, call: &Call, id: &str, input: &Input, ask: &MeshAsk, cancel: &CancellationToken) -> Result<Done, Failure> {
-    stage(state, id, None, "uploading");
+pub(crate) async fn run(state: &AppState, call: &Call, run: &Run, input: &Input, ask: &MeshAsk, cancel: &CancellationToken) -> Result<Done, Failure> {
+    stage(run, None, "uploading");
     // The caller's picture is read by the child, which writes the one the engine is sent.
     let picture = Temp::new(state)?;
     state.serving.upscale.copy_png(&input.path, PICTURE_MAX_EDGE, (!ask.remove_background).then_some(MATTE_GREY), picture.path(), IMAGE_MAX_BYTES).await.map_err(|error| match error {
@@ -166,7 +166,7 @@ pub(crate) async fn run(state: &AppState, call: &Call, id: &str, input: &Input, 
     // Not raced against `cancel`: the engine's request is waited for, so that the turn this job holds
     // (`Engaged`, in `job_runner::execute`) is let go only when the engine is free again.
     let held = state.liveness.hold(&call.row.url);
-    let made = triposr.generate(&request, mesh.path(), mesh_limit(state.files.config().max_file_bytes()), GENERATE_TIMEOUT, |name| stage(state, id, None, name)).await;
+    let made = triposr.generate(&request, mesh.path(), mesh_limit(state.files.config().max_file_bytes()), GENERATE_TIMEOUT, |name| stage(run, None, name)).await;
     drop(picture);
     // The engine may be inferring still after a timeout; it is waited for before the turn is let go.
     if matches!(made, Err(GenerateError::NoAnswer(_))) {
@@ -185,11 +185,8 @@ pub(crate) async fn run(state: &AppState, call: &Call, id: &str, input: &Input, 
         Err(GenerateError::NoAnswer(text)) => return Err(engine_failed(call, &text)),
         Err(GenerateError::Failed(text)) => return Err(engine_failed(call, &text)),
     }
-    let path = mesh.path().to_path_buf();
-    let output = keep(state, call, id, path, ask.format.file_name(), Kind::Model, ask.format.mime(), cancel).await;
-    // `keep` moved the file when it took it; what it did not take goes.
-    drop(mesh);
-    Ok(Done { outputs: vec![output?], warnings: Vec::new() })
+    let output = keep(state, call, mesh, ask.format.file_name(), ask.format.mime(), cancel).await?;
+    Ok(Done { outputs: vec![output], warnings: Vec::new() })
 }
 
 #[cfg(test)]

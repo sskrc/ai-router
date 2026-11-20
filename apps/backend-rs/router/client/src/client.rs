@@ -96,7 +96,21 @@ impl RouterClient {
     /// a success is the router's error ([`Error::Status`]), the connection that failed
     /// is [`Error::Unreachable`].
     pub(crate) async fn send(&self, request: RequestBuilder, timeout: Duration) -> Result<Response> {
-        let response = request.timeout(timeout).send().await.map_err(|error| Error::Unreachable(without_url(error)))?;
+        self.send_within(request.timeout(timeout)).await
+    }
+
+    /// [`Self::send`] for an answer that is read for as long as it goes on (a job's stream), which a
+    /// time for the whole call would cut: the answer's head is waited for `head_wait`, and the
+    /// caller watches that its body keeps coming.
+    pub(crate) async fn send_streaming(&self, request: RequestBuilder, head_wait: Duration) -> Result<Response> {
+        match tokio::time::timeout(head_wait, self.send_within(request)).await {
+            Ok(answer) => answer,
+            Err(_) => Err(Error::Unreachable("the router did not answer in time".to_string())),
+        }
+    }
+
+    async fn send_within(&self, request: RequestBuilder) -> Result<Response> {
+        let response = request.send().await.map_err(|error| Error::Unreachable(without_url(error)))?;
         if response.status().is_success() {
             return Ok(response);
         }
