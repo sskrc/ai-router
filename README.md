@@ -101,7 +101,7 @@ A1 で AI-Router からチャットの機能を外した版です (記録 [docs/
 
 ### v0.6.0 の変更 (v0.5.0 から)
 
-ファイルを預からない版です (方針 [docs/AI/plan/done/router-holds-no-files-2026-11-20.md](docs/AI/plan/open/router-holds-no-files-2026-11-20.md) ほか、記録は [docs/AI/prs/](docs/AI/prs/))。互換の別名は置きません。**v0.5.0 の呼び手は、`/v1/files` を使っていれば壊れます。**
+ファイルを預からない版です (方針 [docs/AI/plan/done/router-holds-no-files-2026-11-20.md](docs/AI/plan/done/router-holds-no-files-2026-11-20.md) ほか、記録は [docs/AI/prs/](docs/AI/prs/))。互換の別名は置きません。**v0.5.0 の呼び手は、`/v1/files` を使っていれば壊れます。**
 
 - **ファイルを預からない (破壊的)**: `/v1/files`・`response_format: "url"`・`file_id` で入力を渡す道・設定 `[files]` の `total_mb` と `files_per_owner`・方針の `files_bytes`・`files_ttl_seconds` が無い。`ai-router-client` から `upload_file` ほか (`files.rs`)・`Upload::Stored`・`GeneratedImage::Stored`・`ImageRequest::keep` が消えた。方針は `jobs` と `memo` の 2 つの真偽値になり (既定は両方 false)、`/v1/capabilities` の `token` に出る。覚えておく時間は `[files] memo_ttl_seconds` (既定 3600 秒)。
 - **ジョブは 1 本の要求**: `POST /v1/jobs` は multipart で入力を受け、`multipart/mixed` で進み具合と成果物を同じ接続で返す。`kind: "image"` のジョブと進み具合の報告が増えた。
