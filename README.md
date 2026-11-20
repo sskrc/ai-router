@@ -99,7 +99,21 @@ A1 で AI-Router からチャットの機能を外した版です (記録 [docs/
 - AI-Router のサーバー: `app` の型のトークンの方針が `video-gen`・`mesh-gen` を許す (`index` は許さない。**すでに作ったトークンの方針は、`apply-config` で当て直すまで変わらない**)。`kind: "video"`・`"mesh"` のジョブは、方針が許さないトークンには `403 service_not_allowed` です。行に `router_mode` (`openai` の行だけ) が増えた。
 - **順番 (破壊的)**: v0.4.0 以前の `ai-router-client` は、`ServiceKind` の知らない値 (`video-gen`・`mesh-gen`) を含む `capabilities` を読めない (知らない値を読み飛ばさない)。新しいクライアントは古い AI-Router の答えを読める。**取り込む側 (RAG-System・ai-chat) を先に v0.5.0 に替えてから、AI-Router を入れ替える**。
 
-### v0.5.0 のあとの変更 (まだ Release していない): 埋め込みを常駐から外した
+### v0.6.0 の変更 (v0.5.0 から)
+
+ファイルを預からない版です (方針 [docs/AI/plan/open/router-holds-no-files-2026-11-20.md](docs/AI/plan/open/router-holds-no-files-2026-11-20.md) ほか、記録は [docs/AI/prs/](docs/AI/prs/))。互換の別名は置きません。**v0.5.0 の呼び手は、`/v1/files` を使っていれば壊れます。**
+
+- **ファイルを預からない (破壊的)**: `/v1/files`・`response_format: "url"`・`file_id` で入力を渡す道・設定 `[files]` の `total_mb` と `files_per_owner`・方針の `files_bytes`・`files_ttl_seconds` が無い。`ai-router-client` から `upload_file` ほか (`files.rs`)・`Upload::Stored`・`GeneratedImage::Stored`・`ImageRequest::keep` が消えた。方針は `jobs` と `memo` の 2 つの真偽値になり (既定は両方 false)、`/v1/capabilities` の `token` に出る。覚えておく時間は `[files] memo_ttl_seconds` (既定 3600 秒)。
+- **ジョブは 1 本の要求**: `POST /v1/jobs` は multipart で入力を受け、`multipart/mixed` で進み具合と成果物を同じ接続で返す。`kind: "image"` のジョブと進み具合の報告が増えた。
+- **束は呼び手には 1 つのモデル**: 束 (bundle) は呼び手には 1 つのモデルに見え、Strata のアンロードと載っているモデルの調停が入った。
+- **待ちの段**: 待ちの状態が `slot`・`queue`・`loading` に広がり、2 回目以降のステップとジョブにも出る。ほかのモデルが載っている GPU グループを避けて割り当てる。
+- **音声のストリーミング**: `POST /v1/audio/speech` が tts-wrapper の `/tts/stream` でストリーミングできる。`ai-router-client` に `speech_stream`・`transcribe_stream` (SSE の文字起こし) が増えた。文字起こしの SSE は行と 1 つの出来事に上限を持つ。tts-wrapper の読み上げ設定 (`pitch`・`intonation`・`volume`・`kana`)・music-gen の録音入力・カバー・instrumental も中継する。
+- **管理画面の作り直しと管理 API**: ダッシュボード・サーバーとモデルのチェック選択・3 手のウィザード・トークンのプリセットと記録・困っていることの表示・ベンチマーク・文書の画面。モデル一覧の取得・アンロード・ベンチマーク・活動・GPU・問題の判定の管理 API。
+- **Demucs ほか**: separator に Demucs の複数ステムのモデルが増えた。
+- `@sskrc/ai-router-types`: `aiSettings`・`arbiter` が今の形に変わった (`files_bytes` ほかが消える)。`exports` は v0.5.0 と同じ 4 行。
+- **順番**: 取り込む側 (RAG-System・ai-chat) を先に v0.6.0 に替えてから、AI-Router を入れ替える。入れ替えでは `router.db` を作り直す (トークンは作り直し)・`router.toml` の `[files]` の `total_mb`・`files_per_owner` を消す。**実エンジンでの確認は v0.5.0 のときと同じく未**。
+
+#### 埋め込みを常駐から外した (v0.6.0 に入った)
 
 埋め込み (BGE-M3) を、ほかのモデルと同じ規則にしました (記録は [docs/AI/prs/](docs/AI/prs/) の `embedding-not-resident-*`、呼び手への影響は [docs/ai-router.md](docs/ai-router.md#埋め込みを常駐から外したこと-呼び手への影響))。
 

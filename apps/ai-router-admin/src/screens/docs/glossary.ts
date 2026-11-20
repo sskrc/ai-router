@@ -6,7 +6,7 @@
  * This table stays the screen's own (not the router's `glossary` page): it is the source of the screen's words, in both
  * languages, and the router's page lists the API's terms with the "on the screen" column left to it.
  */
-export const GLOSSARY = ['permit', 'modelSet', 'gpu', 'priority', 'rules', 'backend', 'kind', 'tempFiles', 'parallel', 'accessToken'] as const
+export const GLOSSARY = ['permit', 'modelSet', 'gpu', 'priority', 'rules', 'backend', 'kind', 'parallel', 'accessToken'] as const
 
 export type GlossaryId = (typeof GLOSSARY)[number]
 

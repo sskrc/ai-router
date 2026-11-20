@@ -132,19 +132,8 @@ fn parse_sse_frame(frame: &str) -> Option<Result<TranscribeStreamEvent, String>>
     }
 }
 
-fn next_sse_frame(buffer: &mut String) -> Option<String> {
-    if let Some(pos) = buffer.find("\n\n") {
-        let frame = buffer[..pos].to_string();
-        buffer.drain(..pos + 2);
-        return Some(frame);
-    }
-    if let Some(pos) = buffer.find("\r\n\r\n") {
-        let frame = buffer[..pos].to_string();
-        buffer.drain(..pos + 4);
-        return Some(frame);
-    }
-    None
-}
+/// The longest line, and the longest event, of a transcription stream.
+const TRANSCRIBE_FRAME_MAX_BYTES: usize = 8 * 1024 * 1024;
 
 /// The most images one request to a service carries.
 const BATCH_MAX_IMAGES: usize = 32;
@@ -436,38 +425,52 @@ impl AiService {
 
         tokio::spawn(async move {
             let mut stream = response.bytes_stream();
-            let mut buffer = String::new();
+            // Cut into lines as bytes with a limit (a line that never ends is an
+            // error), and a frame is the lines up to the blank one, with its own
+            // limit.
+            let mut lines = ai_contract::byte_lines::ByteLineBuffer::with_max_line(TRANSCRIBE_FRAME_MAX_BYTES);
+            let mut frame = String::new();
             let mut saw_done = false;
             while let Some(item) = stream.next().await {
-                match item {
-                    Ok(bytes) => {
-                        buffer.push_str(&String::from_utf8_lossy(&bytes));
-                        while let Some(frame) = next_sse_frame(&mut buffer) {
-                            if let Some(parsed) = parse_sse_frame(&frame) {
-                                let is_done = matches!(parsed, Ok(TranscribeStreamEvent::Done(_)));
-                                let is_err = parsed.is_err();
-                                if tx.send(parsed).await.is_err() {
-                                    return;
-                                }
-                                if is_done || is_err {
-                                    return;
-                                }
-                            }
-                        }
-                    }
+                let bytes = match item {
+                    Ok(bytes) => bytes,
                     Err(error) => {
                         let _ = tx.send(Err(error.to_string())).await;
                         return;
                     }
+                };
+                let finished = match lines.push(&bytes) {
+                    Ok(finished) => finished,
+                    Err(error) => {
+                        let _ = tx.send(Err(error.to_string())).await;
+                        return;
+                    }
+                };
+                for line in finished {
+                    if !line.is_empty() {
+                        if frame.len() + line.len() + 1 > TRANSCRIBE_FRAME_MAX_BYTES {
+                            let _ = tx.send(Err(format!("an event of the stream is longer than {TRANSCRIBE_FRAME_MAX_BYTES} bytes"))).await;
+                            return;
+                        }
+                        frame.push_str(&line);
+                        frame.push('\n');
+                        continue;
+                    }
+                    let Some(parsed) = parse_sse_frame(&std::mem::take(&mut frame)) else { continue };
+                    let ends = matches!(parsed, Ok(TranscribeStreamEvent::Done(_))) || parsed.is_err();
+                    saw_done |= matches!(parsed, Ok(TranscribeStreamEvent::Done(_)));
+                    if tx.send(parsed).await.is_err() || ends {
+                        return;
+                    }
                 }
             }
-            if !buffer.trim().is_empty() {
-                if let Some(parsed) = parse_sse_frame(&buffer) {
-                    let is_done = matches!(parsed, Ok(TranscribeStreamEvent::Done(_)));
+            if let Some(last) = lines.finish() {
+                frame.push_str(&last);
+            }
+            if !frame.trim().is_empty() {
+                if let Some(parsed) = parse_sse_frame(&frame) {
+                    saw_done |= matches!(parsed, Ok(TranscribeStreamEvent::Done(_)));
                     let _ = tx.send(parsed).await;
-                    if is_done {
-                        saw_done = true;
-                    }
                 }
             }
             if !saw_done {
