@@ -139,41 +139,24 @@ curl -sS $AI_ROUTER_URL/v1/images/generations -H "$AUTH" -H "Content-Type: appli
 ```
 
 - `size` の各辺は 64〜4096 の 16 の倍数で、行の上限 (`GET /v1/engines` の `image-gen.max_side`・`max_count`) まで。超えると `400 size_over_limit`・`n_over_limit`。
-- 大きいときは `"response_format": "url"` で、仮置きのファイルに置かせて `file_id` で取ります (トークンの `files_bytes` が 0 だと使えません)。
+- 画像は `b64_json` で返ります (AI-Router は画像を預からないので `"response_format": "url"` はありません)。
 
-## 7. ファイル → ジョブ → 取り出し (分離・曲・高解像度化・動画・メッシュ)
+## 7. ジョブ (分離・曲・高解像度化・動画・メッシュ)
 
-長い仕事は、ファイルを預け、ジョブを作り、終わるまで聞き、出力を取ります。次は音源の分離の例です (`kind` と `params` は [reference.md の「ジョブ」](reference.md#315-ジョブ-v1jobs))。
+長い仕事は、入力を付けて 1 本の要求で頼み、同じ接続で進み具合と出力を受けます (`kind` と `params` は [reference.md の「ジョブ」](reference.md#315-ジョブ-v1jobs))。次は音源の分離の例です。
 
 ```bash
-# 1. 預ける (音声・動画・画像だけ。中身で種類を決める)
-FILE=$(curl -sS -H "$AUTH" -F "file=@song.mp3" $AI_ROUTER_URL/v1/files | jq -r .id)
-
-# 2. ジョブを作る (202 とジョブの記録が返る)
-JOB=$(curl -sS $AI_ROUTER_URL/v1/jobs -H "$AUTH" -H "Content-Type: application/json" \
-  -d "{\"kind\": \"separation\", \"input\": {\"file_id\": \"$FILE\"}}" | jq -r .id)
-
-# 3. 終わるまで聞く (state: queued → running → done か failed)
-while :; do
-  R=$(curl -sS -H "$AUTH" $AI_ROUTER_URL/v1/jobs/$JOB)
-  case $(echo "$R" | jq -r .state) in done|failed) break;; esac
-  echo "$R" | jq -c '{state, stage, progress}'; sleep 3
-done
-
-# 4. 出力を取る (done のとき。failed なら .error.code を読む)
-for ID in $(echo "$R" | jq -r '.outputs[].file_id'); do
-  curl -sS -H "$AUTH" $AI_ROUTER_URL/v1/files/$ID/content -o "out-$ID"
-done
-
-# 5. 片づける (入力・ジョブ・出力)
-curl -sS -X DELETE -H "$AUTH" $AI_ROUTER_URL/v1/jobs/$JOB >/dev/null
-curl -sS -X DELETE -H "$AUTH" $AI_ROUTER_URL/v1/files/$FILE >/dev/null
+# 要求は multipart: spec (JSON) と、入力のファイル (名前は input)。応答は multipart/mixed で、ジョブが終わるまで流れる
+curl -sS -N $AI_ROUTER_URL/v1/jobs -H "$AUTH" \
+  -F 'spec={"kind": "separation"};type=application/json' -F "input=@song.mp3" -o response.multipart
+# 応答の part は順に: {"type":"progress",...} と {"type":"heartbeat"} (JSON)、成果物 (stem ごとに 1 つ。X-AI-Output-Meta と filename 付き)、
+# 最後に {"type":"done"} か {"type":"failed","error":{"code"}}
 ```
 
-- `files_bytes` が 0 のトークンは、ファイルを預けられず、ジョブも頼めません (`403 files_not_allowed`)。
-- **ファイルとジョブには期限があります** (トークンの `files_ttl_seconds`。既定 1 時間)。残したい出力は必ず自分で保存してください。AI-Router を再起動すると、走っていたジョブは `failed` (`error.code: "restarted"`) になります。
-- ジョブは行の枠とモデルの載せ待ちのあいだ `queued` のままです (最長 30 分)。
-- ジョブを止めるのは `DELETE /v1/jobs/{id}` です。
+- 方針の `jobs` が `false` のトークンは、ジョブを頼めません (`403 jobs_not_allowed`)。
+- **AI-Router は何も預かりません。** 出力は、できたそばから接続に流れて消えます。受け取って自分で保存してください (Rust なら `ai-router-client` の `RouterClient::job` が、`JobEvent::Output` の本文を `Stream<Bytes>` で渡します)。
+- 呼び手が接続を切れば、ジョブは取り消されます。AI-Router を再起動すると流れが切れるので、そのジョブは失敗として扱い、頼み直してください。
+- ジョブは行の枠とモデルの載せ待ちのあいだ `queued` (`ahead` つき)・`loading` のままです (最長 30 分)。
 
 ## 8. Web 検索
 
@@ -219,9 +202,8 @@ curl -sS -X DELETE -H "$AUTH" $AI_ROUTER_URL/v1/windows/win_…
 | 状態 | `code` | すること |
 | --- | --- | --- |
 | 401 | `invalid_token` | 止める。トークンが違う・取り消し済み。運用者に頼む |
-| 403 | `service_not_allowed`・`class_not_allowed`・`files_not_allowed`・`origin_not_allowed` | 止める。権限が無い (`/v1/capabilities` で確かめる)。`Origin` を付けて呼んでいないか見る |
+| 403 | `service_not_allowed`・`class_not_allowed`・`jobs_not_allowed`・`origin_not_allowed` | 止める。権限が無い (`/v1/capabilities` で確かめる)。`Origin` を付けて呼んでいないか見る |
 | 404 | `model_not_found` | `GET /v1/models` の `id` を使い直す。権限が無い名前も同じ答えになる |
-| 404 | `file_not_found`・`job_not_found` | 期限切れか、ほかのトークンのもの。預け直す・頼み直す |
 | 400 | `invalid_*`・`unsupported_*`・`*_not_supported`・`*_over_limit` ほか | 要求を直す。同じ要求を再送しても通らない。`code` の意味は [reference.md の「エラー code 一覧」](reference.md#4-エラー-code-一覧) |
 | 400 | `images_not_supported` | 画像を読めるモデル (`images: true`) に替える |
 | 429 | `too_many_running`・`rate_limited`・`queue_full`・`uploads_busy` | `Retry-After` の秒数 (無ければ数秒) 待って再送。並列を減らす |
@@ -233,7 +215,7 @@ curl -sS -X DELETE -H "$AUTH" $AI_ROUTER_URL/v1/windows/win_…
 | 422 | `engine_rejected` | 再送しない。エンジンが値を断った。`error.detail` に理由 (`<code>: <message>`)。値 (`steps`・`negative_prompt`・大きさなど) を直す。受ける値は `GET /v1/engines` の `image-gen` |
 | 502 | `upstream_error` | 数回まで再送。続くなら別のモデルへ。詳細はログにだけある |
 | 408 | `upload_idle` | ファイルを送る途中で止まった。送り直す |
-| 413・415・507 | `file_too_large`・`unsupported_media`・`files_full` | ファイルを小さく・音声動画画像にする・不要なファイルを消す |
+| 413・415 | `file_too_large`・`unsupported_media` | ファイルを小さく・音声動画画像にする |
 
 再送は、最大 5 回・指数的に間を空ける (`Retry-After` があればそれ) のが目安です。400 と 401・403 を再送しないでください。
 

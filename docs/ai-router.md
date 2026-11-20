@@ -20,9 +20,9 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 - 窓 (`POST /v1/windows`・`/renew`・`DELETE`): 裏の処理 (`batch`) を受ける許可。`batch` の要求は窓の外では 429
 - `GET /admin/arbiter`: 順番待ちの様子 (管理のトークンだけ)
 - 埋め込み: `POST /v1/embeddings` (OpenAI 互換)。クラスの順の待ち列を埋め込みのサービス (`ai-embedding`) の手前に置き、16 件ずつ送る。モデルはほかのモデルと同じ規則 (使うときに載せ、アイドルか別のモデルが部屋を要るときに下ろす。呼び手への影響は [埋め込みを常駐から外したこと](#埋め込みを常駐から外したこと-呼び手への影響))
-- ファイルの仮置き: `POST /v1/files`・`GET`・`DELETE`。トークンごとの容量と期限・同じ中身は 1 つ・期限切れの掃除・全体の上限
+- **ファイルは預からない** ([作業ディレクトリと結果の記憶](#作業ディレクトリと結果の記憶)): 録音・画像・ジョブの入力は要求の本文で受け、要求が終われば消す。残すのは、結果の文字の記憶 (`memo`) だけ
 - AI サービスの API (R5): 文字起こし `POST /v1/audio/transcriptions`・読み上げ `POST /v1/audio/speech`・画像の生成 `POST /v1/images/generations` (OpenAI 互換)・`POST /v1/ocr`・`/v1/faces`・`/v1/clip/image`・`/v1/clip/text` (独自)。どれもトークンの方針・クラス・窓・同時実行数・行の順番を通る
-- ジョブ (R5): `POST /v1/jobs` (`separation`・`music`・`cover`・`upscale`)・`GET /v1/jobs`・`GET`/`DELETE /v1/jobs/{id}`。`POST /v1/jobs` の `upscale` (高解像度化) は、表の行ではなく、この機械の realesrgan-ncnn-vulkan を AI-Router が動かす。進み具合・取り消し・出力は仮置きのファイル
+- ジョブ: `POST /v1/jobs` の 1 本 (`separation`・`music`・`cover`・`upscale`・`image`・`video`・`mesh`)。入力は本文の multipart、進み具合と出力は同じ接続の `multipart/mixed` の流れで受ける。`upscale` (高解像度化) は、表の行ではなく、この機械の realesrgan-ncnn-vulkan を AI-Router が動かす。呼び手が切れれば取り消す
 - 別の機械のエンジン 3 つ (段 P0a〜V1・L1): VOICEVOX・COEIROINK のラッパー `tts-wrapper` (既存の `POST /v1/audio/speech` と声の一覧)・TripoSR `triposr` (ジョブ `mesh`)・HyperFlow `hyperflow` (ジョブ `video`)。エンジンの API をそのまま話し、この機械には何も入れない。ほかに、llama-server の router mode の行 (`router_mode`) を下ろす ([別の機械のエンジン](#別の機械のエンジン-tts-wrappertriposrhyperflow))
 - Web 検索 (W1): `POST /v1/search` (独自)。この機械の SearXNG に語を渡し、結果を返す。SearXNG が言えば、その答え・情報の箱・候補も返す (W9)。結果の URL には取りに行かない。語と結果はログに残さない ([Web 検索](#web-検索-post-v1search))
 
@@ -66,16 +66,15 @@ public_url = "https://ai.example.com"  # 任意。プロキシの後ろで呼び
 admin_ui_dir = "/opt/ai-router/apps/ai-router-admin/dist"  # 任意。絶対パス。管理画面のビルドを /ui/ で配る。無ければ画面は出さない
 hide_paths = ["/srv/app-data", "/mnt"]       # 任意。絶対パスの配列。変換用の子に見せない場所 (同じ機械の隣のアプリのデータ・マウント・保管場所など。セットアップは書かない。`AI_ROUTER_EXTRA_TOML` に書く)
 
-# 仮置きのファイル (任意。書いた数が既定です)。
+# 作業ディレクトリと結果の記憶 (任意。書いた数が既定です)。AI-Router は呼び手のファイルを預からない。
 [files]
-total_mb    = 20480   # 仮置き全体。超えると古いファイルから消える
-max_file_mb = 1024    # 1 回に預けられる 1 ファイル (ジョブが作る 1 ファイルも)
-memo_mb     = 64      # 中身から作ったものの覚え書き全体。超えると古いものから消える
-files_per_owner = 10000 # 1 つのトークンが持てるファイルの数 (預けたものとジョブの出力を合わせて。超えると 507 `files_full`)
-uploads_per_token = 4 # 1 つのトークンが同時に受け取り中にできるファイルの数 (超えると 429 `uploads_busy`)
-spool_mb    = 4096    # 受け取り中で、まだ預かっていないファイルの一時の領域の合計 (既定は max_file_mb の 4 倍。超えると 429 `uploads_busy`)。1 つのトークンの預ける途中のものは、合わせてそのトークンの files_bytes まで
-spool_mb_per_token = 1024 # そのうち 1 つのトークンの要求が合わせて持てる分 (預ける途中のものと、文字起こしなどの要求が運ぶファイルの両方。既定は spool_mb の 1/4、ただし max_file_mb 以上。超えると 429 `uploads_busy`)
-upload_idle_seconds = 60 # ファイルを受ける要求 (預ける・文字起こし・OCR・顔・CLIP の画像) が、この秒数なにも送らないと終える (408 `upload_idle`。席と一時の領域を返す)
+max_file_mb = 1024    # 1 回の要求が運べる 1 ファイル (ジョブが作る 1 ファイルも)
+memo_mb     = 64      # 中身から作った結果の記憶 (文字だけ) 全体。超えると古いものから消える
+memo_ttl_seconds = 3600 # 結果を覚えておく秒数
+uploads_per_token = 4 # 1 つのトークンが同時にファイルを受け取り中にできる要求の数 (超えると 429 `uploads_busy`)
+spool_mb    = 4096    # 受け取り中のファイルの一時の領域の合計 (既定は max_file_mb の 4 倍。超えると 429 `uploads_busy`)
+spool_mb_per_token = 1024 # そのうち 1 つのトークンの要求が合わせて持てる分 (既定は spool_mb の 1/4、ただし max_file_mb 以上。超えると 429 `uploads_busy`)
+upload_idle_seconds = 60 # ファイルを受ける要求 (ジョブ・文字起こし・OCR・顔・CLIP の画像) が、この秒数なにも送らないと終える (408 `upload_idle`。席と一時の領域を返す)
 
 # 高解像度化 (任意)。realesrgan-ncnn-vulkan はこの機械のプログラムで、表の行ではない。
 # プログラムと、画像を読む子 (ai_router_image) の両方があるときだけ、`upscale` が使える。
@@ -103,6 +102,7 @@ lease_seconds    = 60     # 更新が無いまま、窓がこの時間たつと�
 # グループの VRAM の量。nvidia-smi で分からないとき (別の機械のグループ、GPU が複数ある機械) に書く。
 # どちらも無いグループは、モデルを 1 つずつ載せる。
 [groups.gpu1]
+label     = "Tesla P40"   # 任意。管理画面がこの GPU を呼ぶ名前 (書かなければグループの名前)
 vram_mb   = 12288         # 量そのもの。gpu_index より先
 gpu_index = 0             # nvidia-smi の番号。その GPU の memory.total を読む
 ```
@@ -168,7 +168,8 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 | `default_class` | 要求が指定しないときのクラス: `interactive`・`user_job`・`batch` | `max_class` (書かなければ `interactive`) |
 | `max_class` | 指定してよい一番急なクラス。`default_class` は、これより急にはできない | `interactive` |
 | `concurrency` | クラスごとの同時実行数 `{interactive, user_job, batch}` | 4・2・2 |
-| `files_bytes`・`files_ttl_seconds` | 仮置きの容量 (バイト、0 は無し) と期限 | 0・3600 |
+| `jobs` | ジョブ (`POST /v1/jobs`) を頼めるか。`false` なら `403 jobs_not_allowed` | `false` |
+| `memo` | 文字起こし・OCR の結果を、中身のハッシュで覚えてよいか (結果の文字だけ) | `false` |
 | `rate_per_minute` | 1 分あたりの要求の回数 | 600 |
 | `admin` | 管理の API (`/admin/...`) を読んでよいか。アプリには付けない | `false` |
 
@@ -179,7 +180,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 - `models`・`services`・`external_providers`: `capabilities`・`GET /v1/models`・チャットの `model` の解決。
 - `default_class`・`max_class`・`concurrency`・`rate_per_minute`: 互換のチャット API・埋め込み・AI サービスの API・ジョブ・Web 検索の要求 ([クラスと上限](#クラスと上限))と、窓 (`concurrency.batch` が窓の同時件数の上限。窓を開く要求は `rate_per_minute` にも数える)。
 - `admin`: `GET /admin/arbiter`。
-- `files_bytes`・`files_ttl_seconds`: 仮置きのファイル ([仮置きのファイル](#仮置きのファイル))。`files_bytes` が 0 のトークンは、ファイルを預けられない。
+- `jobs`・`memo`: ジョブと結果の記憶 ([作業ディレクトリと結果の記憶](#作業ディレクトリと結果の記憶))。
 
 ### endpoints import
 
@@ -231,7 +232,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 `code` が判断に使う値で、`message` は `code` と同じです。`type` は状態から決めます (400・413・422 `invalid_request_error`・401 `authentication_error`・403 `permission_error`・404 `not_found_error`・429 `rate_limit_error`・503・529 `overloaded_error`・それ以外 (408・409・415・502・507 など) `api_error`)。429 と 503 の一部は `Retry-After` (秒) を付けます。管理の API だけは、方針・表・束が使えないとき、その理由を英語の文で `error.detail` に足します (`code` は `invalid_policy`・`invalid_token_request`・`invalid_endpoints`・`invalid_bundles`)。
 
-`code` の全部の一覧 (状態・いつ・再試行してよいか) は [api/reference.md の「エラー code 一覧」](api/reference.md#4-エラー-code-一覧) にあります。各 `code` が出る場面の説明は、この文書の該当の節 ([クラスと上限](#クラスと上限)・[窓](#窓)・[仮置きのファイル](#仮置きのファイル)・[AI サービスの API](#ai-サービスの-api)・[ジョブ](#ジョブ)・[Web 検索](#web-検索-post-v1search)・[埋め込み](#post-v1embeddings)) にあります。
+`code` の全部の一覧 (状態・いつ・再試行してよいか) は [api/reference.md の「エラー code 一覧」](api/reference.md#4-エラー-code-一覧) にあります。各 `code` が出る場面の説明は、この文書の該当の節 ([クラスと上限](#クラスと上限)・[窓](#窓)・[作業ディレクトリと結果の記憶](#作業ディレクトリと結果の記憶)・[AI サービスの API](#ai-サービスの-api)・[ジョブ](#ジョブ)・[Web 検索](#web-検索-post-v1search)・[埋め込み](#post-v1embeddings)) にあります。
 
 ### GET /v1/models
 
@@ -336,15 +337,21 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 | 見出し | 値 | 既定 | 中身 |
 | --- | --- | --- | --- |
 | `X-AI-End-User` (要求) | 利用者の名。前後の空白を除いて 1〜256 文字、制御文字なし (`/` は使える)。見出しは ASCII だけ (ほかの文字は本文の欄で) | 無し (トークンそのもの) | 行の枠の順番を、トークンの中で利用者ごとに回す。束の前の行も利用者ごとに覚える。OpenAI の `user`・Anthropic の `metadata.user_id` も同じに読み、見出しが先。見出しの名が使えなければ 400 だが、**本文の欄の使えない値 (空・257 文字以上・文字列でない・制御文字) は、名乗り無しとして読み飛ばす** (標準のクライアントが自分の決まりで埋める欄なので)。名は権限を変えず、ログにも応答にも出さず、行のサーバーにも送りません |
-| `X-AI-Wait-Events` (要求) | `1` か `0` | `0` | `1` のストリームの要求は、行の枠を 2 秒待つと、いま前に何件あるかを知らされ、件数が変わるたびにまた知らされます。待ちを知らせたときは、枠を得たときに終わりも知らされます。どれも返事の最初の中身より前です。ストリームでない要求では何もしません |
+| `X-AI-Wait-Events` (要求) | `1` か `0` | `0` | `1` のストリームの要求は、待つ間の様子を知らされます: 行の枠 (`slot`。2 秒待つと前に何件あるか、件数が変わるたびにまた)・GPU の順番 (`queue`。モデルを切り替える待ち)・モデルの読み込み (`loading`)。各 stage の待ちが終われば `done: true` を 1 回知らされます。検索のあとの段で待つときも知らされます。ストリームでない要求では何もしません。付けない要求の流れは変わりません |
 | `X-AI-Row` (応答) | 答えた行の id | 埋め込みと AI サービス (ocr・tts など) の応答だけに付く。チャットの応答には付かない | 誤りの応答には付かない |
 
-待ちの知らせの中身は、両方の形で同じ JSON です。`ahead` は先に枠を得る呼び出しの数 (`0` は次)、`done` は枠を得たか。
+待ちの知らせの中身は、両方の形で同じ JSON です。`stage` は待っているもの (`slot`・`queue`・`loading`)、`ahead` は先に進む呼び出しの数 (`0` は次。`loading` には付かない)、`done` はその stage の待ちが終わったか。
 
 ```json
-{"type": "ai_router_wait", "ahead": 2, "done": false}
-{"type": "ai_router_wait", "ahead": 0, "done": true}
+{"type": "ai_router_wait", "stage": "slot", "ahead": 2, "done": false}
+{"type": "ai_router_wait", "stage": "slot", "ahead": 0, "done": true}
+{"type": "ai_router_wait", "stage": "queue", "ahead": 1, "done": false}
+{"type": "ai_router_wait", "stage": "queue", "done": true}
+{"type": "ai_router_wait", "stage": "loading", "done": false}
+{"type": "ai_router_wait", "stage": "loading", "done": true}
 ```
+
+`queue` と `loading` は GPU グループの表から出します。別のモデルが使っている間は `queue`、その前のモデルを下ろしている間と、表に無かったモデルが読み込まれる間 (最初の言葉まで) は `loading` です。ルーターが再起動した直後に、サーバーが既に載せているモデルを呼ぶと、短い間 `loading` が出ることがあります。音・画像の同期の API には出来事の流れが無いので、これらは出ません。
 
 書き方は、各形のストリームの文法を壊さないものにしてあります。
 
@@ -359,7 +366,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 - 要求のクラスは、ヘッダ `X-AI-Priority` (`interactive`・`user_job`・`batch`)、OpenAI 互換の `service_tier: "flex"` (`batch`)・`"priority"` (`interactive`) の順に読みます。無ければ、トークンの `default_class`。トークンの `max_class` より急なものは、`max_class` に下げて受けます (断らない。受けたクラスは `X-AI-Class`)。
 - トークンごと・クラスごとの**同時に走る要求の数** (`concurrency`) を超えると `429 too_many_running` (`Retry-After: 1`)。数えるのは、行の枠を待っている間も含みます。
-- トークンごとの**1 分あたりの要求の数** (`rate_per_minute`) を超えると `429 rate_limited` (`Retry-After` は次の 1 分までの秒)。数えるのは、互換のチャット API・埋め込み・AI サービスの API (文字起こし・読み上げ・画像の生成・OCR・顔・CLIP)・ジョブの作成 (`POST /v1/jobs`)・`POST /v1/search`・窓を開く要求 (`POST /v1/windows`) の 1 回ずつです。窓の更新と返却・ファイルの仮置きは数えません。サーバー側の `web_search` の検索も 1 回ずつ数えます (超えた検索は `too_many_requests` の失敗のブロックで、その次の歩がその要求の最後)。
+- トークンごとの**1 分あたりの要求の数** (`rate_per_minute`) を超えると `429 rate_limited` (`Retry-After` は次の 1 分までの秒)。数えるのは、互換のチャット API・埋め込み・AI サービスの API (文字起こし・読み上げ・画像の生成・OCR・顔・CLIP)・ジョブの作成 (`POST /v1/jobs`)・`POST /v1/search`・窓を開く要求 (`POST /v1/windows`) の 1 回ずつです。窓の更新と返却は数えません。サーバー側の `web_search` の検索も 1 回ずつ数えます (超えた検索は `too_many_requests` の失敗のブロックで、その次の歩がその要求の最後)。
 - サーバー側の `web_search` を宣言した要求は、**1 つでモデルを最大 10 回呼びます** (検索の間の歩)。1 分の回数は、要求の始めの 1 回と検索の回数だけを数え、歩の数は数えません。`max_uses` を超えた呼び出しと入力の悪い呼び出しは、検索をせず 1 分の回数も使わないので、この 10 歩の上限だけで縛ります。
 - 数はプロセスの中にあり、再起動で 0 に戻ります。
 - `batch` の要求は、窓の外では受けません (`429 window_required`、`Retry-After: 5`)。窓の下では、同時実行の数の上限と、窓の同時件数の両方に収まる分だけ受けます。
@@ -398,7 +405,7 @@ Anthropic の形の要求 (`POST /v1/messages`) が `tools` に Anthropic の We
 - **失敗**は、応答は 200 のまま、結果のブロックの `content` を `{"type": "web_search_tool_result_error", "error_code": …}` にし、モデルにも失敗を伝えます。SearXNG が答えない・この機械に SearXNG が無い (`unavailable`)、トークンの 1 分の回数を超えた (`too_many_requests`)、語が 512 字を超える (`query_too_long`)、モデルの入力に `query` が無い・空 (`invalid_tool_input`)、`max_uses` を超えた (`max_uses_exceeded`)。`request_too_large` は返しません。
 - **使えないトークン・行**: 方針の `services` に `search` が無いトークンが宣言すると、`400 web_search_not_allowed` で断ります (呼び手が気づかないまま、検索なしで答えるのを避けるため)。行のモデルがツールを呼べない (`/v1/models` の `tools` が `false`) ときは `400 web_search_not_supported`。
 - **数え方**: 検索は、トークンの 1 分の回数 (`rate_per_minute`) に 1 回ずつ数えます。同時実行の数は、チャットの要求の分だけで、検索を別に数えません (同時に 1 件のトークンでも検索できるように)。クラスと窓はチャットの要求のもので、窓 (`X-AI-Window`) の下の要求も検索できます。
-- **ストリーム**: `server_tool_use` は、`content_block_start` (`input: {}`)・`input_json_delta` (引数を 1 つにまとめて)・`content_block_stop`。検索の間は止まり、結果は `content_block_start` に丸ごと入れて `content_block_stop`。`index` は通しの番号です。`message_delta` の `usage` (要求の全部の歩の和) に `server_tool_use` が入ります。`message_start` の `input_tokens` は、行が返事の前に読んだ量を言ったときだけ 1 歩目のその値で (Anthropic の行)、ほかは 0 です。残った検索の結果がモデルより先に出る続きの要求でも 0 です。正しい値は `message_delta` のほうです。待ちの知らせ (`X-AI-Wait-Events`) は最初の中身より前だけで、検索のあとの歩の枠の待ちは知らせません。呼び手が切れると、検索もモデルの呼び出しも止め、同時実行の数と枠を返します。
+- **ストリーム**: `server_tool_use` は、`content_block_start` (`input: {}`)・`input_json_delta` (引数を 1 つにまとめて)・`content_block_stop`。検索の間は止まり、結果は `content_block_start` に丸ごと入れて `content_block_stop`。`index` は通しの番号です。`message_delta` の `usage` (要求の全部の歩の和) に `server_tool_use` が入ります。`message_start` の `input_tokens` は、行が返事の前に読んだ量を言ったときだけ 1 歩目のその値で (Anthropic の行)、ほかは 0 です。残った検索の結果がモデルより先に出る続きの要求でも 0 です。正しい値は `message_delta` のほうです。待ちの知らせ (`X-AI-Wait-Events`) は、検索のあとの歩の待ちも、その歩のモデルの呼び出しの前に知らせます。呼び手が切れると、検索もモデルの呼び出しも止め、同時実行の数と枠を返します。
 - **思考**: Anthropic の行の思考は、歩をまたいでも、署名ごと来たとおりに行へ渡します。モデルに見せるツールは宣言の中身によらず同じで、要求をまたいでも並びが変わらないので、思考の署名が結び付く `tools` は変わりません。送り返された返事は、検索の結果ごとに、モデルが作った歩に分けて読み戻します (思考も、その歩に付けて返します)。
 - **検索の語は外へ出ます。** モデルが作る検索の語は、この機械の SearXNG を通って、外の検索エンジンに送られます。会話の中の秘密 (ファイルの中身・鍵) が、会話に入れられた指示 (読ませたページ・文書) によって検索の語に入ることもありえます。運用者は、トークンの方針の `services` に `search` を足すかを、この点も含めて決めてください。検索が動くのは、方針が `search` を許し、さらに呼び手が要求ごとに道具を宣言したときだけです (2 段の同意)。
 
@@ -566,30 +573,16 @@ DELETE /v1/windows/{id}            → 204   (無い窓を返しても 204)
 
 需要は、呼び手が最後に言ってから 60 秒覚えます (窓を頼んだあと、204 でもう一度頼むまでの間も順番に数えるため)。
 
-### 仮置きのファイル
+### 作業ディレクトリと結果の記憶
 
-ルーターに仕事を頼むとき、ファイルは先に預けて id で指せます。ルーターが持つのは「今、処理している分」だけなので、容量も期限も小さく、預けたものは期限で消えます。残したいファイルは、呼び手が自分で保存してください。
+**AI-Router は呼び手のファイルを預かりません** (router-holds-no-files-2026-11-20.md)。`/v1/files` はありません。要求が終わったあとに、呼び手のファイルの中身・成果物は `router.db` にも `<data_dir>/files/` にも残りません。
 
-```
-POST /v1/files            multipart/form-data の `file`  →  200 {"id": "file_…", "object": "file", "bytes": 52428800,
-                                                               "created_at": 1730000000, "expires_at": 1730003600, "filename": "talk.wav",
-                                                               "purpose": "input", "mime_type": "audio/wav", "kind": "audio", "sha256": "…"}
-GET    /v1/files                 →  {"object": "list", "data": [ファイル, …], "has_more": false}   (新しい順、200 件まで。それより多ければ "has_more": true)
-GET    /v1/files/{id}            →  ファイル
-GET    /v1/files/{id}/content    →  中身 (attachment、`nosniff`。種類は、預けたファイルは中身から決めたもの、ツールが作った出力は**ツールの言う種類のまま**)
-DELETE /v1/files/{id}            →  {"id": "file_…", "object": "file", "deleted": true}
-```
-
-- **読めるのは作ったトークンだけ**。ほかのトークンからは、`id` を知っていても、無い id と同じ `404 file_not_found` です (一覧にも出ない)。持ち主を決めるのは `files::owner_of` の 1 か所です。
-- **種類は中身で決めます**。先頭のバイトを見て、音声 (WAV・FLAC・MP3・Ogg・AAC・AIFF・MP4/M4A・WebM)・動画 (MP4・QuickTime・WebM)・画像 (PNG・JPEG・GIF・WebP・BMP・TIFF) だけを受けます。ほかは `415`。ファイル名と `Content-Type` は信じません (名前は表示のために、パスと制御文字を除いて 128 字までに整えます)。`purpose` などほかの欄は読みません。
-- **ジョブが作った出力の種類は、ジョブの言うままです** (拡張子から決めます。SVG は `image/svg+xml`)。中身で確かめるのは、預けた (アップロードの) ファイルだけです。代わりに、ダウンロードの応答には、どのファイルにも `X-Content-Type-Options: nosniff`・`Content-Disposition: attachment`・`Content-Security-Policy: sandbox` を付けます (ページとして開かれても、起源の無い、何も動かさず何にも届かないページになります)。**自分のオリジンから再配信するアプリは、記録の `mime` をそのまま `Content-Type` にせず、自分で決めて**、同じ 3 つを付けてください。
-- **容量と期限**はトークンの方針 (`files_bytes`・`files_ttl_seconds`) です。期限は預けた時刻から数え、同じ中身をもう一度預けると期限が延びます。容量を超えるとき (中身が分かってから、持っている分を数えて) は `507 files_full`。1 回に預けられる大きさ (`max_file_mb`) を超えるときは、受けている途中で `413 file_too_large` を返します。1 人の持ち主が持てるファイルの数は `[files] files_per_owner` (既定 10,000。預けたものとジョブの出力を合わせて、期限の切れたものは数えない) までで、超えると `507 files_full` です (小さなファイルなら容量の中でいくらでも積めて、持っている分を数えるのが重くなるため。チャットの置き場の `files_per_token` に当たります)。
-- **受けている途中**: 要求の席 (`uploads_per_token`) は、本文を読む前に取ります (`files_bytes` が 0 なら、本文を読まずに `403 files_not_allowed`)。1 つのトークンの預ける途中のものは、合わせてそのトークンの `files_bytes` までです。それとは別に、1 つのトークンの要求が一時の領域に持つ分は、預ける途中のものと、AI サービスの API の要求が運ぶファイル (下の文字起こし・画像) を合わせて `spool_mb_per_token` (既定は `spool_mb` の 1/4、ただし `max_file_mb` 以上) までです (`files_bytes` が 0 のトークンも。1 つのトークンが一時の領域を全部取って、ほかのトークンを止めることはありません)。全体の `spool_mb` も別に見ます。どれかを超えると `429 uploads_busy`。`upload_idle_seconds` (既定 60 秒) の間なにも送らない要求は `408 upload_idle` で終え、席と一時の領域を返します。multipart の部分は、`file` 以外も受けるそばから読んで捨てます。部分の見出しは 1 MiB までしか持たず、それを超えても終わらない本文は `400 invalid_multipart` です (本文の上限まで、メモリに積みません)。ファイルを運ぶ AI サービスの API (下) も、同じ決まりで読みます。
-- **同じ中身は持ち主の中で 1 つ**。同じ持ち主が同じ中身を預けると、同じ `id` が返り、容量は 1 回分です (ジョブの出力が同じ中身なら、別の `id` で同じ実体を持ちます)。**持ち主が違えば、同じ中身でも実体は別**で、仮置き全体の量にもそれぞれ数えます。ほかの持ち主が同じ中身を持っているかは、容量・全体の上限・かかる時間のどれからも分かりません。実体は `SHA-256("ai-router file\0" + 持ち主 + "\0" + 中身の SHA-256)` の名前で `<data_dir>/files/blobs/` に置き、その持ち主の行が 1 つも無くなれば消えます。
-- **掃除**: 1 分ごとに、期限の切れたファイルと覚え書きを消します。仮置き全体 (`total_mb`) を超えるときは、新しいファイルを入れる前に、**入れる持ち主自身の**古いものから消します (ほかの持ち主のファイルは、期限が来るまで消しません。自分の分を消しても足りなければ `507 files_full` で、そのときは何も消しません)。1 つのトークンが全体を埋めて、ほかのトークンのファイルを追い出すことはありません。セットアップが作る型 `app` のトークンの `files_bytes` は、全体 (既定 20 GiB) の半分の 10 GiB です。全体の量は、実体の表 (`router.db` の `blobs`) と合計の 1 行 (`files_held`) に、行を変えるのと同じトランザクションで足し引きします (書くたびに全部の行を数え直しません)。実体のファイルを消すのは、そのトランザクションが確定した後です。再起動のとき、受け取りの途中で残った一時ファイル・行の無い実体・実体の無い行を消し、全体の量を行から数え直します。
-- **`router.db` の形** (2026-11-08、[chat-product-split-v1a-2026-11-08.md](AI/prs/chat-product-split-v1a-2026-11-08.md)): `files` に `blob` の列が増え、`blobs`・`files_held` の表が増えたので、スキーマが替わっています。前の形の `router.db` は開くときに止まります。ファイル (と `-wal`・`-shm`) を消して作り直してください (移すコードはありません。トークン・表・束も作り直しになります)。前の `<data_dir>/files/blobs/` の実体は、次に起動したとき、行が無いので消えます。
-- **中身から作ったものの覚え書き** (段 R5 の文字起こしなど) は、中身のハッシュで引き、同じファイルでは作り直しません。持ち主ごとに別で、期限はトークンのファイルの期限、全体は `memo_mb`。`files_bytes` が 0 のトークンは覚えません。
-- ジョブ ([ジョブ](#ジョブ)) が作るファイルも同じ仮置きに置き、同じ容量に数えます。
+- **作業ディレクトリ** `<data_dir>/files/tmp/`: 要求の間だけ。要求が運ぶファイル (文字起こしの録音・OCR・顔・CLIP の画像・ジョブの入力) を、受けるそばから書き、中身から種類を決め (`sniff`)、処理し、要求が終われば (切れたときも) 消します。ジョブが作る成果物も、ここで作って呼び手へ流し、1 つずつ流し終えたそばから消します。起動のときは `tmp/` を空にし、古い版が作った `blobs/` も消します。
+- **席**: 要求の席 (`uploads_per_token`) は本文を読む前に取ります。1 つのトークンの要求が作業ディレクトリに持つ分は `spool_mb_per_token` まで、全体は `spool_mb` までで、超えると `429 uploads_busy` (`Retry-After: 5`)。`upload_idle_seconds` (既定 60 秒) の間なにも送らない要求は `408 upload_idle` で終え、席と領域を返します。1 回に受けるのは `max_file_mb` まで (超えると `413 file_too_large`)。multipart の部分は受けるそばから読み、部分の見出しは 1 MiB までしか持ちません (超えても終わらないなら `400 invalid_multipart`)。
+- **種類は中身で決めます**: 先頭のバイトを見て、音声 (WAV・FLAC・MP3・Ogg・AAC・AIFF・MP4/M4A・WebM)・動画 (MP4・QuickTime・WebM)・画像 (PNG・JPEG・GIF・WebP・BMP・TIFF) だけを受けます。ほかは `415`。ファイル名と `Content-Type` は信じません。
+- **結果の記憶 (memo)**: 文字起こし・OCR の結果は、中身の SHA-256 などを鍵に、トークンごとに覚え、同じものを作り直しません。覚えるのは結果の文字 (JSON) だけで、ファイルではありません。方針の `memo` が `true` のトークンだけ。覚える時間は `[files] memo_ttl_seconds` (既定 3600 秒)、全体は `memo_mb`。1 分ごとに期限の切れたものを消します。
+- **ジョブの入力・出力**は [ジョブ](#ジョブ) を見てください。
+- **`router.db` の形** (2026-11-20): `files`・`blobs`・`files_held`・`jobs` の表が無くなったので、スキーマが替わっています。前の形の `router.db` は開くときに止まります (`SchemaMismatch`)。ファイル (と `-wal`・`-shm`) を消して作り直してください (移すコードはありません。トークン・表・束も作り直しになります)。方針の欄も `files_bytes`・`files_ttl_seconds` から `jobs`・`memo` に替わり、古い欄を持つ方針は読めません。`[files]` の `total_mb`・`files_per_owner` も、書いてあれば設定が読めません。
 - 中身はログに出しません。
 
 ### AI サービスの API
@@ -604,7 +597,7 @@ DELETE /v1/files/{id}            →  {"id": "file_…", "object": "file", "dele
 
 #### POST /v1/audio/transcriptions
 
-OpenAI の文字起こし。multipart で、録音は `file` か、預けたファイル `file_id` (両方は `input_twice`)。音声か動画なら何でも受けます (音声の取り出しと窓への区切りは whisper のサービスの中で、録音の長さによりません)。
+OpenAI の文字起こし。multipart で、録音は `file`。音声か動画なら何でも受けます (音声の取り出しと窓への区切りは whisper のサービスの中で、録音の長さによりません)。
 
 | 欄 | 中身 |
 | --- | --- |
@@ -615,8 +608,8 @@ OpenAI の文字起こし。multipart で、録音は `file` か、預けたフ�
 | `temperature`・`timestamp_granularities[]=word` | 読んで使いません (`X-AI-Ignored` で知らせます) |
 | `priority` | クラス |
 
-- 同じ録音 (中身のハッシュ) を、同じトークンが、同じ行で頼むと、サービスを呼ばずに前の結果で答えます。トークンごとに別で、`files_bytes` が 0 のトークンは覚えません (仮置きの[覚え書き](#仮置きのファイル))。
-- 録音は、受けながら仮置きの一時ファイルに書き、サービスへ送ったら消します。1 回に受けるのは `[files] max_file_mb` まで。multipart の読み方 (見出しを 1 MiB までしか持たない・文字の欄は 64 KiB まで・`upload_idle_seconds` の間なにも来なければ `408 upload_idle`) と一時の領域の上限 (`uploads_per_token`・`spool_mb_per_token`・`spool_mb`) は、[仮置きのファイル](#仮置きのファイル)の「受けている途中」と同じです (`files_bytes` が 0 のトークンも)。
+- 同じ録音 (中身のハッシュ) を、同じトークンが、同じ行で頼むと、サービスを呼ばずに前の結果で答えます。トークンごとに別で、方針の `memo` が `false` のトークンは覚えません ([結果の記憶](#作業ディレクトリと結果の記憶))。
+- 録音は、受けながら仮置きの一時ファイルに書き、サービスへ送ったら消します。1 回に受けるのは `[files] max_file_mb` まで。multipart の読み方 (見出しを 1 MiB までしか持たない・文字の欄は 64 KiB まで・`upload_idle_seconds` の間なにも来なければ `408 upload_idle`) と一時の領域の上限 (`uploads_per_token`・`spool_mb_per_token`・`spool_mb`) は、[作業ディレクトリと結果の記憶](#作業ディレクトリと結果の記憶)のとおりです。
 
 #### POST /v1/audio/speech
 
@@ -629,7 +622,7 @@ OpenAI の読み上げ。JSON `{"model", "input", "voice", "speed", "response_fo
 OpenAI の画像の生成。JSON `{"model", "prompt", "n", "size", "response_format", "priority"}` と、エンジンの欄 `negative_prompt`・`seed`・`steps`。
 
 - `prompt` は 4,000 字まで。`n` は 1 から 8 で、行の `max_images` (既定 4) まで。`size` は `"幅x高さ"` で、各辺は 64 から 4096 の 16 の倍数、行の `max_image_side` (既定 1024) まで。書かなければ 1024 (行の上限が小さければそれ)。行の上限を超えると `n_over_limit`・`size_over_limit`。
-- 答えは `{"created", "data": [{"b64_json"}]}`。`response_format: "url"` なら `{"url", "file_id"}`: 画像をトークンの仮置きに出力として置き、`url` は `GET /v1/files/{id}/content` の道 (同じトークンが要る。`public_url` を設定していればその前置き付き)。`files_bytes` が 0 のトークンは `files_not_allowed`。
+- 答えは `{"created", "data": [{"b64_json"}]}`。`response_format` は `b64_json` だけです (AI-Router は画像を預からないので、`url` は `400 unsupported_response_format`)。
 - 画像は PNG で、中身を見て確かめます。エンジンが言った大きさと違う・PNG でない・失敗したときは `502`。
 - `quality`・`style`・`background`・`output_format`・`output_compression`・`moderation`・`user` は読んで使いません (`X-AI-Ignored`)。
 
@@ -639,12 +632,12 @@ AI ワーカーの API (`/api/ai/ocr`・`faces`・`embed`・`encode-text`) を�
 
 | 道 | 要求 | 答え |
 | --- | --- | --- |
-| `POST /v1/ocr` | multipart: `image` か `file_id`。`device` (`auto`・`cpu`・`cuda:<n>`、既定 `auto`)・`model`・`priority` | `{text, layout, coordinate_space, image_size, provider, device, warnings}` |
-| `POST /v1/faces` | multipart: `images` (繰り返し)・`file_id` (繰り返し)。32 枚まで・合計 128 MiB まで。`frame_ms` (任意): 動画から切った 1 枚ごとの時刻 (ミリ秒、静止画は `null`) の JSON の配列を、枚数ぶん、`images` の次に `file_id` の順で。顔の `frame_ms` と `detector_face_id` の時刻になる (合わなければ `400 invalid_frame_ms`) | `{"results": [{"faces": [...]} \| {"error"}, …]}` (入れた順) |
+| `POST /v1/ocr` | multipart: `image`。`device` (`auto`・`cpu`・`cuda:<n>`、既定 `auto`)・`model`・`priority` | `{text, layout, coordinate_space, image_size, provider, device, warnings}` |
+| `POST /v1/faces` | multipart: `images` (繰り返し)。32 枚まで・合計 128 MiB まで。`frame_ms` (任意): 動画から切った 1 枚ごとの時刻 (ミリ秒、静止画は `null`) の JSON の配列を、枚数ぶん、`images` と同じ順で。顔の `frame_ms` と `detector_face_id` の時刻になる (合わなければ `400 invalid_frame_ms`) | `{"results": [{"faces": [...]} \| {"error"}, …]}` (入れた順) |
 | `POST /v1/clip/image` | 同じ (`frame_ms` も)。`include_perceptual_hash` (`true`・`false`) | `{"results": [{"embedding", …}, …]}` |
 | `POST /v1/clip/text` | JSON `{"texts": [...]}` 256 件まで・各 1,000 字まで | `{"model", "vectors": [[…] \| null, …]}` |
 
-- 画像は PNG・JPEG・GIF・WebP・BMP・TIFF で、中身を見て確かめます (ほかは `415`)。1 枚 64 MiB まで。multipart の読み方と一時の領域の上限は、文字起こしと同じです ([仮置きのファイル](#仮置きのファイル)の「受けている途中」)。
+- 画像は PNG・JPEG・GIF・WebP・BMP・TIFF で、中身を見て確かめます (ほかは `415`)。1 枚 64 MiB まで。multipart の読み方と一時の領域の上限は、文字起こしと同じです ([作業ディレクトリと結果の記憶](#作業ディレクトリと結果の記憶))。
 - OCR は、同じ画像・行・`device` を同じトークンが頼むと、前の結果で答えます。
 
 ### Web 検索 (POST /v1/search)
@@ -693,37 +686,39 @@ Anthropic 互換 API のサーバー側の `web_search` (段 W2) は、同じ検
 
 ### ジョブ
 
-エンジンの長い仕事 (数分かかる分離・曲の生成) は、ジョブで頼みます。頼む・様子を聞く・取り消すの 3 つで、出力は仮置きのファイルです ([仮置きのファイル](#仮置きのファイル))。
+エンジンの長い仕事 (数分かかる分離・曲の生成) は、ジョブで頼みます。**ジョブは 1 本の要求の中で終わります**: 入力は本文の multipart、進み具合と出力は同じ接続の応答です。AI-Router は何も預かりません ([作業ディレクトリと結果の記憶](#作業ディレクトリと結果の記憶))。
 
 ```
-POST /v1/jobs {"kind": "separation", "input": {"file_id": "file_…"}, "model": "<行の id>",
-               "params": {"separation_model": "two-stems", "stems": ["vocals"]}, "priority": "user_job"}
-→ 202 {"id": "job_…", "object": "job", "kind": "separation", "state": "queued", "progress": null, "stage": "queued",
-       "error": null, "outputs": [], "warnings": [], "created_at": 1730000000, "expires_at": 1730003600}
-GET    /v1/jobs/{id}   → 同じ形。`state` は queued・running・done・failed。`progress` は 0〜1 か null。
-                         done なら `outputs`: [{"file_id", "name": "vocals.wav", "mime_type": "audio/wav", "bytes"}]
-GET    /v1/jobs        → {"object": "list", "data": [ジョブ, …], "has_more": false}   (新しい順、100 件まで)
-DELETE /v1/jobs/{id}   → {"id": "job_…", "object": "job", "deleted": true}
+POST /v1/jobs   multipart/form-data
+  spec  (application/json)  {"kind": "separation", "model": "<行の id>", "params": {"separation_model": "two-stems", "stems": ["vocals"]}, "priority": "user_job"}
+  input (ファイル。種類を問わず名前は `input`。1 つだけ)
+→ 200 multipart/mixed; boundary=…   (ジョブが終わるまで流れ続ける)
+    part: {"type":"progress","state":"queued"|"loading"|"running","stage"?,"progress"?,"ahead"?}   状態が変わるたび
+    part: {"type":"heartbeat"}                                                                      15 秒ごと
+    part: 成果物 (Content-Type: 中身の型。Content-Disposition: attachment; name=…; filename=…; filename*=UTF-8''…。
+          X-AI-Output-Meta: {"name","mime_type","bytes"})  できたものから 1 つずつ。stem ごとなど
+    part: {"type":"done","warnings"?:["truncated"]}  か  {"type":"failed","error":{"code","message"}}
 ```
+
+呼び手が切れればジョブは取り消され (エンジンのジョブも消す)、作業ファイルも消えます。ルーターが途中で止まれば流れが切れ、呼び手はそのジョブを失敗 (`router_restarted`) として扱います (自動でやり直しません)。`ai-router-client` の `RouterClient::job(&JobRequest, Vec<JobInput>)` が、この流れを `JobEvent` (`Progress`・`Heartbeat`・`Output`・`Warning`・`Done`・`Failed`) として読みます。出来事の part の `state` は、行の枠か GPU の順番を待つ間が `queued` (`ahead` つき)、モデルを入れ替えている・読み込んでいる間が `loading`、動いている間が `running` です。
 
 | `kind` | 入力 | `params` | 出力 |
 | --- | --- | --- | --- |
-| `separation` | `input.file_id`: 音声か動画。先頭の 20 分を、ffmpeg で 16 bit・ステレオ・44.1 kHz の WAV にしてエンジンへ渡す (超えるなら `warnings` に `truncated`) | `separation_model` (行の管理者が許し、エンジンが持つモデル。書かなければ先頭)・`stems` (そのモデルの stem から) | stem ごとに 1 ファイル `<stem>.wav` (か `.flac`) |
+| `separation` | part `input`: 音声か動画。先頭の 20 分を、ffmpeg で 16 bit・ステレオ・44.1 kHz の WAV にしてエンジンへ渡す (超えるなら `done` の `warnings` に `truncated`) | `separation_model` (行の管理者が許し、エンジンが持つモデル。書かなければ先頭)・`stems` (そのモデルの stem から) | stem ごとに 1 ファイル `<stem>.wav` (か `.flac`) |
 | `music` | なし | `tags` (必須・2,000 字まで)・`lyrics` (16,000 字まで。歌の無い曲を作れないエンジンには必須)・`duration` (秒。長さを歌詞で決めるエンジンには書かない・秒で決めるエンジンには必須。5 から行の上限 `max_duration` まで)・`seed`・`plan` (`full`・`melody`・`off`)・`score` (64,000 字まで)・`only_score`・`candidates` (YuE2-Turbo だけ 2 まで) | 曲ごとに `music-<n>.<ext>` と、楽譜があれば `score-<n>.abc` (`text/vnd.abc`) |
-| `cover` | `input.file_id`: 音声か動画。先頭の 10 分を 24 kHz・モノラルの FLAC にしてエンジンへ渡す (40 MiB まで) | `tags` (必須)・`lyrics` (YuE2-Turbo では必須。録音を受けて歌の無い曲を作れる music-gen の行は無しでもよい)・`seed` | `music-1.<ext>` と楽譜 |
-| `upscale` | `input.file_id`: 画像 (PNG・JPEG・GIF・WebP・BMP・TIFF)。[高解像度化](#高解像度化-upscale) | `upscale_model` (書かなければ先頭の 2 倍のモデル) | `<元の名前>-x<倍率>.png` の 1 ファイル。アルファがあれば付けて返す |
+| `cover` | part `input`: 音声か動画。先頭の 10 分を 24 kHz・モノラルの FLAC にしてエンジンへ渡す (40 MiB まで) | `tags` (必須)・`lyrics` (YuE2-Turbo では必須。録音を受けて歌の無い曲を作れる music-gen の行は無しでもよい)・`seed` | `music-1.<ext>` と楽譜 |
+| `upscale` | part `input`: 画像 (PNG・JPEG・GIF・WebP・BMP・TIFF)。[高解像度化](#高解像度化-upscale) | `upscale_model` (書かなければ先頭の 2 倍のモデル) | `<元の名前>-x<倍率>.png` の 1 ファイル。アルファがあれば付けて返す |
 | `image` | なし | `prompt` (必須・4,000 字まで)・`negative_prompt` (`negative` も可・4,000 字まで)・`size` (`<幅>x<高さ>`・64〜4,096 の 16 の倍数・`auto` 可)・`n` (`count` も可・1〜8、既定 1)・`seed`・`steps` (1〜200) | `image-1.png`〜`image-<n>.png` (`image/png`) |
-| `video` | `input.file_id`: 画像。**任意** (あれば先頭の画像から `i2v`、なければ文だけの `t2v`)。[動画](#動画-video) | `prompt` (必須)・`steps`・`frames`・`res`・`seed` | `video.webm` (`video/webm`) の 1 ファイル |
-| `mesh` | `input.file_id`: 画像 (必須)。[メッシュ](#メッシュ-mesh) | `format`・`mc_resolution`・`remove_background`・`foreground_ratio` | `mesh.glb` (`model/gltf-binary`) か `mesh.obj` (`model/obj`) の 1 ファイル |
+| `video` | part `input`: 画像。**任意** (あれば先頭の画像から `i2v`、なければ文だけの `t2v`)。[動画](#動画-video) | `prompt` (必須)・`steps`・`frames`・`res`・`seed` | `video.webm` (`video/webm`) の 1 ファイル |
+| `mesh` | part `input`: 画像 (必須)。[メッシュ](#メッシュ-mesh) | `format`・`mc_resolution`・`remove_background`・`foreground_ratio` | `mesh.glb` (`model/gltf-binary`) か `mesh.obj` (`model/obj`) の 1 ファイル |
 
 - **欄**: `model` は行の id か `model` の名前 (カバーは、エンジンを書かなければ YuE2-Turbo の行だけ)。書かなければ、AI-Router が系統の行を選びます ([行の選び方](#get-v1engines))。`engine` は曲 (`music`) の系統 (`music-gen`・`yue2-turbo`。カバーは `yue2-turbo` (既定) か、録音を受ける行への `music-gen`。ほかは `400 invalid_engine`) で、行を名指ししない呼び手が、どちらのエンジンで作るかを言います。`image`・`video`・`mesh`・`upscale`・`separation` には `engine` を書けません (書くと `400 invalid_engine`)。`priority` は書かなければ `user_job` (トークンの `max_class` まで下げる。`batch` は窓の下だけ、`X-AI-Window`)。知らない欄は `invalid_params` (`params`)・`invalid_json` (外側)。
-- **頼むときに確かめること**: 入力の種類と持ち主 (ほかのトークンのファイルは `file_not_found`)・欄の範囲・エンジンが言う能力 (モデルの一覧・`GET /api/ai/music`)。合わなければ、順番を待たずに `400` を返します。
+- **頼むときに確かめること** (流れが始まる前に `4xx` で返します): 方針の `jobs` (`false` なら `403 jobs_not_allowed`)・`spec` の形 (`spec_missing`・`invalid_spec`)・入力の種類 (`input_missing`・`input_not_expected`・`unsupported_media`)・欄の範囲・エンジンが言う能力 (モデルの一覧・`GET /api/ai/music`)。合わなければ、順番を待たずに `400` を返します。
 - **順番**: ジョブはトークンとクラスごとの同時実行数に数え (待っている間も。超えると `429 too_many_running`)、そのあと行の枠をクラスの順で待ちます。エンジンは 1 つずつしか受けないので、同じエンジンへの 2 件目は、エンジンに 409 で断られずに、ここで `queued` のまま待ち、1 件目が終わると進みます。待つのは最長 30 分で、過ぎると `failed` (`model_busy`)。
-- **取り消し**: `DELETE` は、走っているジョブを止め (エンジンのジョブも消すので、エンジンは GPU を使い続けない)、記録と、作ったファイルを消します。順番を待っているジョブも消せて、エンジンには届きません。完了したジョブの `DELETE` は、記録と出力のファイルを消します。
-- **失敗**: `failed` のとき、`error.code` は `engine_failed` (エンジンの失敗・形や大きさがエンジンの言ったものと違う。エンジンの言葉は答えに出さずログに残す。高解像度化ではプログラムの失敗・出力が PNG でない・大きさが違う)・`conversion_failed` (ffmpeg が入力を読めなかった。高解像度化・動画・メッシュでは、画像を読む子が動かなかった。画像を読む子が入っていない機械の動画では、PNG・JPEG でない先頭の画像)・`unreadable_image`・`image_too_large` (高解像度化・動画・メッシュ。ふつうは頼むときに 400 で断る)・`out_of_memory` (動画: エンジンのジョブが `code: out_of_memory` で失敗した。メッシュ: エンジンが CUDA のメモリ不足 (507) と答えた。`mc_resolution` を自動で下げて送り直すことはしない。呼び手が下げて頼み直す)・`audio_too_long` (カバーの FLAC が 40 MiB を超える)・`model_busy`・`files_full`・`file_too_large` (出力がトークンの容量・1 ファイルの上限に収まらない)・`restarted` (ルーターが止まったとき走っていた)・`internal`。出力は 1 つも残りません。
-- **期限**: ジョブの記録も、トークンの `files_ttl_seconds` で消えます。ルーターを再起動すると、走っていたジョブは `failed` (`restarted`) になります。覚えているのはファイルだけです (方針 §4)。
-- **ほかのトークンには見えません**: 一覧にも出ず、`GET`・`DELETE` は `job_not_found`。ジョブの id は 96 ビットの乱数です。
-- **出力のファイル**は、アップロードと同じ容量に数え、同じ期限で消えます。`GET /v1/files/{file_id}/content` で取り、残したいものは呼び手が保存します。
+- **取り消し**: 呼び手が接続を切る (または成果物を 120 秒読まない) と、ジョブを止め (エンジンのジョブも消すので、エンジンは GPU を使い続けない)、作業ファイルを消します。順番を待っているジョブも同じで、エンジンには届きません。「ジョブを消す」API はありません。
+- **失敗**: `failed` のとき、`error.code` は `engine_failed` (エンジンの失敗・形や大きさがエンジンの言ったものと違う。エンジンの言葉は答えに出さずログに残す。高解像度化ではプログラムの失敗・出力が PNG でない・大きさが違う)・`conversion_failed` (ffmpeg が入力を読めなかった。高解像度化・動画・メッシュでは、画像を読む子が動かなかった。画像を読む子が入っていない機械の動画では、PNG・JPEG でない先頭の画像)・`unreadable_image`・`image_too_large` (高解像度化・動画・メッシュ。ふつうは頼むときに 400 で断る)・`out_of_memory` (動画: エンジンのジョブが `code: out_of_memory` で失敗した。メッシュ: エンジンが CUDA のメモリ不足 (507) と答えた。`mc_resolution` を自動で下げて送り直すことはしない。呼び手が下げて頼み直す)・`audio_too_long` (カバーの FLAC が 40 MiB を超える)・`model_busy`・`file_too_large` (出力が 1 ファイルの上限 `max_file_mb` に収まらない)・`internal`。呼び手の側では、流れが `done`・`failed` なしで切れることを `router_restarted` と呼びます。出力は 1 つも残りません。
+- **記録を持ちません**: ジョブの一覧・様子・消す API (`GET /v1/jobs`・`GET`/`DELETE /v1/jobs/{id}`) と `jobs` の表はありません。走っているジョブはメモリの数 (走っている件数) だけです。
+- **出力のファイル**は、できたそばから接続へ流して消えます。呼び手が受け取って自分で保存します (RAG-System の呼び手は part の本文をそのままディスクに書き、メモリに全部は置きません)。
 
 #### 高解像度化 (upscale)
 
@@ -739,7 +734,7 @@ DELETE /v1/jobs/{id}   → {"id": "job_…", "object": "job", "deleted": true}
 
 #### 動画 (video)
 
-HyperFlow H3 Flash (`hyperflow` の行。別の機械のエンジン) が作ります。映像と音声が入った WebM が 1 つ出ます。`input.file_id` の画像は**任意**で、あれば `i2v`、なければ `t2v` です (`flf2v`・`ref` は頼めません)。エンジンは値の一覧を答えないので、AI-Router が文書の値を持ち、頼むときに検べます (`GET /v1/engines` の `video-gen` が同じ値を答える)。
+HyperFlow H3 Flash (`hyperflow` の行。別の機械のエンジン) が作ります。映像と音声が入った WebM が 1 つ出ます。入力 (part `input`) の画像は**任意**で、あれば `i2v`、なければ `t2v` です (`flf2v`・`ref` は頼めません)。エンジンは値の一覧を答えないので、AI-Router が文書の値を持ち、頼むときに検べます (`GET /v1/engines` の `video-gen` が同じ値を答える)。
 
 | `params` | 値 | 誤りの code |
 | --- | --- | --- |
@@ -763,7 +758,7 @@ HyperFlow H3 Flash (`hyperflow` の行。別の機械のエンジン) が作り�
 
 #### メッシュ (mesh)
 
-TripoSR (`triposr` の行。別の機械のエンジン) が、1 枚の画像から 3D のメッシュを作ります。エンジンの `POST /generate` は答えが来るまで接続を開ける同期の API なので、AI-Router がジョブで包みます。`input.file_id` の画像は**必須**です (画像でなければ `415 unsupported_media`、なければ `400 input_missing`)。
+TripoSR (`triposr` の行。別の機械のエンジン) が、1 枚の画像から 3D のメッシュを作ります。エンジンの `POST /generate` は答えが来るまで接続を開ける同期の API なので、AI-Router がジョブで包みます。入力 (part `input`) の画像は**必須**です (画像でなければ `415 unsupported_media`、なければ `400 input_missing`)。
 
 | `params` | 値 |
 | --- | --- |
@@ -804,7 +799,7 @@ VOICEVOX・COEIROINK のラッパー (`tts-wrapper`)・TripoSR (`triposr`)・Hyp
 
 ### 管理の API
 
-管理の API (`/admin/tokens`・`/admin/endpoints`・`/admin/bundles`・`/admin/arbiter`、`benchmarks`、これから入る `models/discover`・`endpoints/unload`・`docs`) は [api/admin-api.md](api/admin-api.md) にまとめました。方針の `admin` が `true` のトークンだけが呼べます。管理のトークンは `token create` で、方針に `"admin": true` を書いて作ります。アプリには付けません。
+管理の API (`/admin/tokens`・`/admin/endpoints`・`/admin/bundles`・`/admin/arbiter`・`/admin/activity`・`/admin/gpus`、`benchmarks`、`models/discover`・`endpoints/unload`・`docs`) は [api/admin-api.md](api/admin-api.md) にまとめました。方針の `admin` が `true` のトークンだけが呼べます。管理のトークンは `token create` で、方針に `"admin": true` を書いて作ります。アプリには付けません。
 
 ## 管理画面
 
@@ -830,7 +825,7 @@ node_modules/.bin/vite build --configLoader runner    # dist/ ができる
 | 欄 | 中身 |
 | --- | --- |
 | `router` | `version`・`public_url` (設定したとき)・`checked_at` (最後の巡回が終わった時刻、ミリ秒) |
-| `token` | `id`・`name`・`default_class`・`max_class`・`classes` (指定できるクラス、急な順)・`concurrency`・`rate_per_minute`・`external_providers`・`files_bytes`・`files_ttl_seconds` |
+| `token` | `id`・`name`・`default_class`・`max_class`・`classes` (指定できるクラス、急な順)・`concurrency`・`rate_per_minute`・`external_providers`・`jobs`・`memo` |
 | `services` | 方針の `services` の系統ごとに `state` (`up`・`down`・`unknown`・`unavailable`)・`rows`・`up`。`unavailable` は、使える行が無い。`upscale` だけは行ではなく、プログラムと画像を読む子が入っているとき `up` (`rows` と `up` は 1)、入っていなければ `unavailable`。`search` も行ではなく、`[search] searxng_url` があれば `rows` は 1 で、`state` は死活の巡回が SearXNG に見たもの。無ければ `unavailable` |
 | `rows` | 使える行: `id`・`service`・`kind`・`state` (`up`・`down`・`unknown`)・`external` (公開 API か)・`latency_ms`。LLM の行は `model`・`label`・`context_length`・`images`・`thinking`・`thinking_levels`・`tools`・`web_search`・`max_parallel` (能力は `GET /v1/models` と同じ値。巡回が聞いたサーバーの答えと表を合わせたもの、無い欄は分からない。`web_search` は互換 API がサーバー側の `web_search` を動かすか)。埋め込みの行は `model` |
 | (束) | **束は `rows` に 1 行として出ます** (`bundles` の配列はありません)。`id` は束の名前、`kind` は `llm`、`label` は束の `label`、`service`・`model` は使える最初の中の行のもの、`state` は中のどれかが `up` なら `up`・無ければ `unknown` のものがあれば `unknown`・それ以外は `down`、`external` は使える中の行のどれかが公開 API か、`latency_ms` は答えている行の一番良いもの、能力は使える中の行の最小、`web_search` は行と同じ決まり、`max_parallel` は使える中の行の合計。束が持つ行は `rows` に出ません。`services` の `llm` は、束を 1 行と数えます (`rows`・`up`) |
@@ -878,9 +873,9 @@ let answer = router.capabilities().await?;                                     /
 | `engines()` | `GET /v1/engines` (`Engines`: `separation`・`tts`・`music`・`image-gen`・`video-gen`・`mesh-gen`・`upscale`・`clip`) |
 | `embed(model, inputs, &CallOptions)` | `POST /v1/embeddings` (base64 で受け、`Embedded {model, vectors, prompt_tokens}`) |
 | `open_window`・`renew_window`・`close_window` | 窓 (`Demand {pending, oldest_age_seconds}`。更新で窓が無いのは `None`) |
-| `upload_file`・`file`・`files`・`file_content`・`delete_file` | ファイルの仮置き |
-| `create_job`・`job`・`jobs`・`delete_job` | ジョブ (`JobKind`・`JobState`) |
+| `job(&JobRequest, Vec<JobInput>)` | ジョブ。入力を本文で送り、`JobEvent` の流れ (`Progress {state, stage, progress, ahead}`・`Heartbeat`・`Output {name, filename, content_type, meta, body}`・`Warning`・`Done`・`Failed {code, message}`) を返す。流れが `Done`・`Failed` なしで終わると `Failed { code: "router_restarted" }` |
 | `transcribe`・`speech`・`generate_images` | 文字起こし・読み上げ・画像の生成 |
+| `transcribe_stream`・`speech_stream` | 文字起こしの部分結果 (`TranscriptEvent::{Delta, Done}`)・読み上げの音を作りながら (`(content_type, Stream<Bytes>)`) |
 | `ocr`・`faces`・`clip_images`・`clip_text` | `/v1/ocr`・`/v1/faces`・`/v1/clip/image`・`/v1/clip/text` |
 
 - 呼び出しごとの指定は `CallOptions`: `class` (`X-AI-Priority`) と `window` (`X-AI-Window`)。裏の処理は `CallOptions::in_window(id)`。
@@ -940,15 +935,15 @@ AI-Router のセットアップは、`AI_ROUTER_APP_TOKENS` に書いた名前�
 | 音源の分離 | ffmpeg で最初の音声トラックを FLAC (44.1 kHz・ステレオ・16 bit) に切り出す。出力の stem を選んだ形式 (flac・wav・mp3) で保存する | `separation` (モデルと stem)。入力は FLAC (WAV の半分ほど) |
 | 吹き替え | 動画の音を 1 分ずつ WAV に切る | 1 分ごとに `separation` (stem は伴奏だけ) |
 | 音楽・カバー | カバーは録音の指定の範囲を FLAC (24 kHz・モノラル) に切り出す。楽譜に由来を書く。歌のない曲は、楽譜を先に作って伴奏にしてから曲を作る (ジョブ 2 つ) | `music`・`cover` |
-| 画像の生成 | 行の上限に合わせて切る。できた画像を作り直して確かめる | `POST /v1/images/generations` (`response_format: "url"`)。呼びかけを切ると、AI-Router がエンジンのジョブを止める |
+| 画像の生成 | 行の上限に合わせて切る。できた画像を作り直して確かめる | `POST /v1/images/generations` (`b64_json`)。呼びかけを切ると、AI-Router がエンジンのジョブを止める |
 | 読み上げ | 声と長さの確認 | `POST /v1/audio/speech` (`interactive`)。長い文は AI-Router が切って 1 つの WAV に繋ぐ |
 | 字幕の翻訳・吹き替えの訳 | 文の単位への組み立て・番号の読み取り・メモリの写し | `POST /v1/chat/completions` (`user_job`、`reasoning_effort: none`) |
 
-- **入力は仮置きへ、出力はフォルダへ**: 入力は `POST /v1/files` に流して送り (メモリに全部は載せない)、出力は `GET /v1/files/{id}/content` から、大きさと中身の種類を確かめながらジョブの作業場所に取ります。フォルダへの保存は呼び手がします。仕事が終わったら (失敗・取り消しでも)、入力のファイルとジョブ (出力も) を AI-Router から消します。
-- **進み具合と取り消し**: ジョブの `progress` と `stage` を 1 秒ごとに読み、画面のジョブに写します。取り消しは AI-Router の `DELETE /v1/jobs/{id}` で、エンジンの仕事が止まります。ジョブを作る要求の途中で取り消されたときは、答え (ジョブの id) を待ってから消します。ジョブの表をメモリに持つ呼び手は、再起動のときに、前の run が頼んだジョブを AI-Router から消します (出力を受け取る者がいないため)。
+- **入力は本文で、出力は流れから**: 入力は要求の本文 (multipart の `input`) に流して送り (メモリに全部は載せない)、出力は応答の part の本文を、ジョブの作業場所へそのままディスクに書きます。フォルダへの保存は呼び手がします。AI-Router に消す物はありません。
+- **進み具合と取り消し**: 流れの `progress` の出来事 (`state`・`stage`・`progress`・`ahead`) を画面のジョブに写します。取り消しは、流れを読むのをやめて接続を切ることで、エンジンの仕事が止まります。AI-Router の再起動で流れが切れたジョブは失敗 (`router_restarted`) として扱い、利用者がやり直します。
 - **クラス**: 画面の前で待つ吹き替え・読み上げが待つジョブは `interactive`、それ以外は `user_job`。呼び手は GPU のグループを持たないので、順番は AI-Router が決めます。
 - **エンジンの情報は AI-Router の答えで読みます** (段 R8): 分離のモデルと stem・読み上げの声と自己紹介・音楽の能力と長さの上限・画像の上限は、`GET /v1/engines` の答えです。呼び手は、AI-Router の巡回のたびに (`capabilities` と一緒に) これを読んで持ち、画面の選択肢と、頼みの切り方に使います。ジョブは**行を名指ししません**: 分離はモデル、読み上げは声、曲は `engine` の系統、画像は大きさと枚数を言い、行は AI-Router が選びます。AI-Router がまだ言っていない・どのエンジンも答えないときは、選択肢が空で、その機能は出しません。そのため、AI-Router の表と呼び手の表が同じ id の行を持つ必要は、ファイルのジョブにはありません。
-- **失敗の言葉**: AI-Router のコード (`engine_failed`・`model_busy`・`files_full`・`image_too_large` ほか) は、ジョブの失敗の文にします。
+- **失敗の言葉**: AI-Router のコード (`engine_failed`・`model_busy`・`image_too_large`・`router_restarted` ほか) は、ジョブの失敗の文にします。
 
 ### 用途の割り当て (段 C5a)
 
@@ -967,7 +962,7 @@ AI-Router がチャットに出すのは、次の互換 API だけです。ア�
 - LLM: `POST /v1/messages` (Anthropic の形) と `POST /v1/chat/completions` (OpenAI の形)。拡張の見出し (要求の `X-AI-End-User`・`X-AI-Wait-Events`、クラスの `X-AI-Priority`。`X-AI-Row` は埋め込みと AI サービスの応答だけ)。[POST /v1/chat/completions・POST /v1/messages](#post-v1chatcompletionspost-v1messages)
 - 裏の処理の許可: 窓 (`POST /v1/windows`・`/renew`・`DELETE`)。[窓](#窓)
 - 使えるもの: `GET /v1/capabilities`・`GET /v1/engines`・`GET /v1/models`。
-- 道具が頼む API: ジョブ (`POST /v1/jobs`)・ファイルの仮置き (`/v1/files`)・文字起こし・読み上げ・画像の生成・Web 検索 (`POST /v1/search`)。
+- 道具が頼む API: ジョブ (`POST /v1/jobs`)・文字起こし・読み上げ・画像の生成・Web 検索 (`POST /v1/search`)。
 
 ## 予定
 

@@ -66,7 +66,7 @@ SSE の `event: ai_router_wait`、`data: {"stage":"slot"|"queue"|"loading","ahea
 | F2 | `/v1/files`・`files` 表・`blobs/`・`response_format:"url"`・設定 `[files]` のうち預ける分のキー・方針 `files_bytes`/`files_ttl_seconds` を消し、`jobs`/`memo` の方針に替える。`/v1/capabilities` の `token` も合わせる。管理画面の方針の欄・`locales`・文書 (`docs/api/reference.md` ほか) も。試験 J1 (要求の後に何も残らない) | ✅ ([no-file-store-2026-11-20.md](../../prs/no-file-store-2026-11-20.md)。文書は D1 で) |
 | W1 | 待ちの出来事を `queue`・`loading` に広げ、2 回目以降のステップでも出す。ジョブの `progress.state` にも同じ `queued`/`loading`。試験 (ヘッダ無しの流れが変わらない・ヘッダありで 3 種が出る) | ✅ ([wait-stages-2026-11-20.md](../../prs/wait-stages-2026-11-20.md)) |
 | S1 | `ai-router-client` に `speech_stream`・`transcribe_stream`。`docs/backends/tts-wrapper.md` を今の動きに直す | ✅ ([audio-streaming-client-2026-11-20.md](../../prs/audio-streaming-client-2026-11-20.md)) |
-| D1 | `docs/` (API の文書・`ai-router.md`・quickstart) と管理画面の `/admin/docs` の文書を今の API に | |
+| D1 | `docs/` (API の文書・`ai-router.md`・quickstart) と管理画面の `/admin/docs` の文書を今の API に | ✅ ([docs-for-no-files-2026-11-20.md](../../prs/docs-for-no-files-2026-11-20.md)) |
 | R1 | Release v0.6.0 (`ai-router-release-v0-6-0-2026-11-15.md` の判断に沿う。束を 1 つのモデルにした `3d8cf62` も含む)。**利用者に知らせてから作る** | |
 | R2 | RAG-System が v0.6.0 を取り込んだあとで ai-router-dev を入れ替える | |
 

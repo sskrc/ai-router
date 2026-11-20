@@ -231,7 +231,7 @@ OCR・顔検出・類似判定・意味検索の有効/無効はバックエン�
 チャットは AI-Router のものではなく、別のプロダクト `sskrc/ai-chat` (チャットサーバー) のものです。ここにあったチャットの記述 (モデルの選び方・思考の深さ・確認のカード・ファイルのツール・生成の道具・声とカメラ・MCP・`http_request`・`create_simulation` ほか) は、チャットのリポジトリと、チャットを組み込むアプリ (RAG-System) の文書へ移しました (記録 [docs-cleanup-v2-2026-11-15.md](AI/prs/docs-cleanup-v2-2026-11-15.md))。AI-Router の側から見えるのは次だけです。
 
 - 互換 API: チャットサーバーは `POST /v1/messages` (Anthropic の形) で LLM の行を呼びます。拡張の見出し (要求の `X-AI-End-User`・`X-AI-Wait-Events`) と、クラスの見出し `X-AI-Priority` が使えます ([ai-router.md の「POST /v1/chat/completions・POST /v1/messages」](ai-router.md#post-v1chatcompletionspost-v1messages))。
-- 道具が頼む API: 文字起こし・読み上げ・画像と音楽と動画とメッシュの生成・高解像度化・音の分離・Web 検索は、AI-Router のジョブと API です (`POST /v1/jobs`・`/v1/audio/*`・`/v1/images/generations`・`/v1/search`、仮置きのファイル `/v1/files`)。
+- 道具が頼む API: 文字起こし・読み上げ・画像と音楽と動画とメッシュの生成・高解像度化・音の分離・Web 検索は、AI-Router のジョブと API です (`POST /v1/jobs`・`/v1/audio/*`・`/v1/images/generations`・`/v1/search`)。AI-Router は呼び手のファイルを預からないので、入力は要求の本文で送り、出力は応答の流れで受けます。
 - 使えるもの: `GET /v1/capabilities` が答えます (モデル・サービスの死活・上限)。チャットのツールの一覧はチャットサーバーの `/v1/capabilities` が出します。
 - 行の欄: 思考の深さ (`thinking`・`thinking_level`・`thinking_levels`・`thinking_wire`)・画像 (`images`)・窓 (`context_length`) は、LLM の行の欄です (上の「エンドポイントとグループ」)。
 

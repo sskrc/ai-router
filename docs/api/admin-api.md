@@ -28,7 +28,7 @@
 
 | 道 | 中身 |
 | --- | --- |
-| `GET /admin/tokens` | 取り消したものも含む全部: `{"tokens": [{"id", "name", "created_at", "revoked_at", "policy"}]}`。時刻はミリ秒。秘密もハッシュも出さない |
+| `GET /admin/tokens` | 取り消したものも含む全部: `{"tokens": [{"id", "name", "created_at", "revoked_at", "policy", "last_used_at"}]}`。時刻はミリ秒。`last_used_at` は最後に呼んだ時刻で、**メモリだけ** (再起動で `null` に戻る。要求ごとに DB へは書かない)。秘密もハッシュも出さない |
 | `POST /admin/tokens` | `{"name": "<名前>", "policy": {…}}` で作る。`201 {"token": {…}, "secret": "air_…"}`。**`secret` が出るのはこの答えだけ**で、ルーターはハッシュしか持たない |
 | `PUT /admin/tokens/{id}/policy` | `{"policy": {…}}` で、取り消していないトークンの方針を取り替える。トークンと秘密はそのまま。次の要求から新しい方針。`200 {"token": {…}}` |
 | `DELETE /admin/tokens/{id}` | 取り消す。次の要求から断る。`200 {"token": {…}}` (`revoked_at` が入る) |
@@ -47,7 +47,7 @@ curl -sS -X POST $AI_ROUTER_URL/admin/tokens -H "Authorization: Bearer $AI_ROUTE
 
 | 道 | 中身 |
 | --- | --- |
-| `GET /admin/endpoints` | `{"rows": […], "status": […], "checked_at": <ミリ秒>}`。`rows` は表そのままで、**鍵は出さない** (鍵のある行は `api_key: ""`)。`status` は行ごとに `id`・`service`・`reach`・`liveness`・`latency_ms`・`error`・`busy`・`loaded` |
+| `GET /admin/endpoints` | `{"rows": […], "status": […], "checked_at": <ミリ秒>}`。`rows` は表そのままで、**鍵は出さない** (鍵のある行は `api_key: ""`)。`status` は行ごとに `id`・`service`・`reach`・`liveness`・`latency_ms`・`error`・`busy`・`loaded`・`problem` (落ちている行だけ。`{"code", "detail"}`。`code` は `refused`・`timeout`・`dns`・`tls`・`unauthorized`・`http_status`・`bad_response`・`model_missing`。`detail` は `error` と同じ文。それ以外は `null`) |
 | `PUT /admin/endpoints` | `{"rows": […]}` で表を**丸ごと**取り替える (`ai_router endpoints import` と同じ検査)。答えは `{"rows", "status", "imported": {"rows", "per_service"}, "bundles_losing_rows": [{"bundle", "missing"}]}` (`checked_at` は付かない)。`bundles_losing_rows` は、表から消えた行をまだ名指ししている束 |
 
 - 行の欄: `service` (種類)・`url`・`group`・`id`・`api_key`・`model`・`label`・`temperature`・`context_length`・`images`・`thinking`・`thinking_level`・`thinking_levels`・`thinking_wire`・`max_parallel`・`router_mode`・`allowed_models`・`max_images`・`max_image_side`・`max_duration`・`license_note`。どの欄をどの種類が持てるかは [ai-features.md の「エンドポイントとグループ」](../ai-features.md#エンドポイントとグループ)。持てない欄は読むときに捨てます。
@@ -89,6 +89,29 @@ curl -sS -X POST $AI_ROUTER_URL/admin/tokens -H "Authorization: Bearer $AI_ROUTE
 - `demands`: 窓を待っている需要とその得点。
 - 管理画面は 3 秒ごとにこれを読みます。呼び手のアプリは使いません。
 
+## 5.1 いまの様子を読む: `GET /admin/activity`・`GET /admin/gpus`
+
+どちらも管理トークンで読みます (管理画面の「記録」と「いまの様子」が使います)。
+
+```
+GET /admin/activity?limit=<n≤500>&failed=<bool>&row_id=<行の id>&token=<トークンの名前>
+→ 200 {"entries": [{"at": <ミリ秒>, "token_name": "app" | null, "route": "/v1/chat/completions", "row_id": "gemma4" | null,
+                    "model": "gemma4:e4b" | null, "status": 200, "took_ms": 812, "waited_ms": 40 | null,
+                    "error": {"code": "model_busy", "message": "…"} | null}]}
+```
+
+- 直近の呼び出し (`/v1/*` の POST) を新しい順に。**メモリの輪 (1,000 件)** で、再起動で消えます。呼び手の本文・ファイル・文は記録しません。
+- `row_id`・`model` は、行を選んだ呼び出しだけ (行に着く前に断られたものは `null`)。`took_ms` は要求が着いてから応答の頭が返るまで (ストリームやジョブは頭が先に返ります)。`waited_ms` は行の番を待った時間で、測る道だけ。`error` はルーター自身の失敗の `code` と文、状態が 400 以上の応答では `http_<状態>`。
+- `limit` の既定は 100 (`invalid_limit`)、`failed` は `true`/`false` (`invalid_failed`)。
+
+```
+GET /admin/gpus
+→ 200 {"gpus": [{"id": "gpu1", "name": "Tesla P40", "vram_total": 25769803776 | null, "vram_used": 6442450944 | null,
+                 "loaded": [{"row_id": "local", "model": "gemma4", "since": <ミリ秒> | null, "in_use": true, "vram": 6442450944 | null}]}]}
+```
+
+- GPU グループごと。`name` は設定 `[groups.<id>] label` (無ければ `id`)。`vram_total` は量が分かっているときだけ、`vram_used` は載っているモデルの全部が大きさを言っているときの合計です (分からない値は `null` で、`0` にしません)。`loaded` はアービターの表のモデルで、`since` は表に載った時刻です。
+
 ## 6. 計画: これから足す管理 API (R1・R2・R3。R2・R3 は実装済み)
 
 **この節は計画です (§6.3 の R2 と §6.4 の R3 は実装済み)。実装は段 R1 で入ります。** すべて管理トークン (`/admin/*`)。エラーは §1 と同じ形です。方針の文書は `docs/AI/plan/open/admin-redesign-benchmark-multimodel-2026-11-16.md` (判断 J1〜J9・取り決め・段)。
@@ -105,11 +128,12 @@ curl -sS -X POST $AI_ROUTER_URL/admin/tokens -H "Authorization: Bearer $AI_ROUTE
 
 ```
 POST /admin/models/discover
-{"service": "openai" | "anthropic" | "strata" | "ollama", "url": "<サーバーの URL>", "api_key"?: "<鍵>", "row_id"?: "<保存済みの行の id>"}
-→ 200 {"models": [{"id": "<モデルの名前>", "loaded"?: true | false | null}], "router_mode"?: true | false | null, "note"?: "<補足>"}
+{"service"?: "openai" | "anthropic" | "strata" | "ollama", "url": "<サーバーの URL>", "api_key"?: "<鍵>", "row_id"?: "<保存済みの行の id>"}
+→ 200 {"service"?: "<種類>", "models": [{"id": "<モデルの名前>", "loaded"?: true | false | null}], "router_mode"?: true | false | null, "note"?: "<補足>"}
 ```
 
 - `row_id` があれば、その行の保存済みの鍵を使います (鍵を画面に戻さないため)。
+- `service` を省くと、`openai`・`ollama`・`anthropic`・`strata` の順に試し、最初に答えた種類を答えの `service` に入れます。全部だめなら、答えがあった失敗 (鍵の拒否など) を、つながらなかった失敗より先に返します。
 - 尋ねる先は、OpenAI 互換の `GET /models`・Anthropic と Strata の `GET /v1/models` (ページ送り)・Ollama の `GET /api/tags`。
 - `router_mode` は、llama-server の router mode かの判定 (`/props` の `role: "router"`)。分からなければ `null`。
 - 誤り (R1 の作業中の実装が返すもの。確定は R1 の記録): `400 invalid_service` (種類が `openai`・`anthropic`・`strata`・`ollama` でない)・`400 invalid_url` (`error.detail` に理由。`http`・`https` 以外・ユーザー名とパスワード・`?` と `#`・リンクローカルのアドレスは断る)・`404 not_found` (`row_id` の行が無い)・`502 discover_unreachable`・`discover_refused`・`discover_unreadable` (サーバーに届かない・断られた・答えが読めない。`detail` つき)・`504 discover_timeout` (全体で 30 秒)。鍵は答えにもログにも出ません。`api_key` が無く `row_id` があるとき、保存済みの鍵を使うのは、種類と URL がその行と同じときだけです。

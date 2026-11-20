@@ -33,9 +33,7 @@ AI-Router の API・設定・ログに出てくる語と、その意味の対応
 | `pending`・`oldest_age_seconds` | 窓を求める呼び手が言う需要: まだ送っていない件数と、一番古い 1 件が待った秒。やることの中身は送らない | 順番を待っているバックグラウンド処理・送信待ち n 件 | `/v1/windows` |
 | `yield` | 窓の更新の答え。「急ぎの仕事が同じ GPU を待っている (`urgent`)・送るものが無くなった (`drained`)・別のモデルに替わる時間になった (`other_model`) ので、返してほしい」 | 別のモデルに場所を空ける依頼中・急ぎの要求に場所を空けている・送るものが無くなった | `/v1/windows/{id}/renew` |
 | `max_in_flight` | 窓の下で同時に送ってよい数。トークンの `concurrency.batch` と行の `max_parallel` の小さい方 | 実行中 n / 上限 (利用の上限) | `/v1/windows` |
-| ジョブ (job) | 数分かかる仕事を頼む仕組み。入力は仮置きのファイル、出力も仮置きのファイル。種類 (`kind`) は `separation`・`music`・`cover`・`upscale`・`video`・`mesh` | 画面には出ない (「ユーザーの作業」の優先度の例として出る) | `/v1/jobs` |
-| 仮置きのファイル (files) | ジョブや AI サービスに頼むために一時的に預けるファイル。作ったトークンだけが読める。期限 (`files_ttl_seconds`) で消える | 一時ファイル | `/v1/files` |
-| `file_id` | 預けたファイルの id (`file_…`)。ジョブの `input`・文字起こしや OCR の欄に書く | 画面には出ない | `/v1/files` ほか |
+| ジョブ (job) | 数分かかる仕事を頼む仕組み。1 本の要求で終わる: 入力は本文 (part `input`)、進み具合と出力 (できたものから) は同じ接続の応答で受ける。AI-Router は何も預からない。種類 (`kind`) は `separation`・`music`・`cover`・`upscale`・`image`・`video`・`mesh` | 画面には出ない (「ユーザーの作業」の優先度の例として出る) | `/v1/jobs` |
 | 思考 (`thinking`)・深さ (`thinking_levels`) | モデルが答える前に考えるか (`toggle` 切れる・`always` 切れない・`none` 考えない)と、選べる深さ (`minimal`〜`max`) | 考える機能 (Thinking)・考える深さ (Effort) | `/v1/models` |
 | 能力 (`images`・`tools`・`context_length`) | モデルが画像を読めるか・ツールを呼べるか・入力の長さの上限。無い欄は「分からない」 | 画像入力・一度に扱える長さ (コンテキスト長) | `/v1/models` |
 | 拡張の見出し | AI-Router が足した `X-AI-End-User`・`X-AI-Wait-Events` (要求) と `X-AI-Class`・`X-AI-Ignored` (応答。`X-AI-Row` は埋め込みと AI サービスだけ) | 画面には出ない | [reference.md](reference.md#15-ヘッダ一覧) |
@@ -59,7 +57,7 @@ AI-Router の API・設定・ログに出てくる語と、その意味の対応
 | 載せる・下ろす (load・unload) | モデルを GPU に置く・外す。使うときに載り、アイドルか別のモデルが部屋を要るときに下りる | GPU に載っている / 載っていない・アンロード | 行の死活の `loaded`・`POST /admin/endpoints/unload` (計画) |
 | `router_mode` | `openai` 行の欄。真なら、その行は llama-server の router mode で、`POST /models/unload` で下ろせる行として扱う | モデルの入れ替えに対応 (llama-server のルーターモード) | 行の欄 |
 | 巡回 | 15 秒ごとに、行のサーバーの死活とモデルの能力を調べる裏の処理。要求の中では調べない | 「AI-Router が確かめた時刻」(状態の確認) | `checked_at` |
-| 仮置きの上限 (`files_bytes`・`files_ttl_seconds`) | トークンごとの、ファイルの容量 (バイト。0 は預けられない) と期限 (秒) | 利用ルールの「一時ファイル」 | 方針 |
+| ジョブと記憶の許可 (`jobs`・`memo`) | トークンごとの、ジョブを頼んでよいか・文字起こしや OCR の結果 (文字) を覚えてよいか | 利用ルールの「ジョブ」「結果の記憶」 | 方針 |
 | 外の API の許可 (`external_providers`) | 公開 API の行を使ってよいか | 外部サービス (利用ルール) | 方針 |
 | ベンチマーク | 行 (モデル) ごとの速さの測定。GPU の順番待ちを通し、優先度は最低 | ベンチマーク | `POST`・`GET`・`DELETE /admin/benchmarks` ([admin-api.md](admin-api.md) の 6.3) |
 | 約束 (protocol) | バックエンド (別の機械のエンジン) が AI-Router に対して話す API の取り決め | 画面には出ない (「別の機械の専用サーバーにつなぐ」などの説明に置き換えた) | [ai-service-protocols.md](../ai-service-protocols.md) |
