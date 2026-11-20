@@ -331,3 +331,125 @@ pub enum GeneratedImage {
     /// The PNG's bytes.
     Png(Vec<u8>),
 }
+
+// ------------------------------------------------------------------ streams
+
+/// How long the stream of a reading may be silent between two pieces of sound.
+const SPEECH_IDLE: std::time::Duration = std::time::Duration::from_secs(120);
+/// How long the stream of a transcription may be silent (a window of a long recording takes a while).
+const TRANSCRIPT_IDLE: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// What a streamed transcription says, in the order it comes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TranscriptEvent {
+    /// The next words (`transcript.text.delta`): a window of a long recording as it is heard, or all of a short
+    /// one (the router says each part of a transcript this way, so a short one comes at once).
+    Delta(String),
+    /// The whole transcript, its times too (`transcript.text.done`); the last event.
+    Done(Transcription),
+}
+
+impl RouterClient {
+    /// Say `request.input` aloud, the sound handed over as it is made (`stream: true`): the content type of
+    /// the sound (`audio/wav`) and its pieces, which a caller plays or writes as they come. A WAV whose
+    /// length is not known when it begins (a reading of several pieces) has `0xFFFFFFFF` in its length
+    /// fields; a player that streams takes it, one that wants the length reads to the end first. Only an engine
+    /// that makes sound as it goes (a `tts-wrapper` row) makes the first piece sooner: another engine's
+    /// reading comes as one piece when it is whole. What the router refuses before it starts is the `Err`;
+    /// a stream that is cut (or silent for two minutes) ends with an `Err` item.
+    pub async fn speech_stream(&self, request: &SpeechRequest<'_>, options: &CallOptions) -> Result<(String, impl futures_util::Stream<Item = Result<Bytes>> + Send + Unpin + 'static)> {
+        let mut body = serde_json::to_value(request).map_err(|error| Error::Unreadable(error.to_string()))?;
+        body["stream"] = json!(true);
+        let response = self.send_streaming(options.apply(self.request(Method::POST, "/v1/audio/speech").json(&body)), WORK_TIMEOUT).await?;
+        let content_type = response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).unwrap_or("audio/wav").to_string();
+        let pieces = futures_util::stream::unfold(Some(response), |state| async move {
+            let mut response = state?;
+            match tokio::time::timeout(SPEECH_IDLE, response.chunk()).await {
+                Ok(Ok(Some(piece))) => Some((Ok(piece), Some(response))),
+                Ok(Ok(None)) => None,
+                Ok(Err(error)) => Some((Err(Error::Unreachable(error.without_url().to_string())), None)),
+                Err(_) => Some((Err(Error::Unreachable("the router said nothing for 120 seconds".to_string())), None)),
+            }
+        });
+        Ok((content_type, Box::pin(pieces)))
+    }
+
+    /// Transcribe a recording, the words handed over as they are heard (`stream=true`, `verbose_json`):
+    /// `Delta`s, then `Done` with the whole transcript. The recording is sent when the stream is first read;
+    /// what the router refuses before it starts is the first item, an `Err`. A recording of 16 kHz mono PCM
+    /// WAV longer than 15 seconds is heard window by window; any other is heard whole, and its deltas come
+    /// together at the end. A stream that ends before `Done` is an `Err`.
+    pub fn transcribe_stream(&self, recording: Upload, model: Option<&str>, options: &CallOptions) -> impl futures_util::Stream<Item = Result<TranscriptEvent>> + Send + Unpin + 'static {
+        let client = self.clone();
+        let mut form = with_upload(Form::new(), "file", recording).text("response_format", "verbose_json").text("stream", "true");
+        if let Some(model) = model {
+            form = form.text("model", model.to_string());
+        }
+        let request = options.apply(self.request(Method::POST, "/v1/audio/transcriptions").multipart(form));
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        tokio::spawn(async move {
+            let sent = client.send_streaming(request, TRANSCRIBE_TIMEOUT);
+            let response = tokio::select! {
+                _ = tx.closed() => return,
+                response = sent => response,
+            };
+            let mut response = match response {
+                Ok(response) => response,
+                Err(error) => {
+                    let _ = tx.send(Err(error)).await;
+                    return;
+                }
+            };
+            let mut sse = crate::sse::Sse::default();
+            let mut done = false;
+            loop {
+                let chunk = tokio::select! {
+                    _ = tx.closed() => return,
+                    chunk = tokio::time::timeout(TRANSCRIPT_IDLE, response.chunk()) => chunk,
+                };
+                let bytes = match chunk {
+                    Err(_) => {
+                        let _ = tx.send(Err(Error::Unreachable("the router said nothing for 300 seconds".to_string()))).await;
+                        return;
+                    }
+                    Ok(Err(error)) => {
+                        let _ = tx.send(Err(Error::Unreachable(error.without_url().to_string()))).await;
+                        return;
+                    }
+                    Ok(Ok(None)) => break,
+                    Ok(Ok(Some(bytes))) => bytes,
+                };
+                let frames = match sse.push(&bytes) {
+                    Ok(frames) => frames,
+                    Err(said) => {
+                        let _ = tx.send(Err(Error::Unreadable(said))).await;
+                        return;
+                    }
+                };
+                for frame in frames {
+                    let Ok(data) = serde_json::from_str::<Value>(&frame.data) else { continue };
+                    let event = match data.get("type").and_then(Value::as_str) {
+                        Some("transcript.text.delta") => data.get("delta").and_then(Value::as_str).map(|text| Ok(TranscriptEvent::Delta(text.to_string()))),
+                        Some("transcript.text.done") => {
+                            done = true;
+                            Some(serde_json::from_value::<Transcription>(data.clone()).map(TranscriptEvent::Done).map_err(|error| Error::Unreadable(error.to_string())))
+                        }
+                        // The router's error event, or a kind a later router adds.
+                        Some("error") => Some(Err(Error::Unreadable("the transcription failed".to_string()))),
+                        _ => None,
+                    };
+                    if let Some(event) = event {
+                        if tx.send(event).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+                if done {
+                    return;
+                }
+            }
+            let _ = tx.send(Err(Error::Unreadable("the stream ended before the transcript did".to_string()))).await;
+        });
+        Box::pin(futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|event| (event, rx)) }))
+    }
+}

@@ -361,6 +361,56 @@ async fn a_stream_that_ends_before_the_job_is_a_failed_job() {
     assert!(matches!(&last, Some(JobEvent::Failed { code, .. }) if code == "router_restarted"), "{last:?}");
 }
 
+/// A reading is handed over as the router makes it (`speech_stream`): the sound of a wrapper's row in its
+/// pieces, with the length of the WAV open; and a transcription as it is heard (`transcribe_stream`): the words,
+/// then the whole transcript with its times.
+#[tokio::test]
+async fn a_reading_and_a_transcription_are_streamed_to_the_client() {
+    use ai_router_core::ai_service_client::mock_tts_wrapper::MockTtsWrapper;
+    use ai_router_client::services::TranscriptEvent;
+    use futures::StreamExt;
+
+    // The sound of a wrapper's row.
+    let tts = MockTtsWrapper::start().await;
+    let env = Env::new(json!([{"service": "tts-wrapper", "url": tts.url, "id": "voices", "group": "g1"}]));
+    let token = env.token("app", WIDE_FILES);
+    let client = serve(&env, &token).await;
+    let options = CallOptions::default();
+    let long = "こんにちは。".repeat(400);
+    let request = SpeechRequest { model: Some("voices"), voice: Some("voicevox.3"), ..SpeechRequest::new(&long) };
+    let (content_type, mut pieces) = client.speech_stream(&request, &options).await.unwrap();
+    assert_eq!(content_type, "audio/wav");
+    let (mut sound, mut count) = (Vec::new(), 0);
+    while let Some(piece) = pieces.next().await {
+        sound.extend_from_slice(&piece.unwrap());
+        count += 1;
+    }
+    assert!(sound.starts_with(b"RIFF") && u32::from_le_bytes(sound[4..8].try_into().unwrap()) == u32::MAX, "a WAV whose length is open");
+    assert!(count >= 2, "the sound came in pieces, not whole: {count}");
+    // What the router refuses before it starts is the `Err`.
+    let refused = client.speech_stream(&SpeechRequest { model: Some("nowhere"), ..SpeechRequest::new("a") }, &options).await.err().unwrap();
+    assert_eq!(refused.code(), Some("model_not_found"));
+
+    // The words of a recording as they are heard, then the whole.
+    let r = rig().await;
+    let token = r.env.token("app", WIDE_FILES);
+    let client = serve(&r.env, &token).await;
+    let mut events = client.transcribe_stream(Upload::bytes("talk.wav", wav_bytes(16_000)), Some("whisper"), &options);
+    let (mut words, mut done) = (Vec::new(), None);
+    while let Some(event) = events.next().await {
+        match event.unwrap() {
+            TranscriptEvent::Delta(text) => words.push(text),
+            TranscriptEvent::Done(whole) => done = Some(whole),
+        }
+    }
+    assert_eq!(words, ["こんにちは", "世界"]);
+    let whole = done.expect("the whole transcript comes last");
+    assert_eq!((whole.text.as_str(), whole.language.as_deref(), whole.segments.len()), ("こんにちは 世界", Some("ja"), 2));
+    // A recording that is not one is the first item, an `Err`.
+    let mut refused = client.transcribe_stream(Upload::bytes("x.txt", b"words".to_vec()), None, &options);
+    assert_eq!(refused.next().await.unwrap().unwrap_err().code(), Some("unsupported_media"));
+}
+
 /// The web search, read into the client's types: the request the client writes is the one
 /// the router reads, and its answers and refusals come back as such. `search` gives the
 /// results, `search_answer` them and what SearXNG says besides.

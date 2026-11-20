@@ -13,7 +13,7 @@
 ```text
 あなたは、AI-Router (GPU とモデルの基盤になるゲートウェイ) の背後に置く「読み上げのラッパー」を実装する。
 VOICEVOX Engine と COEIROINK を 1 つの HTTP API で包み、AI-Router がそれを呼んで文から WAV を作る。
-言語・フレームワークは自由 (FastAPI 推奨)。AI-Router が呼ぶのは次の API だけで、これ以外 (/tts/stream, /raw/*, /engines/{name}/load など) は呼ばない。
+言語・フレームワークは自由 (FastAPI 推奨)。AI-Router が呼ぶのは次の API だけで、これ以外 (/raw/*, /engines/{name}/load など) は呼ばない。POST /tts/stream は、呼び手が AI-Router の POST /v1/audio/speech に stream:true を付けたときだけ呼ぶ (実装は任意。無いと、その要求だけが 502 になる。/tts には切り替えない)。
 
 ## 認証
 - 環境変数 TTS_API_KEY に鍵を設定できる。設定したときは、GET /health 以外の全ての道で、リクエストヘッダ X-API-Key: <鍵> を定数時間で比較する。無い・違うは 401。
@@ -53,6 +53,10 @@ POST /tts                       読み上げ。リクエストは JSON、成功�
       先頭 12 バイトが "RIFF" <長さ> "WAVE"、その直後 (12 バイト目) に "fmt " チャンク、PCM (形式 1)、16 bit、1 か 2 チャンネル、標本化周波数 8000〜192000 Hz、
       RIFF の長さ + 8 が実際の長さ以下 (ストリーム用の 0xFFFFFFFF は不可)、全体で 32 MiB 以下、Content-Length を付ける。
     - 1 つの読み上げの全ての片は、同じ標本化周波数・チャンネル数・ビット数にする (違うと AI-Router が繋げず失敗にする)。
+POST /tts/stream                (任意。呼び手が stream:true で頼んだときだけ) /tts と同じリクエスト。成功は 200 で、WAV を作りながら返す。
+    - Content-Type は audio/wav。先頭の 44 バイト以上は /tts と同じ形の WAV の頭 (RIFF・WAVE・"fmt " が 12 バイト目、PCM 16 bit、1 か 2 チャンネル) で、RIFF の長さは実際の長さか、長さが決まらないときの 0xFFFFFFFF。続きは PCM をそのまま、作った順に流す (Content-Length は付けなくてよい)。
+    - AI-Router は、最初の 44 バイトが揃うまで読んでから頭を返す。つまり最初の音が出るまで呼び手の応答は始まらない。入力が 1000 字を超えるときは、片ごとにこの道を呼び、2 片目からは頭 (44 バイト) を捨てて音だけを繋ぐ。
+    - 上限は /tts と同じ全体で 32 MiB。流れの途中で失敗したら接続を切る (AI-Router は呼び手の流れを途中で切る)。
 POST /unload                    動いているエンジンを止めてメモリを空ける。本体なし。AI-Router は force を付けない。
     - 成功は 200 (本体は何でもよい、例 {"stopped": ["voicevox", "coeiroink"]})。止めたあと、次の /tts か /speakers?engine=voicevox で自動に起動し直す。
     - 他の呼び手が /tts を処理している最中なら 409 (止めない)。確認と停止の間に隙を作らない (処理の全体で inflight を数える)。
@@ -90,7 +94,7 @@ AI-Router の `tts-wrapper` の行は、次の 3 つの場面でラッパーを�
 
 1. **死活の巡回** (15 秒ごと、全体で 2 秒の待ち): `GET /health` と `GET /engines` を同時に呼びます。
 2. **声の一覧** (巡回のあと、15 秒ごと。5 秒の待ち。読み上げの要求のとき 30 秒の待ち): COEIROINK の声は毎回聞き、VOICEVOX の声は `GET /engines` が VOICEVOX を `running` と言っているときだけ聞いて、最後の答えをメモリに覚えます。
-3. **読み上げ**: AI-Router の `POST /v1/audio/speech` の要求ごとに、入力を文の終わりで 1,000 字以内に切り、1 片ずつ `POST /tts` を送り、返った WAV を 1 つに繋ぎます。
+3. **読み上げ**: AI-Router の `POST /v1/audio/speech` の要求ごとに、入力を文の終わりで 1,000 字以内に切り、1 片ずつ `POST /tts` を送り、返った WAV を 1 つに繋ぎます。呼び手が `stream: true` を付けたときは、片ごとに `POST /tts/stream` を送り、返ってくる音をそのまま呼び手へ流します (最初の片の最初の音が届いたところで応答の頭を返す。2 片目からは WAV の頭を捨てて続ける。実機での確認はまだ: 開発環境に tts-wrapper の行が無い)。
 
 ラッパーが VOICEVOX を起動するのは `GET /speakers?engine=voicevox`・`POST /tts`・(`engine` なしの `GET /speakers`) のときです。巡回が VOICEVOX を起こし続けないよう、AI-Router は上のとおり `running` のときだけ聞きます。
 
@@ -105,9 +109,10 @@ AI-Router の `tts-wrapper` の行は、次の 3 つの場面でラッパーを�
 | `GET /speakers?engine=coeiroink` | COEIROINK の話者 (ディスクから読む。起動しない) | 声の一覧のたび | 要る |
 | `GET /speakers?engine=voicevox` | VOICEVOX の話者 (起動してよい) | 声の一覧のうち、`/engines` で VOICEVOX が `running` のときだけ | 要る |
 | `POST /tts` | 読み上げ。WAV を 1 つ返す | 読み上げの 1 片ごと | 要る |
+| `POST /tts/stream` | 読み上げ。WAV を作りながら流す (任意) | 呼び手が `stream: true` で頼んだ読み上げの 1 片ごと | 要る |
 | `POST /unload` | 動いているエンジンを止める | GPU のグループを他のモデルに渡すとき (順番待ちが下ろすとき) | 要る |
 
-AI-Router は `/tts/stream`・`/raw/*`・`POST /engines/{name}/load`・`/engines/{name}/unload` を呼びません。
+AI-Router は `/raw/*`・`POST /engines/{name}/load`・`/engines/{name}/unload` を呼びません。`/tts/stream` は、呼び手が `stream: true` を付けたときだけ呼びます。
 
 ## 認証
 

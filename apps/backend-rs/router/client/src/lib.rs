@@ -25,6 +25,7 @@ mod client;
 pub mod engines;
 mod error;
 mod mixed;
+mod sse;
 pub mod extensions;
 pub mod jobs;
 pub mod search;
