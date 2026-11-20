@@ -30,8 +30,8 @@
 | 7 | 管理画面 (種類の表・アイコン・欄・文言・方針の種類) と `aiSettings.generated.ts` | ✅ |
 | 8 | 文書 (`backends/haru-server.md`・README・プロトコル・API・connect-apps・glossary) | ✅ |
 | 9 | Release v0.7.0 を切る (版を上げる・タグ・資産) | ✅ |
-| 10 | dev (`ai-router-dev`) に入れて、本物の haru-server (GPU の機械) で通す | 未 (親の仕事・バックエンドの実装のあと) |
-| 11 | RAG-System が v0.7.0 を取り込む (古い `ai-router-client` は新しい種類 `dialogue` を読めないことがある。先に取り込む側を替えてからサーバーを入れ替える) | 未 |
+| 10 | dev (`ai-router-dev`) に入れて、本物の haru-server (GPU の機械) で通す | ✅ 2026-11-21 ai-router-dev を v0.7.0 の木で入れ直し `apply-config` でトークンの方針を当て直した。`haru-server` の行 (`http://100.119.12.1:8999`・グループ V100・`max_session_seconds` 1800) を `PUT /admin/endpoints` で足し、27 行すべて up (ほかの行の鍵はそのまま)。RAG-System の demo の WebSocket から通話して、ready 1.1 秒・枠 45 に対して 46・モデルの文字が返った |
+| 11 | RAG-System が v0.7.0 を取り込む (古い `ai-router-client` は新しい種類 `dialogue` を読めないことがある。先に取り込む側を替えてからサーバーを入れ替える) | ✅ 2026-11-21 RAG-System `76d8ff26` (`ai-router-v0-7-0-adoption-2026-11-21.md`)。dev と demo に載せてからサーバーを入れ替えた |
 
 ## 持ち越し
 
