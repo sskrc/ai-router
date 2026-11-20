@@ -11,10 +11,12 @@
 //! | `GET /admin/endpoints` | the table with its keys taken out, and what the liveness round found |
 //! | `PUT /admin/endpoints` | `{rows}` replaces the table |
 //! | `GET`/`PUT /admin/bundles` | the bundles |
-//! | `POST /admin/models/discover` | `{service, url, api_key?, row_id?}`: the models a server lists |
+//! | `POST /admin/models/discover` | `{service?, url, api_key?, row_id?}`: the models a server lists (`service` left out: the kinds are tried in turn and the answer says which) |
 //! | `POST /admin/endpoints/unload` | `{row_id}`: asks the row's server to let go of its model |
 //! | `POST`/`GET`/`DELETE /admin/benchmarks` | starts a measurement of the rows, reads the latest results, stops the run (`benchmark`) |
 //! | `GET /admin/docs` | the documents, as Markdown, that the screen shows (`admin_docs`) |
+//! | `GET /admin/activity` | the latest calls: who, which route, which row and model, how it ended, how long (`activity`) |
+//! | `GET /admin/gpus` | each GPU group: its memory, and the models loaded on it with their time and use |
 //!
 //! (`GET /admin/arbiter` is the arbiter's, `window_api`.)
 //!
@@ -65,6 +67,8 @@ pub fn routes() -> Router<AppState> {
         .route("/admin/endpoints/unload", post(unload_endpoint))
         .route("/admin/benchmarks", get(show_benchmarks).post(start_benchmark).delete(stop_benchmark))
         .route("/admin/docs", get(crate::admin_docs::show))
+        .route("/admin/activity", get(show_activity))
+        .route("/admin/gpus", get(show_gpus))
         .layer(middleware::from_fn(admin_only))
 }
 
@@ -105,8 +109,8 @@ fn read_body<T: DeserializeOwned>(body: &Bytes) -> Result<T, ApiError> {
 }
 
 /// A token as the admin sees it: never the secret or its hash.
-fn token_json(record: &TokenRecord) -> Value {
-    json!({"id": record.id, "name": record.name, "created_at": record.created_at, "revoked_at": record.revoked_at, "policy": record.policy})
+fn token_json(record: &TokenRecord, last_used_at: Option<i64>) -> Value {
+    json!({"id": record.id, "name": record.name, "created_at": record.created_at, "revoked_at": record.revoked_at, "policy": record.policy, "last_used_at": last_used_at})
 }
 
 /// A policy as the admin wrote it: the token layer's own reading, so
@@ -117,7 +121,7 @@ fn read_policy(policy: &Value) -> Result<Policy, ApiError> {
 
 async fn list_tokens(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let tokens = state.db.run(tokens::list).await.map_err(|error| failed(error, "invalid_token_request"))?;
-    Ok(Json(json!({"tokens": tokens.iter().map(token_json).collect::<Vec<_>>()})))
+    Ok(Json(json!({"tokens": tokens.iter().map(|record| token_json(record, state.activity.last_used(&record.id))).collect::<Vec<_>>()})))
 }
 
 #[derive(Deserialize)]
@@ -132,7 +136,7 @@ async fn create_token(State(state): State<AppState>, body: Bytes) -> Result<Resp
     let request: CreateToken = read_body(&body)?;
     let policy = read_policy(&if request.policy.is_null() { json!({}) } else { request.policy })?;
     let (record, secret) = state.db.run(move |db| tokens::create(db, &request.name, policy)).await.map_err(|error| failed(error, "invalid_token_request"))?;
-    Ok((StatusCode::CREATED, Json(json!({"token": token_json(&record), "secret": secret.expose()}))).into_response())
+    Ok((StatusCode::CREATED, Json(json!({"token": token_json(&record, None), "secret": secret.expose()}))).into_response())
 }
 
 #[derive(Deserialize)]
@@ -154,7 +158,7 @@ async fn set_policy(State(state): State<AppState>, Extension(Principal(caller)):
         return Err(own_token());
     }
     let record = state.db.run(move |db| tokens::set_policy(db, &id, policy)).await.map_err(|error| failed(error, "invalid_policy"))?;
-    Ok(Json(json!({"token": token_json(&record)})))
+    Ok(Json(json!({"token": token_json(&record, state.activity.last_used(&record.id))})))
 }
 
 async fn revoke_token(State(state): State<AppState>, Extension(Principal(caller)): Extension<Principal>, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
@@ -162,7 +166,7 @@ async fn revoke_token(State(state): State<AppState>, Extension(Principal(caller)
         return Err(own_token());
     }
     let record = state.db.run(move |db| tokens::revoke_id(db, &id)).await.map_err(|error| failed(error, "invalid_token_request"))?;
-    Ok(Json(json!({"token": token_json(&record)})))
+    Ok(Json(json!({"token": token_json(&record, state.activity.last_used(&record.id))})))
 }
 
 /// What a round said went wrong with a row, as the admin reads it. A server
@@ -173,6 +177,36 @@ async fn revoke_token(State(state): State<AppState>, Extension(Principal(caller)
 fn status_error(error: &str, row: &AiEndpoint) -> String {
     let said = if row.api_key.is_some() { error.split(": ").next().unwrap_or_default() } else { error };
     said.chars().take(300).collect()
+}
+
+/// Why a row that is down is down, as a code the screen turns into a sentence and a next step
+/// (admin-ui-usability-2026-11-20.md J5): `refused` (nothing listens), `timeout`, `dns`, `tls`,
+/// `unauthorized` (the key is refused), `http_status` (another error status), `bad_response` (it answered what is
+/// not what was expected), `model_missing` (the server does not have the model). Read from what the round said.
+fn problem_code(error: &str) -> &'static str {
+    let text = error.to_ascii_lowercase();
+    let status = text.split("http ").nth(1).and_then(|rest| rest.split(|ch: char| !ch.is_ascii_digit()).next()).and_then(|digits| digits.parse::<u16>().ok());
+    if text.contains("model") && ["not found", "not installed", "no such model", "try pulling", "missing"].iter().any(|said| text.contains(said)) {
+        return "model_missing";
+    }
+    match status {
+        Some(401 | 403) => return "unauthorized",
+        Some(_) => return "http_status",
+        None => {}
+    }
+    if text.contains("unauthorized") || text.contains("forbidden") || text.contains("invalid api key") {
+        "unauthorized"
+    } else if text.contains("refused") {
+        "refused"
+    } else if text.contains("timed out") || text.contains("timeout") || text.contains("deadline") || text.contains("did not answer") {
+        "timeout"
+    } else if text.contains("dns") || text.contains("lookup") || text.contains("name or service not known") || text.contains("failed to resolve") || text.contains("resolve") {
+        "dns"
+    } else if text.contains("certificate") || text.contains("tls") || text.contains("ssl") || text.contains("handshake") {
+        "tls"
+    } else {
+        "bad_response"
+    }
 }
 
 /// What the last liveness round found of each row, in the table's order.
@@ -190,6 +224,7 @@ fn status_json(state: &AppState, rows: &[AiEndpoint]) -> Value {
                     "error": health.as_ref().and_then(|health| health.error.as_deref()).map(|error| status_error(error, row)),
                     "busy": health.as_ref().and_then(|health| health.busy),
                     "loaded": health.as_ref().and_then(|health| health.loaded),
+                    "problem": health.as_ref().filter(|health| health.state == Reach::Down).and_then(|health| health.error.as_deref()).map(|error| json!({"code": problem_code(error), "detail": status_error(error, row)})),
                 })
             })
             .collect(),
@@ -290,7 +325,9 @@ const DISCOVER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30)
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DiscoverRequest {
-    service: String,
+    /// The kind of server. Left out, the kinds are tried in turn (`DISCOVER_ORDER`) and the answer says which one answered.
+    #[serde(default)]
+    service: Option<String>,
     url: String,
     /// The key to ask with. Wins over `row_id`'s.
     #[serde(default)]
@@ -362,29 +399,57 @@ fn discover_failed(failure: ListFailure) -> ApiError {
 /// `api_key`, else the saved key of `row_id` when `service` and `url` are
 /// that row's, else none: a key never goes to a URL it was not given for, and
 /// the environment's fallback key (`OPENAI_API_KEY`) is the saved row's only.
+/// The kinds a discovery without `service` tries, in this order: the ones that list models the most commonly first.
+const DISCOVER_ORDER: [&str; 4] = ["openai", "ollama", "anthropic", "strata"];
+
 async fn discover_models(State(state): State<AppState>, body: Bytes) -> Result<Json<Value>, ApiError> {
     let request: DiscoverRequest = read_body(&body)?;
-    let provider = LlmProvider::of(&request.service).ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "invalid_service"))?;
     check_discover_url(&request.url)?;
+    let named = match request.service.as_deref() {
+        Some(service) => Some(LlmProvider::of(service).ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "invalid_service"))?),
+        None => None,
+    };
     let written = request.api_key.as_deref().map(str::trim).filter(|key| !key.is_empty()).map(str::to_string);
-    let key = match (written, request.row_id) {
-        (Some(key), _) => Some(key),
+    let saved = match (&written, &request.row_id) {
         (None, Some(row_id)) => {
             let rows = state.db.run(endpoints::load).await.map_err(|error| failed(error, "invalid_endpoints"))?;
-            let row = rows.iter().find(|row| row.id.as_deref() == Some(row_id.as_str())).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found"))?;
-            if row.service.trim() == provider.as_str() && same_url(&row.url, &request.url) {
-                row.api_key_to_send()
-            } else {
-                None
+            Some(rows.into_iter().find(|row| row.id.as_deref() == Some(row_id.as_str())).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found"))?)
+        }
+        _ => None,
+    };
+    // A key goes to the URL it was given for, and to the kind the saved row is.
+    let key_for = |provider: LlmProvider| match (&written, &saved) {
+        (Some(key), _) => Some(key.clone()),
+        (None, Some(row)) if row.service.trim() == provider.as_str() && same_url(&row.url, &request.url) => row.api_key_to_send(),
+        _ => None,
+    };
+    let providers: Vec<LlmProvider> = match named {
+        Some(provider) => vec![provider],
+        None => DISCOVER_ORDER.iter().filter_map(|service| LlmProvider::of(service)).collect(),
+    };
+    let started = std::time::Instant::now();
+    let mut failure: Option<ListFailure> = None;
+    let mut found = None;
+    for provider in providers {
+        let server = LlmServer::new(provider, &request.url, key_for(provider), &state.serving.http);
+        let left = DISCOVER_TIMEOUT.saturating_sub(started.elapsed());
+        match tokio::time::timeout(left, server.list_models()).await {
+            Err(_) => return Err(ApiError::new(StatusCode::GATEWAY_TIMEOUT, "discover_timeout")),
+            Ok(Ok(list)) => {
+                found = Some((provider, list));
+                break;
+            }
+            // A server that answered (a wrong key, an error status) says more than one that did not: keep that.
+            Ok(Err(error)) => {
+                if failure.is_none() || matches!(error, ListFailure::Refused { .. }) && !matches!(failure, Some(ListFailure::Refused { .. })) {
+                    failure = Some(error);
+                }
             }
         }
-        (None, None) => None,
+    }
+    let Some((provider, list)) = found else {
+        return Err(discover_failed(failure.expect("a discovery that found nothing has a failure")));
     };
-    let server = LlmServer::new(provider, &request.url, key, &state.serving.http);
-    let list = tokio::time::timeout(DISCOVER_TIMEOUT, server.list_models())
-        .await
-        .map_err(|_| ApiError::new(StatusCode::GATEWAY_TIMEOUT, "discover_timeout"))?
-        .map_err(discover_failed)?;
     tracing::debug!(service = provider.as_str(), url = request.url.trim(), models = list.models.len(), router_mode = ?list.router_mode, "a server's models were listed for the admin");
     let note = if list.models.is_empty() {
         Some("サーバーはモデルを 1 つも返しませんでした。".to_string())
@@ -395,10 +460,67 @@ async fn discover_models(State(state): State<AppState>, body: Bytes) -> Result<J
     };
     let models: Vec<Value> = list.models.iter().map(|model| json!({"id": model.id, "loaded": model.loaded})).collect();
     let mut answer = json!({"models": models, "router_mode": list.router_mode});
+    if request.service.is_none() {
+        answer["service"] = json!(provider.as_str());
+    }
     if let Some(note) = note {
         answer["note"] = json!(note);
     }
     Ok(Json(answer))
+}
+
+// ---------------------------------------------------------- activity and the GPUs
+
+/// `GET /admin/activity?limit=<n>&failed=<bool>&row_id=&token=`: the latest calls, newest first, from the router's memory
+/// (a restart empties it): who asked (the token's name), which route, the row and model that served it, how it ended, how
+/// long it took (to the answer's head) and how long it waited for its row. Never the body of a call.
+async fn show_activity(State(state): State<AppState>, axum::extract::Query(asked): axum::extract::Query<std::collections::HashMap<String, String>>) -> Result<Json<Value>, ApiError> {
+    let limit = match asked.get("limit") {
+        None => 100,
+        Some(text) => text.parse::<usize>().map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_limit"))?,
+    };
+    let failed = match asked.get("failed").map(String::as_str) {
+        None | Some("false") | Some("0") | Some("") => false,
+        Some("true") | Some("1") => true,
+        Some(_) => return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_failed")),
+    };
+    let query = crate::activity::Query { limit, failed, row_id: asked.get("row_id").filter(|row| !row.is_empty()).cloned(), token: asked.get("token").filter(|token| !token.is_empty()).cloned() };
+    Ok(Json(json!({"entries": state.activity.entries(&query)})))
+}
+
+/// `GET /admin/gpus`: each GPU group the table knows: its name (the file's `label`, else the group's), its memory
+/// and what the loaded models take of it, and the models loaded, each with the row that is it, since when, whether a
+/// call uses it now and what it takes. A value the router does not know is `null`, never 0.
+async fn show_gpus(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let rows = state.db.run(endpoints::load).await.map_err(|error| failed(error, "invalid_endpoints"))?;
+    let (loaded, totals) = (state.serving.gpu.loaded_models(), state.serving.gpu.device_totals());
+    let now = crate::util::now_ms();
+    let mut groups: std::collections::BTreeSet<String> = rows.iter().filter(|row| ai_router_core::gpu_group::row_takes_gpu(row)).map(|row| row.group.clone()).collect();
+    groups.extend(loaded.iter().map(|model| model.group.clone()));
+    groups.extend(totals.keys().cloned());
+    let gpus: Vec<Value> = groups
+        .into_iter()
+        .map(|group| {
+            let models: Vec<&ai_router_core::arbiter::models::LoadedModel> = loaded.iter().filter(|model| model.group == group).collect();
+            let total = totals.get(&group).copied();
+            // What is used is known when every loaded model says what it takes (and nothing loaded takes nothing, where the memory is known).
+            let used = match models.iter().map(|model| model.size).collect::<Option<Vec<u64>>>() {
+                Some(sizes) if !models.is_empty() => Some(sizes.iter().sum::<u64>()),
+                Some(_) => total.map(|_| 0),
+                None => None,
+            };
+            let listed: Vec<Value> = models
+                .iter()
+                .map(|model| {
+                    let key = ai_router_core::arbiter::models::ModelKey::new(&group, &model.service, &model.model);
+                    let row_id = rows.iter().find(|row| ai_router_core::gpu_group::endpoint_key(row) == key).and_then(|row| row.id.clone()).unwrap_or_else(|| model.service.clone());
+                    json!({"row_id": row_id, "model": model.model, "since": now - (model.loaded_seconds as i64) * 1000, "in_use": model.users > 0, "vram": model.size})
+                })
+                .collect();
+            json!({"id": group, "name": state.serving.group_labels.get(&group).cloned().unwrap_or_else(|| group.clone()), "vram_total": total, "vram_used": used, "loaded": listed})
+        })
+        .collect();
+    Ok(Json(json!({"gpus": gpus})))
 }
 
 #[derive(Deserialize)]
@@ -528,7 +650,7 @@ mod tests {
     async fn only_an_admin_token_gets_in() {
         let env = Env::new(table());
         let app = env.token("app", APP);
-        for (method, path) in [("GET", "/admin/tokens"), ("POST", "/admin/tokens"), ("DELETE", "/admin/tokens/x"), ("PUT", "/admin/tokens/x/policy"), ("GET", "/admin/endpoints"), ("PUT", "/admin/endpoints"), ("GET", "/admin/bundles"), ("PUT", "/admin/bundles"), ("POST", "/admin/models/discover"), ("POST", "/admin/endpoints/unload"), ("POST", "/admin/benchmarks"), ("GET", "/admin/benchmarks"), ("DELETE", "/admin/benchmarks"), ("GET", "/admin/docs")] {
+        for (method, path) in [("GET", "/admin/tokens"), ("POST", "/admin/tokens"), ("DELETE", "/admin/tokens/x"), ("PUT", "/admin/tokens/x/policy"), ("GET", "/admin/endpoints"), ("PUT", "/admin/endpoints"), ("GET", "/admin/bundles"), ("PUT", "/admin/bundles"), ("POST", "/admin/models/discover"), ("POST", "/admin/endpoints/unload"), ("POST", "/admin/benchmarks"), ("GET", "/admin/benchmarks"), ("DELETE", "/admin/benchmarks"), ("GET", "/admin/docs"), ("GET", "/admin/activity"), ("GET", "/admin/gpus")] {
             let answer = env.send(&app, method, path, &[], Some("application/json"), b"{}".to_vec()).await;
             assert_eq!((answer.status, answer.code().as_str()), (StatusCode::FORBIDDEN, "admin_required"), "{method} {path}");
         }
@@ -623,6 +745,7 @@ mod tests {
         assert_eq!(body["rows"][0]["api_key"], "", "a row that has a key shows an empty one");
         assert!(body["rows"][2].get("api_key").is_none(), "a row without one shows none");
         assert_eq!(body["status"][0]["liveness"], "up");
+        assert!(body["status"][0]["problem"].is_null(), "a row that is up has no problem");
         assert_eq!(body["status"][1]["reach"], "hosted_api");
         assert_eq!(body["status"][2]["liveness"], "unknown");
 
@@ -800,6 +923,127 @@ mod tests {
         assert_eq!(ollama.json(), json!({"models": [{"id": "gemma4:e4b", "loaded": true}], "router_mode": null}), "{}", ollama.text());
         let anthropic = discover(&env, &admin, json!({"service": "anthropic", "url": url, "api_key": "sk-ant-x"})).await;
         assert_eq!(anthropic.json(), json!({"models": [{"id": "claude-sonnet-4-6", "loaded": null}], "router_mode": null}), "{}", anthropic.text());
+    }
+
+    /// Without `service` the kinds are tried in turn and the answer says which answered; a server that answers to none is
+    /// the failure of the one that said the most (a wrong key over a closed port).
+    #[tokio::test]
+    async fn a_discovery_without_a_kind_finds_it_and_says_which() {
+        use axum::routing::get;
+        let ollama = axum::Router::new().route("/api/tags", get(|| async { axum::Json(json!({"models": [{"name": "gemma4:e4b"}]})) })).route("/api/ps", get(|| async { axum::Json(json!({"models": []})) }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ollama_url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, ollama).await.unwrap() });
+        let mock = MockLlamaRouter::start(&[("qwen", "loaded")], "KEY-7f3a").await;
+        let env = Env::new(table());
+        let admin = env.token("admin", ADMIN);
+        let found = discover(&env, &admin, json!({"url": ollama_url})).await;
+        assert_eq!(found.status, StatusCode::OK, "{}", found.text());
+        assert_eq!((found.json()["service"].as_str(), found.json()["models"][0]["id"].as_str()), (Some("ollama"), Some("gemma4:e4b")));
+        let openai = discover(&env, &admin, json!({"url": mock.url, "api_key": "KEY-7f3a"})).await;
+        assert_eq!((openai.status, openai.json()["service"].as_str()), (StatusCode::OK, Some("openai")), "{}", openai.text());
+        // With a kind named, the answer does not say it again.
+        let named = discover(&env, &admin, json!({"service": "ollama", "url": ollama_url})).await;
+        assert!(named.json().get("service").is_none());
+        // A server that refuses the key is a refusal, not "unreachable"; a closed port is unreachable.
+        let wrong = discover(&env, &admin, json!({"url": mock.url, "api_key": "WRONG-KEY"})).await;
+        assert_eq!((wrong.status, wrong.code().as_str()), (StatusCode::BAD_GATEWAY, "discover_refused"), "{}", wrong.text());
+        let closed = discover(&env, &admin, json!({"url": "http://127.0.0.1:1/v1"})).await;
+        assert_eq!(closed.code(), "discover_unreachable");
+    }
+
+    /// A row that is down says why, as a code (admin-ui-usability-2026-11-20.md J5).
+    #[test]
+    fn what_went_wrong_with_a_row_is_a_code() {
+        for (said, code) in [
+            ("error sending request for url (http://127.0.0.1:8604/): client error (Connect): tcp connect error: Connection refused (os error 111)", "refused"),
+            ("operation timed out", "timeout"),
+            ("error trying to connect: dns error: failed to lookup address information: Name or service not known", "dns"),
+            ("error trying to connect: invalid peer certificate: UnknownIssuer", "tls"),
+            ("HTTP 401 Unauthorized", "unauthorized"),
+            ("HTTP 403", "unauthorized"),
+            ("HTTP 503 Service Unavailable", "http_status"),
+            ("HTTP 404: model 'gemma4' not found, try pulling it first", "model_missing"),
+            ("not an embedding row", "bad_response"),
+        ] {
+            assert_eq!(problem_code(said), code, "{said}");
+        }
+    }
+
+    /// The latest calls are kept in the router's memory, newest first, with who asked and how it ended, and the admin
+    /// reads them filtered; a call to the admin's own API is not one of them, and no body is kept.
+    #[tokio::test]
+    async fn the_latest_calls_are_listed_with_their_filters() {
+        use ai_router_core::ai_service_client::mock::{Behavior, MockEngine};
+        let engine = MockEngine::start().await;
+        engine.set(Behavior { polls_to_finish: 1, ..Behavior::default() });
+        let env = Env::new(json!([{"service": "kokoro", "url": engine.url, "id": "voice", "group": "g1"}]));
+        let admin = env.token("admin", r#"{"admin": true, "services": ["tts"], "models": ["*"]}"#);
+        let app = env.token("app", r#"{"services": ["tts"], "models": ["*"]}"#);
+        let ok = env.post_json(&app, "/v1/audio/speech", &[], json!({"model": "voice", "input": "こんにちは SECRET-WORDS"})).await;
+        assert_eq!(ok.status, StatusCode::OK, "{}", ok.text());
+        let missing = env.post_json(&app, "/v1/audio/speech", &[], json!({"model": "nowhere", "input": "x"})).await;
+        assert_eq!(missing.status, StatusCode::NOT_FOUND);
+        let all = env.get(&admin, "/admin/activity").await;
+        assert_eq!(all.status, StatusCode::OK, "{}", all.text());
+        assert!(!all.text().contains("SECRET-WORDS"), "no body is kept");
+        let entries = all.json()["entries"].as_array().unwrap().clone();
+        assert_eq!(entries.len(), 2, "the admin's own call is not one: {entries:?}");
+        assert_eq!((entries[0]["status"].as_u64(), entries[0]["error"]["code"].as_str(), entries[0]["row_id"].is_null()), (Some(404), Some("model_not_found"), true), "newest first");
+        assert_eq!((entries[1]["status"].as_u64(), entries[1]["row_id"].as_str(), entries[1]["token_name"].as_str(), entries[1]["route"].as_str()), (Some(200), Some("voice"), Some("app"), Some("/v1/audio/speech")));
+        assert!(entries[1]["error"].is_null() && entries[1]["took_ms"].as_u64().is_some() && entries[1]["at"].as_i64().unwrap() > 0);
+        let failed = env.get(&admin, "/admin/activity?failed=true").await.json();
+        assert_eq!(failed["entries"].as_array().unwrap().len(), 1);
+        let by_row = env.get(&admin, "/admin/activity?row_id=voice&limit=5").await.json();
+        assert_eq!(by_row["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(env.get(&admin, "/admin/activity?token=nobody").await.json()["entries"], json!([]));
+        assert_eq!(env.get(&admin, "/admin/activity?limit=x").await.code(), "invalid_limit");
+        assert_eq!(env.get(&admin, "/admin/activity?failed=maybe").await.code(), "invalid_failed");
+        // A token that last called is told by the tokens' list; one that never has is not.
+        let tokens = env.get(&admin, "/admin/tokens").await.json();
+        let last = |name: &str| tokens["tokens"].as_array().unwrap().iter().find(|token| token["name"] == name).unwrap()["last_used_at"].clone();
+        assert!(last("app").as_i64().unwrap() > 0 && last("admin").as_i64().is_some(), "the admin's own calls count too");
+        let other = env.post_json(&admin, "/admin/tokens", &[], json!({"name": "idle"})).await.json();
+        assert!(other["token"]["last_used_at"].is_null());
+    }
+
+    /// Each GPU group, its memory, and the models loaded on it: since when, in use, how large; what is not known is null.
+    #[tokio::test]
+    async fn the_gpus_list_their_loaded_models_and_say_null_for_what_is_not_known() {
+        use ai_router_core::arbiter::gpu::LeaseClass;
+        let env = Env::configured(
+            json!([
+                {"service": "ollama", "url": "http://127.0.0.1:11434", "model": "gemma4", "id": "local", "group": "gpu1"},
+                {"service": "yomitoku", "url": "http://127.0.0.1:8601", "id": "ocr", "group": "gpu1"},
+                {"service": "ollama", "url": "http://127.0.0.1:11435", "model": "qwen", "id": "other", "group": "gpu2"}
+            ]),
+            |serving| {
+                serving.group_labels.insert("gpu1".to_string(), "Tesla P40".to_string());
+            },
+        );
+        let admin = env.token("admin", ADMIN);
+        let rows = crate::endpoints::load(&env.db).unwrap();
+        let gpu = env.state.serving.gpu;
+        let key = ai_router_core::gpu_group::endpoint_key(&rows[0]);
+        let used = gpu.use_model(&key, LeaseClass::Interactive, std::time::Duration::from_secs(1)).await.unwrap();
+        let gpus = env.get(&admin, "/admin/gpus").await.json();
+        let listed = gpus["gpus"].as_array().unwrap();
+        assert_eq!(listed.iter().map(|gpu| gpu["id"].as_str().unwrap()).collect::<Vec<_>>(), ["gpu1", "gpu2"]);
+        let first = &listed[0];
+        assert_eq!((first["name"].as_str(), first["vram_total"].is_null(), first["vram_used"].is_null()), (Some("Tesla P40"), true, true), "no memory said, no size said: null and not 0");
+        assert_eq!(first["loaded"].as_array().unwrap().len(), 1);
+        let model = &first["loaded"][0];
+        assert_eq!((model["row_id"].as_str(), model["model"].as_str(), model["in_use"].as_bool(), model["vram"].is_null()), (Some("local"), Some("gemma4"), Some(true), true));
+        assert!(model["since"].as_i64().unwrap() > 0);
+        assert_eq!((listed[1]["name"].as_str(), listed[1]["loaded"].as_array().unwrap().len(), listed[1]["vram_used"].is_null()), (Some("gpu2"), 0, true), "nothing loaded and no memory said: not known to be 0");
+        // With the memory said and the size seen, what is used is known.
+        gpu.set_budget("gpu1", Some(24 << 30), 512 << 20);
+        gpu.observe_size(&key, 6 << 30);
+        drop(used);
+        let again = env.get(&admin, "/admin/gpus").await.json();
+        let first = &again["gpus"][0];
+        assert_eq!((first["vram_total"].as_u64(), first["vram_used"].as_u64(), first["loaded"][0]["vram"].as_u64(), first["loaded"][0]["in_use"].as_bool()), (Some(24 << 30), Some(6 << 30), Some(6 << 30), Some(false)));
+        assert!(again["gpus"][1]["vram_used"].is_null());
     }
 
     async fn unload(env: &Env, token: &str, row_id: &str) -> Answer {

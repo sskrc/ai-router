@@ -41,7 +41,7 @@
 
 | 段 | 中身 | 担当 | 状態 |
 | --- | --- | --- | --- |
-| A1 | 管理 API (activity・problem・discover の判定・gpus・last_used_at) と試験 | Rust (`router-holds-no-files` の担当が F/W/S の後に) | |
+| A1 | 管理 API (activity・problem・discover の判定・gpus・last_used_at) と試験 | Rust (`router-holds-no-files` の担当が F/W/S の後に) | ✅ ([admin-api-a1-2026-11-20.md](../../prs/admin-api-a1-2026-11-20.md)) |
 | U1 | ベータを消す (J1)。ナビ (J2) と言葉 (J8) と旧語の番人 | UI | ✅ |
 | U2 | いまの様子 (J3)・失敗の文 (J5) | UI (A1 の取り決めに沿う。API が未だなら null として描く) | ✅ |
 | U3 | モデルの画面とウィザード・その場で保存 (J4) | UI | ✅ |

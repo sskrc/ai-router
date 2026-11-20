@@ -116,12 +116,27 @@ struct Row {
     /// Bytes it takes on the device, when known.
     size: Option<u64>,
     last_used: Instant,
+    /// When it came into the table (it was loaded for the use that made the row).
+    loaded_at: Instant,
 }
 
 impl Row {
     fn new(now: Instant, size: Option<u64>) -> Self {
-        Self { uses: Vec::new(), size, last_used: now }
+        Self { uses: Vec::new(), size, last_used: now, loaded_at: now }
     }
+}
+
+/// A loaded model, as `GET /admin/gpus` tells it: which group, how long it has been in the table, whether a use
+/// holds it, and what it takes of the device when that is known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedModel {
+    pub group: String,
+    pub service: String,
+    pub model: String,
+    pub users: usize,
+    pub size: Option<u64>,
+    /// Seconds since it came into the table.
+    pub loaded_seconds: u64,
 }
 
 /// What a group's models may take of its device: the memory it has, less
@@ -713,6 +728,30 @@ impl ModelTable {
         matches!(group.room_for(key), Room::Busy) || group.waiting.iter().any(|waiter| waiter.key != *key)
     }
 
+    fn loaded_models(&self) -> Vec<LoadedModel> {
+        let now = Instant::now();
+        let groups = self.groups.lock();
+        let mut loaded: Vec<LoadedModel> = groups
+            .iter()
+            .flat_map(|(name, group)| {
+                group.rows.iter().map(move |(key, row)| LoadedModel {
+                    group: name.clone(),
+                    service: key.service.clone(),
+                    model: key.model.clone(),
+                    users: row.uses.iter().filter(|used| used.expires.is_none_or(|at| at > now)).count(),
+                    size: row.size,
+                    loaded_seconds: now.saturating_duration_since(row.loaded_at).as_secs(),
+                })
+            })
+            .collect();
+        loaded.sort_by(|a, b| (&a.group, &a.service, &a.model).cmp(&(&b.group, &b.service, &b.model)));
+        loaded
+    }
+
+    fn device_totals(&self) -> HashMap<String, u64> {
+        self.groups.lock().iter().filter_map(|(name, group)| group.budget.map(|budget| (name.clone(), budget.total))).collect()
+    }
+
     /// The models and the waiters of each group.
     pub(super) fn snapshot(&self) -> HashMap<String, GroupModels> {
         let now = Instant::now();
@@ -770,6 +809,16 @@ impl Drop for ModelUse<'_> {
 }
 
 impl GpuGroups {
+    /// Every model the table holds, by group.
+    pub fn loaded_models(&self) -> Vec<LoadedModel> {
+        self.models.loaded_models()
+    }
+
+    /// The memory of each group's device, in bytes (before the margin), where it is known.
+    pub fn device_totals(&self) -> HashMap<String, u64> {
+        self.models.device_totals()
+    }
+
     /// A use of `key` for this process, waiting up to `wait` for the group
     /// (rules in the module). `None` when it was not granted in time. Do not
     /// ask for a second model while holding a use of the first one: the

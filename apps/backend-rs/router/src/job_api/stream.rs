@@ -45,6 +45,7 @@ pub(super) fn answer(state: AppState, call: Call, work: Work) -> Response {
     let boundary = format!("ai-router-{}", hex::encode(rand::random::<[u8; 12]>()));
     let (tx, rx) = mpsc::channel::<Piece>(QUEUE_PIECES);
     let counted = state.jobs.start();
+    let served = call.served();
     let heartbeat = state.jobs.heartbeat();
     let (run, events) = Run::new();
     tokio::spawn(drive(state, call, run, events, work, Parts { tx, boundary: boundary.clone() }, heartbeat, counted));
@@ -53,6 +54,7 @@ pub(super) fn answer(state: AppState, call: Call, work: Work) -> Response {
     let content_type = format!("multipart/mixed; boundary={boundary}");
     response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_str(&content_type).expect("a boundary is ASCII"));
     response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response.extensions_mut().insert(served);
     // A proxy in front must not hold the answer back to fill its buffer.
     response.headers_mut().insert("x-accel-buffering", HeaderValue::from_static("no"));
     response

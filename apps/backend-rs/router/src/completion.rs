@@ -140,6 +140,8 @@ pub struct Serving {
     pub choice: Arc<RowChoice>,
     pub limits: Arc<Limits>,
     pub slot_wait: Duration,
+    /// What the file calls the device of a group (`[groups.<id>] label`), for the admin's screen of the GPUs.
+    pub group_labels: HashMap<String, String>,
     /// How long a request waits for a slot before it is told how many are
     /// ahead (`X-AI-Wait-Events`).
     pub slot_notice: Duration,
@@ -184,6 +186,7 @@ impl Serving {
             choice: Arc::new(RowChoice::default()),
             limits: Arc::new(Limits::default()),
             slot_wait: SLOT_WAIT,
+            group_labels: HashMap::new(),
             slot_notice: NOTICE_AFTER,
             model_wait: MODEL_WAIT,
             gpu,
@@ -275,7 +278,7 @@ pub(crate) fn requested_class(headers: &HeaderMap) -> Result<Option<LeaseClass>,
 ///
 /// `X-AI-Ignored` names the fields of the request that the row's family leaves
 /// out because its models refuse them (`LlmProvider::check_call`).
-fn served_by(mut response: Response, class: LeaseClass, ignored: &[CallField]) -> Response {
+fn served_by(mut response: Response, class: LeaseClass, ignored: &[CallField], row: &LlmModel) -> Response {
     let headers = response.headers_mut();
     if !ignored.is_empty() {
         let names: Vec<&str> = ignored.iter().map(|field| field.as_str()).collect();
@@ -284,6 +287,7 @@ fn served_by(mut response: Response, class: LeaseClass, ignored: &[CallField]) -
         }
     }
     headers.insert(extensions::CLASS, HeaderValue::from_static(class_name(class)));
+    response.extensions_mut().insert(crate::activity::Served { row_id: row.id.clone(), model: Some(row.model.clone()), waited_ms: None });
     response
 }
 
@@ -519,7 +523,7 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
             Dialect::OpenAi => openai_wire::render(&shown_model, &reply),
             Dialect::Anthropic => anthropic_wire::render_turn(&shown_model, before, &reply, request.wants_thinking, searching),
         };
-        return Ok(served_by(Json(value).into_response(), class, &check.ignored));
+        return Ok(served_by(Json(value).into_response(), class, &check.ignored, &row));
     }
 
     let writer: Box<dyn StreamWriter> = match dialect {
@@ -722,7 +726,7 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
         .header("x-accel-buffering", "no")
         .body(Body::from_stream(events))
         .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal"))?;
-    Ok(served_by(response, class, &check.ignored))
+    Ok(served_by(response, class, &check.ignored, &row))
 }
 
 /// What a request holds from the moment it is taken: its place among the

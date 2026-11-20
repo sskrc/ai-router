@@ -41,6 +41,7 @@ pub async fn serve(config: Config) -> Result<()> {
     // The round asks the LLM servers through the calls' catalog: what it hears serves them.
     let probes = Probes { llm: clients.llm(), ai: clients.ai.clone(), catalog: serving.catalog.clone(), search: search.clone() };
     serving.search = search;
+    serving.group_labels = config.groups.iter().filter_map(|(name, group)| group.label.as_ref().map(|label| (name.clone(), label.clone()))).collect();
     let serving = Arc::new(serving);
     let round = tokio::spawn(liveness::run(liveness.clone(), db.clone(), probes));
     let sizes = tokio::spawn(vram::run(gpu, db.clone(), clients.llm(), config.clone()));
@@ -49,7 +50,7 @@ pub async fn serve(config: Config) -> Result<()> {
     tracing::info!(listen = %listener.local_addr()?, version = env!("CARGO_PKG_VERSION"), "the AI-Router is up");
     let files = FileStore::open(db.clone(), config.data_dir.join("files"), config.files.clone())?;
     let sweeper = tokio::spawn(sweep_files(files.clone()));
-    let app = api::router(AppState { db, liveness, public_url: config.public_url.clone(), serving, files, jobs: Default::default(), benchmarks: Default::default() })
+    let app = api::router(AppState { db, liveness, public_url: config.public_url.clone(), serving, files, jobs: Default::default(), benchmarks: Default::default(), activity: Default::default() })
         .merge(crate::admin_ui::routes(config.admin_ui_dir.clone()));
     axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(async move { stop.requested().await }).await?;
     round.abort();

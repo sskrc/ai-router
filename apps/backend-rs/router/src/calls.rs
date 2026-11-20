@@ -63,6 +63,8 @@ impl<'a> Wanted<'a> {
     }
 }
 
+const NOT_WAITED: u64 = u64::MAX;
+
 /// A call that is admitted: counted against its token, with a row chosen, but
 /// not yet waiting for the row ([`Self::engage`]).
 pub struct Call {
@@ -74,6 +76,8 @@ pub struct Call {
     pub row_id: String,
     window: Option<WindowPermit>,
     _permit: Permit,
+    /// How long the call waited for its row's turn (`engage`), in milliseconds; `u64::MAX` before it has.
+    waited_ms: std::sync::atomic::AtomicU64,
 }
 
 /// A call's turn at its row: the row's slot, and its model on the group.
@@ -188,7 +192,7 @@ impl Call {
         })?;
         let row = crate::upscale::row(&ai_router_core::arbiter::local_group(&rows));
         let row_id = row.id.clone().unwrap_or_default();
-        Ok(Call { token: token.clone(), owner: crate::files::owner_of(token), class, row, row_id, window: None, _permit: permit })
+        Ok(Call { token: token.clone(), owner: crate::files::owner_of(token), class, row, row_id, window: None, _permit: permit, waited_ms: NOT_WAITED.into() })
     }
 
     /// Admit a call of the token: its policy, class, window, limits and row.
@@ -225,7 +229,7 @@ impl Call {
         if state.liveness.reach_of(&row.service, &row.url) == Reach::Down {
             return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_down").retry_after(5));
         }
-        Ok(Call { token: token.clone(), owner: crate::files::owner_of(token), class, row, row_id, window: held_window, _permit: permit })
+        Ok(Call { token: token.clone(), owner: crate::files::owner_of(token), class, row, row_id, window: held_window, _permit: permit, waited_ms: NOT_WAITED.into() })
     }
 
     /// Wait for the row's turn: its slot (one call at a time for an engine
@@ -240,7 +244,17 @@ impl Call {
     /// and for the GPU group (`ModelWait::Queued`) and when this call unloads what is in its way
     /// (`Loading`), each when it changes (what a job tells as `queued` and `loading`).
     pub async fn engage_noting(&self, state: &AppState, wait: Duration, on_wait: impl FnMut(ModelWait) + Send) -> Result<Engaged, ApiError> {
-        engage_row_noting(state, &self.row, &self.owner, self.class, self.window.is_some(), wait, on_wait).await
+        let started = std::time::Instant::now();
+        let engaged = engage_row_noting(state, &self.row, &self.owner, self.class, self.window.is_some(), wait, on_wait).await;
+        self.waited_ms.store(started.elapsed().as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+        engaged
+    }
+
+    /// What the answer says of the row that served the call (`activity::Served`), for the admin's screen of the
+    /// latest calls; the caller is told nothing of it by this.
+    pub fn served(&self) -> crate::activity::Served {
+        let waited = self.waited_ms.load(std::sync::atomic::Ordering::Relaxed);
+        crate::activity::Served { row_id: self.row_id.clone(), model: self.row.model.clone(), waited_ms: (waited != NOT_WAITED).then_some(waited) }
     }
 
     /// What the router says of how it served the call, in headers: the row and
@@ -257,6 +271,7 @@ impl Call {
             headers.insert(extensions::ROW, value);
         }
         headers.insert(extensions::CLASS, HeaderValue::from_static(class_name(self.class)));
+        response.extensions_mut().insert(self.served());
         response
     }
 }

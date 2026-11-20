@@ -30,6 +30,8 @@ pub struct AppState {
     pub jobs: Arc<crate::jobs::Jobs>,
     /// The benchmark run that runs (`benchmark`).
     pub benchmarks: Arc<crate::benchmark::Benchmarks>,
+    /// The latest calls and when each token last called (`activity`).
+    pub activity: Arc<crate::activity::Activity>,
 }
 
 impl AppState {
@@ -39,7 +41,7 @@ impl AppState {
     pub fn testing(db: Db, liveness: Arc<Liveness>, serving: Arc<crate::completion::Serving>) -> Self {
         let root = std::env::temp_dir().join(format!("ai-router-files-{}", uuid::Uuid::new_v4()));
         let files = crate::files::FileStore::new(db.clone(), root, Default::default());
-        Self { db, liveness, public_url: None, serving, files, jobs: Default::default(), benchmarks: Default::default() }
+        Self { db, liveness, public_url: None, serving, files, jobs: Default::default(), benchmarks: Default::default(), activity: Default::default() }
     }
 }
 
@@ -105,10 +107,12 @@ impl ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let mut body = json!({"type": "error", "error": {"type": self.kind(), "code": self.code, "message": self.code}});
+        let note = crate::activity::Failed { code: self.code.to_string(), message: self.detail.clone().unwrap_or_else(|| self.code.to_string()) };
         if let Some(detail) = self.detail {
             body["error"]["detail"] = json!(detail);
         }
         let mut response = (self.status, Json(body)).into_response();
+        response.extensions_mut().insert(note);
         if self.status == StatusCode::UNAUTHORIZED {
             response.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
         }
@@ -214,8 +218,27 @@ async fn authenticate(State(state): State<AppState>, mut request: Request, next:
             if let Some(refused) = crate::cors::refuse_other_origin(request.headers()) {
                 return refused;
             }
+            let (route, method) = (request.uri().path().to_string(), request.method().clone());
+            let (token_id, token_name) = (record.id.clone(), record.name.clone());
+            state.activity.touch(&token_id, crate::util::now_ms());
             request.extensions_mut().insert(Principal(record));
+            let started = std::time::Instant::now();
             let mut response = next.run(request).await;
+            if crate::activity::is_recorded(&method, &route) {
+                let served = response.extensions().get::<crate::activity::Served>().cloned();
+                let error = response.extensions().get::<crate::activity::Failed>().map(|failed| crate::activity::ErrorNote { code: failed.code.clone(), message: failed.message.clone() }).or_else(|| crate::activity::status_note(response.status()));
+                state.activity.record(crate::activity::Entry {
+                    at: crate::util::now_ms(),
+                    token_name: Some(token_name),
+                    route,
+                    row_id: served.as_ref().map(|served| served.row_id.clone()).filter(|row| !row.is_empty()),
+                    model: served.as_ref().and_then(|served| served.model.clone()),
+                    status: response.status().as_u16(),
+                    took_ms: started.elapsed().as_millis() as u64,
+                    waited_ms: served.and_then(|served| served.waited_ms),
+                    error,
+                });
+            }
             response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
             response.headers_mut().append(header::VARY, HeaderValue::from_static("Origin"));
             response

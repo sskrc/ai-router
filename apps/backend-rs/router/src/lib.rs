@@ -14,6 +14,7 @@
 //! of the plan. The chat's host (the turn API, the short tokens) is not here: it is
 //! the chat server's (chat-product-split-2026-11-07.md A1).
 
+pub mod activity;
 pub mod admin;
 pub mod admin_docs;
 pub mod admin_ui;

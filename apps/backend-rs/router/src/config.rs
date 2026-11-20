@@ -45,6 +45,7 @@
 //! # group on another machine, or one of several GPUs of this one). Without
 //! # either, the models of the group are loaded one at a time.
 //! [groups.gpu1]
+//! label    = "Tesla P40"   # what the admin screen calls the device (optional)
 //! vram_mb   = 12288         # the memory, or
 //! gpu_index = 0             # the index `nvidia-smi` gives the device
 //! ```
@@ -353,6 +354,9 @@ pub struct GroupConfig {
     /// The device's index in `nvidia-smi`, whose memory is read.
     #[serde(default)]
     pub gpu_index: Option<u32>,
+    /// What the admin's screen calls the device (`Tesla P40 on the build machine`); the group's name when it says none.
+    #[serde(default)]
+    pub label: Option<String>,
 }
 
 impl Config {
@@ -479,8 +483,8 @@ mod tests {
         // The size of the embedding model is what its service says, not a setting any more.
         let old = Config::parse("listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[arbiter]\nembedding_mb = 0\n").unwrap_err();
         assert!(old.contains("embedding_mb"), "{old}");
-        assert_eq!(config.groups["gpu1"], GroupConfig { vram_mb: Some(12288), gpu_index: None });
-        assert_eq!(config.groups["gpu2"], GroupConfig { vram_mb: None, gpu_index: Some(1) });
+        assert_eq!(config.groups["gpu1"], GroupConfig { vram_mb: Some(12288), gpu_index: None, label: None });
+        assert_eq!(config.groups["gpu2"], GroupConfig { vram_mb: None, gpu_index: Some(1), label: None });
     }
 
     #[test]

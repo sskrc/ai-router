@@ -352,11 +352,11 @@ mod tests {
     /// local group; a group on another machine is not known by guessing.
     #[test]
     fn a_groups_memory_is_the_files_or_its_devices_or_the_only_one() {
-        let said = GroupConfig { vram_mb: Some(8192), gpu_index: Some(1) };
+        let said = GroupConfig { vram_mb: Some(8192), gpu_index: Some(1), label: None };
         assert_eq!(group_memory(Some(&said), &totals(), false), Some(8 * GB), "vram_mb wins over gpu_index");
-        let indexed = GroupConfig { vram_mb: None, gpu_index: Some(1) };
+        let indexed = GroupConfig { vram_mb: None, gpu_index: Some(1), label: None };
         assert_eq!(group_memory(Some(&indexed), &totals(), false), Some(24 * GB));
-        assert_eq!(group_memory(Some(&GroupConfig { vram_mb: None, gpu_index: Some(7) }), &totals(), true), None, "no such device");
+        assert_eq!(group_memory(Some(&GroupConfig { vram_mb: None, gpu_index: Some(7), label: None }), &totals(), true), None, "no such device");
         let one = [GpuMemory { index: 0, total_bytes: 12 * GB }];
         assert_eq!(group_memory(None, &one, true), Some(12 * GB), "the one GPU of this machine's own group");
         assert_eq!(group_memory(None, &one, false), None, "a group on another machine is not that GPU");
