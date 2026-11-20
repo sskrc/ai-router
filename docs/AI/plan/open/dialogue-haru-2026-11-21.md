@@ -29,7 +29,7 @@
 | 6 | `ai-router-client`: メッセージの型・`RouterClient::dialogue` | ✅ |
 | 7 | 管理画面 (種類の表・アイコン・欄・文言・方針の種類) と `aiSettings.generated.ts` | ✅ |
 | 8 | 文書 (`backends/haru-server.md`・README・プロトコル・API・connect-apps・glossary) | ✅ |
-| 9 | Release v0.7.0 を切る (版を上げる・タグ・資産) | 未 (親の仕事) |
+| 9 | Release v0.7.0 を切る (版を上げる・タグ・資産) | ✅ |
 | 10 | dev (`ai-router-dev`) に入れて、本物の haru-server (GPU の機械) で通す | 未 (親の仕事・バックエンドの実装のあと) |
 | 11 | RAG-System が v0.7.0 を取り込む (古い `ai-router-client` は新しい種類 `dialogue` を読めないことがある。先に取り込む側を替えてからサーバーを入れ替える) | 未 |
 
