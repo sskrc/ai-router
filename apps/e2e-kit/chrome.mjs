@@ -152,7 +152,11 @@ export async function click(cdp, elExpr, opts) {
 }
 export async function dblclick(cdp, elExpr) {
   const b = await boxOf(cdp, elExpr); if (!b) throw new Error('no element: ' + elExpr.slice(0, 120));
-  await clickAt(cdp, b.x, b.y, { clickCount: 1 }); await clickAt(cdp, b.x, b.y, { clickCount: 2 }); return b;
+  // All six events are sent before any answer is waited for: the app takes two clicks within 300 ms of the browser's own time stamps as a
+  // double click, and a renderer that is busy for a moment between two awaited round trips (after a preview closes) made the gap longer (M2).
+  const mouse = (type, clickCount) => cdp.send('Input.dispatchMouseEvent', { type, x: b.x, y: b.y, button: 'left', clickCount, modifiers: 0 });
+  await Promise.all([mouse('mouseMoved', 0), mouse('mousePressed', 1), mouse('mouseReleased', 1), mouse('mousePressed', 2), mouse('mouseReleased', 2)]);
+  return b;
 }
 /** Single-click a file row by its visible name (select). */
 export const selectRow = (cdp, name, opts) => click(cdp, byText(name), opts);

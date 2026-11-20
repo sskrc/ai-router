@@ -18,7 +18,7 @@ import { describe, expect, it } from 'vitest'
  */
 
 const GENERIC = ['sleep', 'launch', 'evaluate', 'waitFor', 'frames', 'boxOf', 'byText', 'byLabel', 'clickAt', 'click', 'dblclick', 'selectRow', 'openRow', 'key', 'wheel', 'shot', 'text', 'stepper', 'save', 'tap', 'tapAt', 'touchDrag', 'pinch', 'doubleTap', 'openTouch']
-const FINGERPRINT = 'ff5345c40dea3a76'
+const FINGERPRINT = '1ae2348b0e7d5db2'
 
 /** The top-level declaration of an exported helper: from its line to the next line that starts at the margin. */
 const declaration = (text: string, name: string): string => {
