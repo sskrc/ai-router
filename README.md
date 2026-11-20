@@ -103,6 +103,17 @@ A1 で AI-Router からチャットの機能を外した版です (記録 [docs/
 - AI-Router のサーバー: `app` の型のトークンの方針が `video-gen`・`mesh-gen` を許す (`index` は許さない。**すでに作ったトークンの方針は、`apply-config` で当て直すまで変わらない**)。`kind: "video"`・`"mesh"` のジョブは、方針が許さないトークンには `403 service_not_allowed` です。行に `router_mode` (`openai` の行だけ) が増えた。
 - **順番 (破壊的)**: v0.4.0 以前の `ai-router-client` は、`ServiceKind` の知らない値 (`video-gen`・`mesh-gen`) を含む `capabilities` を読めない (知らない値を読み飛ばさない)。新しいクライアントは古い AI-Router の答えを読める。**取り込む側 (RAG-System・ai-chat) を先に v0.5.0 に替えてから、AI-Router を入れ替える**。
 
+### v0.7.0 の変更 (v0.6.0 から)
+
+全二重の音声対話の版です (方針 [docs/AI/plan/open/dialogue-haru-2026-11-21.md](docs/AI/plan/open/dialogue-haru-2026-11-21.md)、記録は [docs/AI/prs/release-v0-7-0-2026-11-21.md](docs/AI/prs/release-v0-7-0-2026-11-21.md))。
+
+- `ai-contract`: `ServiceKind::Dialogue`・`Family::HaruServer` が増えた。**古い `ai-router-client` は新しい種類 `dialogue` を含む `capabilities` を読めないことがある。取り込む側を先に v0.7.0 に替えてから、AI-Router を入れ替える。**
+- AI-Router のサーバー: `GET /v1/dialogue` (WebSocket の中継)・haru-server の行・行の `max_session_seconds`・`GET /v1/engines` の `dialogue`・`app` の方針。
+- `ai-router-client`: `RouterClient::dialogue` とメッセージの型。
+- `@sskrc/ai-router-types`: `aiSettings` に新しい行・欄が増えた。
+- `scripts/assets-dist.py`: `files` の行が束と同じ資産なら束のキャッシュを使う。
+- **本物の haru-server では未確認** (模擬のバックエンドだけ)。
+
 ### v0.6.0 の変更 (v0.5.0 から)
 
 ファイルを預からない版です (方針 [docs/AI/plan/done/router-holds-no-files-2026-11-20.md](docs/AI/plan/done/router-holds-no-files-2026-11-20.md) ほか、記録は [docs/AI/prs/](docs/AI/prs/))。互換の別名は置きません。**v0.5.0 の呼び手は、`/v1/files` を使っていれば壊れます。**
