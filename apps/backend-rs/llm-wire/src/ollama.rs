@@ -297,7 +297,7 @@ pub fn listed_models(payload: &Value, resident: Option<&[String]>) -> Vec<crate:
         .filter_map(|entry| {
             let name = ["name", "model"].iter().find_map(|key| entry.get(*key).and_then(Value::as_str)).map(str::trim).filter(|name| !name.is_empty())?;
             let loaded = resident.map(|resident| resident.iter().any(|loaded| same_model(loaded, name)));
-            seen.insert(name.to_string()).then(|| crate::llm::ListedModel { id: name.to_string(), loaded })
+            seen.insert(name.to_string()).then(|| crate::llm::ListedModel { id: name.to_string(), loaded, ..Default::default() })
         })
         .take(crate::http::MODEL_LIST_MAX_MODELS)
         .collect()

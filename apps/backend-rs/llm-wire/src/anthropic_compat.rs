@@ -1269,15 +1269,18 @@ pub async fn list_models(client: &reqwest::Client, endpoint: &Endpoint) -> Resul
     Ok(models)
 }
 
-/// The models of one page of `GET /v1/models` (`data[].id`); the API says
+/// The models of one page of `GET /v1/models` (`data[].id`), with what each
+/// entry says of its window and images ([`crate::model_list`]); the API says
 /// nothing of a model being loaded.
 pub fn listed_models(page: &Value) -> Vec<crate::llm::ListedModel> {
     page.get("data")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|entry| entry.get("id").and_then(Value::as_str).map(str::trim).filter(|id| !id.is_empty()))
-        .map(|id| crate::llm::ListedModel { id: id.to_string(), loaded: None })
+        .filter_map(|entry| {
+            let id = entry.get("id").and_then(Value::as_str).map(str::trim).filter(|id| !id.is_empty())?;
+            Some(crate::llm::ListedModel { id: id.to_string(), loaded: None, facts: crate::model_list::facts_of(entry) })
+        })
         .collect()
 }
 

@@ -740,6 +740,8 @@
         "count": "{{chosen}} / {{total}} 件を選択",
         "matching": "・{{count}} 件を表示",
         "label": "モデル一覧",
+        "window": "コンテキスト {{tokens}}",
+        "images": "画像入力",
         "loaded": "ロード済み",
         "registered": "登録済み",
         "manual": "手動入力",
@@ -1018,6 +1020,7 @@
       "thinkingLevels": "選択できる Effort",
       "thinkingWire": "Thinking の送り方 (API)",
       "images": "画像入力",
+      "tools": "ツール呼び出し",
       "contextLength": "コンテキスト長",
       "temperature": "Temperature",
       "maxParallel": "同時実行数",
@@ -1086,11 +1089,18 @@
       "auto": "自動",
       "autoMeta": "指定しない (AI-Router がサーバーの応答から判定)"
     },
+    "source": {
+      "server": "サーバーから取得",
+      "admin": "手入力",
+      "serverSays": "サーバーの値: {{value}}",
+      "reset": "サーバーの値に戻す",
+      "serverValue": "サーバーの値 ({{value}})"
+    },
     "images": {
       "auto": "自動",
       "on": "対応",
       "off": "非対応",
-      "hint": "サーバーが返さない場合だけ指定します。"
+      "hint": "指定するとサーバーの値より優先します。"
     },
     "routerMode": {
       "hint": "モデル未指定で起動した llama-server (ルーターモード) のときだけ「はい」。GPU の切り替え時に AI-Router がモデルをアンロードします。外部サービスは「いいえ」。",

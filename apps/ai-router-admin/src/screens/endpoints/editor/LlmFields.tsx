@@ -9,6 +9,28 @@ import { triOptions, triState } from './rowEditor';
 import type { RowEditorProps } from './rowEditor';
 import styles from './LlmFields.module.css';
 
+/**
+ * Where a field's value comes from (model-facts-from-backend-2026-11-22.md): the server, where the row leaves the
+ * field empty and the server says it; the admin, where the row has it, which wins over the server, with the way
+ * back to the server's value. Nothing where neither says.
+ */
+const Source: React.FC<{ written: boolean; said: string | null; disabled: boolean; onReset: () => void }> = ({ written, said, disabled, onReset }) => {
+    const { t } = useTranslation();
+    if (!written && said === null) return null;
+    if (!written) return <span className={styles.source}><span className={styles.fromServer}>{t('rowEditor.source.server')}</span></span>;
+    return (
+        <span className={styles.source}>
+            <span className={styles.byAdmin}>{t('rowEditor.source.admin')}</span>
+            {said !== null && (
+                <>
+                    <span>{t('rowEditor.source.serverSays', { value: said })}</span>
+                    <button type="button" className={styles.reset} disabled={disabled} onClick={onReset}>{t('rowEditor.source.reset')}</button>
+                </>
+            )}
+        </span>
+    );
+};
+
 /** `auto` is the field left out: the router asks the server. */
 type Thinking = ThinkingSupport | 'auto';
 type Level = ThinkingLevel;
@@ -16,11 +38,17 @@ type Level = ThinkingLevel;
 /**
  * Which model the row serves and how it is called: the model id, its name in
  * the chat, images, context length, temperature. A field left out is the
- * server's to answer.
+ * server's to answer, and shows what the server said (`server`); a field the
+ * admin writes wins over it. Whether the model calls tools is the server's
+ * alone: shown, not written.
  */
-export const ModelFields: React.FC<RowEditorProps> = ({ row, kind, disabled, idPrefix, onPatch }) => {
+export const ModelFields: React.FC<RowEditorProps> = ({ row, kind, disabled, idPrefix, onPatch, server }) => {
     const { t } = useTranslation();
     const id = (field: string) => `${idPrefix}-${field}`;
+    const saidImages = server?.images ?? null;
+    const saidWindow = server?.context_length ?? null;
+    const saidTools = server?.tools ?? null;
+    const yesNo = (value: boolean) => t(value ? 'rowEditor.images.on' : 'rowEditor.images.off');
 
     return (
         <>
@@ -40,21 +68,33 @@ export const ModelFields: React.FC<RowEditorProps> = ({ row, kind, disabled, idP
                 </RowField>
             )}
             {hasField(kind, 'images') && (
-                <RowField label={t('rowEditor.fields.images')} htmlFor={id('images')} hint={t('rowEditor.images.hint')}>
-                    <SelectMenu id={id('images')} value={triState(row.images)} options={triOptions(t, 'images', t('rowEditor.images.auto'))} disabled={disabled}
+                <RowField label={t('rowEditor.fields.images')} htmlFor={id('images')}
+                    hint={<>
+                        {t('rowEditor.images.hint')}{' '}
+                        <Source written={row.images !== undefined} said={saidImages === null ? null : yesNo(saidImages)} disabled={disabled} onReset={() => onPatch({}, ['images'])} />
+                    </>}>
+                    <SelectMenu id={id('images')} value={triState(row.images)}
+                        options={triOptions(t, 'images', saidImages === null ? t('rowEditor.images.auto') : t('rowEditor.source.serverValue', { value: yesNo(saidImages) }))} disabled={disabled}
                         onChange={(value) => onPatch(value === 'auto' ? {} : { images: value === 'on' }, value === 'auto' ? ['images'] : [])} />
                 </RowField>
             )}
             {hasField(kind, 'context_length') && (
-                <RowField label={t('rowEditor.fields.contextLength')} htmlFor={id('ctx')}>
+                <RowField label={t('rowEditor.fields.contextLength')} htmlFor={id('ctx')}
+                    hint={<Source written={row.context_length !== undefined} said={saidWindow === null ? null : saidWindow.toLocaleString()} disabled={disabled} onReset={() => onPatch({}, ['context_length'])} />}>
+                    {/* The server's window is the field's value while the row leaves it empty: editing it writes the row's. */}
                     <input id={id('ctx')} type="text" inputMode="numeric" className="ui-input" disabled={disabled}
-                        value={row.context_length ?? ''}
+                        value={row.context_length ?? saidWindow ?? ''}
                         placeholder={t('rowEditor.contextLength.unknown')}
                         onChange={(e) => {
                             const tokens = Number.parseInt(e.target.value.replace(/[^0-9]/g, ''), 10);
                             const ok = Number.isFinite(tokens) && tokens > 0;
                             onPatch(ok ? { context_length: tokens } : {}, ok ? [] : ['context_length']);
                         }} />
+                </RowField>
+            )}
+            {hasField(kind, 'model') && saidTools !== null && (
+                <RowField label={t('rowEditor.fields.tools')} hint={<span className={styles.source}><span className={styles.fromServer}>{t('rowEditor.source.server')}</span></span>}>
+                    <p className={styles.readOnly}>{yesNo(saidTools)}</p>
                 </RowField>
             )}
             {hasField(kind, 'temperature') && (
@@ -72,12 +112,13 @@ export const ModelFields: React.FC<RowEditorProps> = ({ row, kind, disabled, idP
  * Whether the model thinks, how that is sent, and how deep (T, L). The depths
  * and the way of sending go away on a row that does not think.
  */
-export const ThinkingFields: React.FC<RowEditorProps> = ({ row, kind, disabled, idPrefix, onPatch }) => {
+export const ThinkingFields: React.FC<RowEditorProps> = ({ row, kind, disabled, idPrefix, onPatch, server }) => {
     const { t } = useTranslation();
     const thinking: Thinking = row.thinking ?? 'auto';
-    const effectiveThinking = thinking === 'auto' ? null : thinking;
+    const said = server?.thinking ?? null;
+    const effectiveThinking = thinking === 'auto' ? said : thinking;
     const thinkingOptions: SelectMenuOption<Thinking>[] = [
-        { value: 'auto', label: t('rowEditor.thinking.auto') },
+        { value: 'auto', label: said === null ? t('rowEditor.thinking.auto') : t('rowEditor.source.serverValue', { value: t(`rowEditor.thinking.${said}`) }) },
         { value: 'toggle', label: t('rowEditor.thinking.toggle'), meta: t('rowEditor.thinking.toggleMeta') },
         { value: 'always', label: t('rowEditor.thinking.always'), meta: t('rowEditor.thinking.alwaysMeta') },
         { value: 'none', label: t('rowEditor.thinking.none'), meta: t('rowEditor.thinking.noneMeta') },
@@ -103,7 +144,11 @@ export const ThinkingFields: React.FC<RowEditorProps> = ({ row, kind, disabled, 
     return (
         <>
             {hasField(kind, 'thinking') && (
-                <RowField label={t('rowEditor.fields.thinking')} htmlFor={id('thinking')} hint={t(`rowEditor.thinking.hint.${effectiveThinking ?? 'unknown'}`)}>
+                <RowField label={t('rowEditor.fields.thinking')} htmlFor={id('thinking')}
+                    hint={<>
+                        {t(`rowEditor.thinking.hint.${effectiveThinking ?? 'unknown'}`)}{' '}
+                        <Source written={row.thinking !== undefined} said={said === null ? null : t(`rowEditor.thinking.${said}`)} disabled={disabled} onReset={() => onPatch({}, ['thinking'])} />
+                    </>}>
                     <SelectMenu<Thinking> id={id('thinking')} value={thinking} options={thinkingOptions} disabled={disabled}
                         onChange={(value) => onPatch(value === 'auto' ? {} : { thinking: value }, value === 'auto' ? ['thinking'] : [])} />
                 </RowField>

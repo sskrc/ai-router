@@ -926,44 +926,26 @@ pub fn props_is_router(props: &Value) -> bool {
     props.get("role").and_then(Value::as_str) == Some("router")
 }
 
-/// How a router-mode llama-server is asked of one model's `/props`: it
-/// forwards the request to the model's own process, and loads the model first
-/// unless told not to (`server-models.cpp`: `autoload` of the query, else the
-/// server's `--models-autoload`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RouterLoad {
-    /// Load the model if it is not (a call that is about to use it).
-    Autoload,
-    /// Answer only for a model already loaded (`autoload=false`: the answer is
-    /// a 400 for one that is not): a status round must not load a model.
-    Never,
-}
-
-/// llama-server's `GET /props?model=<model>` in router mode: what the model's
-/// own process says (its chat template, its window, its modalities), which
-/// the router's `/props` without a model does not carry.
-pub async fn llama_router_model_props(
-    client: &reqwest::Client,
-    endpoint: &Endpoint,
-    model: &str,
-    load: RouterLoad,
-    timeout: Duration,
-) -> Option<Value> {
-    props_of(client, endpoint, Some((model, load)), timeout).await
+/// llama-server's `GET /props?model=<model>&autoload=false` in router mode:
+/// what the model's own process says (its chat template, its window, its
+/// modalities), which the router's `/props` without a model does not carry.
+/// A router forwards the request to the model's process and loads the model
+/// first unless told not to (`server-models.cpp`: `autoload` of the query,
+/// else the server's `--models-autoload`), so it is always told not to: a
+/// model that is not loaded is refused, and is `None`.
+pub async fn llama_router_model_props(client: &reqwest::Client, endpoint: &Endpoint, model: &str, timeout: Duration) -> Option<Value> {
+    props_of(client, endpoint, Some(model), timeout).await
 }
 
 async fn props_of(
     client: &reqwest::Client,
     endpoint: &Endpoint,
-    model: Option<(&str, RouterLoad)>,
+    model: Option<&str>,
     timeout: Duration,
 ) -> Option<Value> {
     let mut builder = client.get(format!("{}/props", endpoint.server_root())).timeout(timeout);
-    if let Some((model, load)) = model {
-        builder = builder.query(&[("model", model)]);
-        if load == RouterLoad::Never {
-            builder = builder.query(&[("autoload", "false")]);
-        }
+    if let Some(model) = model {
+        builder = builder.query(&[("model", model), ("autoload", "false")]);
     }
     let response = crate::http::with_api_key(builder, endpoint.api_key.as_deref()).send().await.ok()?;
     if !response.status().is_success() {
@@ -995,7 +977,7 @@ pub fn listed_models(payload: &Value) -> Vec<crate::llm::ListedModel> {
         .filter_map(|entry| {
             let id = entry.get("id").and_then(Value::as_str).map(str::trim).filter(|id| !id.is_empty())?;
             let loaded = entry.get("status").and_then(|status| status.get("value")).and_then(Value::as_str).map(|status| matches!(status, "loaded" | "loading"));
-            seen.insert(id.to_string()).then(|| crate::llm::ListedModel { id: id.to_string(), loaded })
+            seen.insert(id.to_string()).then(|| crate::llm::ListedModel { id: id.to_string(), loaded, facts: crate::model_list::facts_of(entry) })
         })
         .take(crate::http::MODEL_LIST_MAX_MODELS)
         .collect()
@@ -1624,9 +1606,9 @@ mod tests {
         let timeout = Duration::from_secs(5);
         let props = llama_server_props(&client, &endpoint, timeout).await.unwrap();
         assert!(props_is_router(&props));
-        llama_router_model_props(&client, &endpoint, "org/m q4:latest", RouterLoad::Never, timeout).await.unwrap();
-        llama_router_model_props(&client, &endpoint, "m", RouterLoad::Autoload, timeout).await.unwrap();
-        assert_eq!(*seen.lock().unwrap(), ["/props", "/props?model=org%2Fm+q4%3Alatest&autoload=false", "/props?model=m"], "the model is encoded, and only a round says `autoload=false`");
+        llama_router_model_props(&client, &endpoint, "org/m q4:latest", timeout).await.unwrap();
+        llama_router_model_props(&client, &endpoint, "m", timeout).await.unwrap();
+        assert_eq!(*seen.lock().unwrap(), ["/props", "/props?model=org%2Fm+q4%3Alatest&autoload=false", "/props?model=m&autoload=false"], "the model is encoded, and always told not to load");
         assert!(!props_is_router(&json!({"default_generation_settings": {}})));
     }
 }

@@ -500,12 +500,15 @@ pub enum Resident {
 }
 
 /// One model a server lists ([`LlmServer::list_models`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ListedModel {
     /// What a row's `model` is set to.
     pub id: String,
     /// In memory now, when the server says; `None`: it does not.
     pub loaded: Option<bool>,
+    /// What the list says of the model's window and images
+    /// ([`crate::model_list`]); nothing for an Ollama, whose list does not say.
+    pub facts: crate::model_list::ListedFacts,
 }
 
 /// What [`LlmServer::list_models`] found.
@@ -647,25 +650,60 @@ impl<P: PullModel> ModelCatalog<P> {
     /// server that says it is a router is asked again of `model`
     /// (`?model=`), and that answer is kept per model: the models of one router
     /// have each their own template and window. The router's own is what is
-    /// left when the model's is not heard. `load` says whether asking of the
-    /// model may load it (`oai::RouterLoad`); the two are kept apart, the answer
-    /// of a model that was not loaded being a miss for the minute.
-    async fn props(&self, http: &reqwest::Client, endpoint: &oai::Endpoint, model: &str, load: oai::RouterLoad) -> Option<Value> {
+    /// left when the model's is not heard. A router is never asked to load the
+    /// model to say of it (`autoload=false`: a model that is
+    /// not loaded is refused; asking without it loaded one, 9.5 GB of VRAM,
+    /// model-facts-from-backend-2026-11-22.md). The miss of the liveness round
+    /// is kept the minute; a call (`call`) keeps only an answer, so the model
+    /// it loads is heard of by the next call and not a minute later.
+    async fn props(&self, http: &reqwest::Client, endpoint: &oai::Endpoint, model: &str, call: bool) -> Option<Value> {
         let root = self.remembered(endpoint.base_url.clone(), oai::llama_server_props(http, endpoint, Duration::from_secs(5))).await?;
         if !oai::props_is_router(&root) {
             return Some(root);
         }
-        let key = format!("router {load:?} {} {model}", endpoint.base_url);
-        match self.remembered(key, oai::llama_router_model_props(http, endpoint, model, load, Duration::from_secs(5))).await {
-            Some(of_model) => Some(of_model),
-            None => Some(root),
-        }
+        let key = format!("router {} {model}", endpoint.base_url);
+        let ask = oai::llama_router_model_props(http, endpoint, model, Duration::from_secs(5));
+        let of_model = if call { self.remembered_answer(key, ask).await } else { self.remembered(key, ask).await };
+        of_model.or(Some(root))
+    }
+
+    /// What a server's model list (`GET /v1/models`, its first page) says of
+    /// `model` without loading it ([`crate::model_list`]); the list is kept a
+    /// minute under `key`, for all the models of the server.
+    async fn listed(&self, key: String, request: reqwest::RequestBuilder, model: &str) -> crate::model_list::ListedFacts {
+        let fetch = async move {
+            let response = request.timeout(Duration::from_secs(5)).send().await.ok()?;
+            if !response.status().is_success() {
+                return None;
+            }
+            crate::http::read_json_capped(response, crate::http::AI_MODEL_LIST_MAX_BYTES).await.ok()
+        };
+        let payload = self.remembered(format!("list {key}"), fetch).await;
+        payload.as_ref().and_then(|payload| crate::model_list::entry_of(payload, model)).map(crate::model_list::facts_of).unwrap_or_default()
     }
 
     /// Anthropic's `GET /v1/models/{model}`, kept a minute.
     async fn anthropic_info(&self, http: &reqwest::Client, endpoint: &oai::Endpoint, model: &str) -> Option<Value> {
         let key = format!("anthropic {} {model}", endpoint.base_url);
         self.remembered(key, ant::model_info(http, endpoint, model, Duration::from_secs(5))).await
+    }
+
+    /// What `fetch` finds, kept a minute under `key` like [`remembered`]
+    /// (Self::remembered), but a miss is not kept, nor is a kept miss taken:
+    /// it asks again.
+    async fn remembered_answer(&self, key: String, fetch: impl Future<Output = Option<Value>>) -> Option<Value> {
+        if let Ok(cache) = self.props.lock() {
+            if let Some((at, Some(found))) = cache.get(&key) {
+                if at.elapsed() < FACTS_TTL {
+                    return Some(found.clone());
+                }
+            }
+        }
+        let found = fetch.await?;
+        if let Ok(mut cache) = self.props.lock() {
+            cache.insert(key, (Instant::now(), Some(found.clone())));
+        }
+        Some(found)
     }
 
     /// What `fetch` finds, kept a minute under `key` (a miss too).
@@ -848,12 +886,13 @@ pub struct LlmRow {
     pub model: String,
     /// `None`: no `temperature` is sent.
     pub temperature: Option<f64>,
-    /// The window in tokens: what an Ollama is asked for, and what a hosted
-    /// API's usage is counted against (llama-server's `/props` wins when it
-    /// answers). `None`: the model's own, an Ollama's inside [`OllamaWindow`].
+    /// The window in tokens: what an Ollama is asked for, and what a call's
+    /// usage is counted against, over what the server says
+    /// (model-facts-from-backend-2026-11-22.md). `None`: what the server says
+    /// (an Ollama's model's own inside [`OllamaWindow`]).
     pub context_length: Option<u64>,
-    /// Whether the model takes images, for a server that does not say (a
-    /// hosted API). `None`: taken as no.
+    /// Whether the model takes images, over what the server says. `None`:
+    /// what the server says, and no when it says nothing.
     pub images: Option<bool>,
     /// How the model thinks; `None` = what its server says.
     pub thinking: Option<ThinkingSupport>,
@@ -870,13 +909,12 @@ pub struct LlmRow {
 
 impl LlmRow {
     /// Whether what a server says of this row ([`LlmClient::facts`]) holds
-    /// for `other` too: the same family, server, key and model, and the same
-    /// window, which the facts of an OpenAI-compatible or Anthropic row fold
-    /// in. A caller that keeps a server's answer reads it for a row as the row
-    /// now stands only while this holds; the row's other fields (its
-    /// temperature, how it thinks) are read afresh ([`LlmClient::abilities_of`]).
+    /// for `other` too: the same family, server, key and model. A caller that
+    /// keeps a server's answer reads it for a row as the row now stands only
+    /// while this holds; the row's other fields (its window, images, how it
+    /// thinks) are read afresh over it ([`LlmClient::abilities_of`]).
     pub fn same_facts_as(&self, other: &LlmRow) -> bool {
-        self.provider == other.provider && self.url == other.url && self.api_key == other.api_key && self.model == other.model && self.context_length == other.context_length
+        self.provider == other.provider && self.url == other.url && self.api_key == other.api_key && self.model == other.model
     }
 
     /// Whether the row takes the system messages of a conversation in their
@@ -1093,14 +1131,15 @@ impl LlmClient {
                 })
             }
             Wire::OpenAi { http, endpoint } => {
-                // A call that is about to use the model may load it to hear of it (it would
-                // at once); the liveness round and the menus must not (`pull` is the one
-                // difference between them).
-                let load = if pull { oai::RouterLoad::Autoload } else { oai::RouterLoad::Never };
-                let props = catalog.props(http, endpoint, model, load).await;
+                // Neither the round nor a call loads the model to hear of it (`autoload=false`).
+                let props = catalog.props(http, endpoint, model, pull).await;
+                // The list says the window and the images of a model whether it is loaded or
+                // not: first (model-facts-from-backend-2026-11-22.md). A router's launch
+                // arguments come last, for a llama.cpp that says no window of a resting model.
+                let listed = catalog.listed(endpoint.base_url.clone(), oai::request(http, reqwest::Method::GET, endpoint, "models"), model).await;
                 Ok(ModelFacts {
-                    images: props.as_ref().and_then(oai::props_supports_vision),
-                    context_length: props.as_ref().and_then(oai::props_context_length).or(self.row.context_length),
+                    images: listed.images.or_else(|| props.as_ref().and_then(oai::props_supports_vision)),
+                    context_length: listed.window.or_else(|| props.as_ref().and_then(oai::props_context_length)).or(listed.window_from_args),
                     // A server that answers `/props` is a llama-server: told by its template
                     // (`reasoning_effort` does not stop it; chat-thinking-control-2026-10-16.md 5).
                     thinking: match props.as_ref() {
@@ -1116,10 +1155,17 @@ impl LlmClient {
             }
             Wire::Anthropic { http, endpoint } => {
                 let info = catalog.anthropic_info(http, endpoint, model).await;
+                // Strata says its model's window and images in its list, in llama.cpp's
+                // names (`meta.n_ctx`, `architecture.input_modalities`).
+                let listed = if self.server.strata {
+                    let request = ant::request(http, reqwest::Method::GET, endpoint, "models").query(&[("limit", "1000")]);
+                    catalog.listed(format!("anthropic {}", endpoint.base_url), request, model).await
+                } else {
+                    crate::model_list::ListedFacts::default()
+                };
                 Ok(ModelFacts {
-                    images: info.as_ref().and_then(ant::info_supports_images),
-                    // The row's window is what the operator chose to spend; the model's is its limit.
-                    context_length: self.row.context_length.or_else(|| info.as_ref().and_then(ant::info_context_length)),
+                    images: info.as_ref().and_then(ant::info_supports_images).or(listed.images),
+                    context_length: info.as_ref().and_then(ant::info_context_length).or(listed.window),
                     // Today's models think by default; one that can stop is the admin's `toggle`.
                     // Strata's can all stop (`thinking: disabled`), and think at its `high` unasked.
                     thinking: ThinkingFacts { support: Some(if self.server.strata { ThinkingSupport::Toggle } else { ThinkingSupport::Always }), wire: None },
@@ -1163,11 +1209,14 @@ impl LlmClient {
     /// the calls follow too ([`image_capability`](Self::image_capability),
     /// [`window`](Self::window), the thinking a call sends). It asks nothing.
     ///
-    /// - The window: an Ollama's `num_ctx` (the row's, else the model's own
-    ///   inside the catalog's bounds); llama-server's `/props` before the
-    ///   row; an Anthropic row before the model's (what [`facts`](Self::facts)
-    ///   folds in). Not heard: the row's.
-    /// - Images: what the server says, else the row (`LlmRow::images`).
+    /// What the admin wrote in the row wins over what the server says
+    /// (model-facts-from-backend-2026-11-22.md):
+    ///
+    /// - The window: the row's; else an Ollama's `num_ctx` (the model's own
+    ///   inside the catalog's bounds), or what the other servers say
+    ///   ([`facts`](Self::facts): the model list, `/props`, the launch
+    ///   arguments; Anthropic's models route).
+    /// - Images: the row's (`LlmRow::images`), else what the server says.
     /// - Thinking: the row's own setting, else what the server says (the
     ///   order `thinking::resolve` takes them in).
     /// - The depths: those the row offers that a call can carry and the
@@ -1186,13 +1235,20 @@ impl LlmClient {
             window: match (facts, &self.server.wire) {
                 (None, _) => self.row.context_length,
                 (Some(facts), Wire::Ollama(_)) => Some(self.ollama_num_ctx(catalog.ollama_window, facts)),
-                (Some(facts), Wire::OpenAi { .. } | Wire::Anthropic { .. }) => facts.context_length,
+                (Some(facts), Wire::OpenAi { .. } | Wire::Anthropic { .. }) => self.stated_window(facts),
             },
-            images: facts.and_then(|facts| facts.images).or(self.row.images),
+            images: self.row.images.or(facts.and_then(|facts| facts.images)),
             thinking,
             thinking_levels,
             tools: facts.and_then(|facts| facts.tools),
         }
+    }
+
+    /// The window of an OpenAI-compatible or Anthropic row: the row's, else
+    /// what its server says (model-facts-from-backend-2026-11-22.md: what the
+    /// admin wrote wins).
+    fn stated_window(&self, facts: &ModelFacts) -> Option<u64> {
+        self.row.context_length.or(facts.context_length)
     }
 
     /// How a call says whether to think: the row's way, else the one its
@@ -1343,11 +1399,11 @@ impl LlmClient {
                 llm_call::apply_openai(&self.options, &mut body, tools.is_some_and(|tools| !tools.is_empty()));
                 oai::apply_thinking(&mut body, thinking, wire);
                 let reply = if stream {
-                    stream_openai_reply(http, endpoint, model, &body, facts.context_length, &self.drafted, sink, &mut stop).await?
+                    stream_openai_reply(http, endpoint, model, &body, self.stated_window(facts), &self.drafted, sink, &mut stop).await?
                 } else {
                     oai::chat_completion(http, endpoint, &body, crate::http::INFERENCE_REQUEST_TIMEOUT).await?
                 };
-                Ok(AssistantReply::from_wire(reply, facts.context_length))
+                Ok(AssistantReply::from_wire(reply, self.stated_window(facts)))
             }
             Wire::Anthropic { http, endpoint } => {
                 let mut body = ant::build_chat_body_as(&ant::ChatBody { model, row: &self.row.id, messages, tools, max_tokens: None, stream }, &self.drafted, self.system_messages);
@@ -1359,7 +1415,7 @@ impl LlmClient {
                 llm_call::apply_anthropic(&self.options, &mut body, tools.is_some_and(|tools| !tools.is_empty()));
                 let mut call = ant::MessageCall {
                     timeout: Some(crate::http::INFERENCE_REQUEST_TIMEOUT),
-                    window: facts.context_length,
+                    window: self.stated_window(facts),
                     drafted: self.drafted.clone(),
                     ..Default::default()
                 };
@@ -1368,7 +1424,7 @@ impl LlmClient {
                 }
                 let mut reply = ant::send_message(http, endpoint, &body, &call, sink, &mut stop).await.map_err(|error| error.text(model))?.reply;
                 ant::bind_blocks(&mut reply, &body, &self.row.id);
-                Ok(AssistantReply::from_wire(reply, facts.context_length))
+                Ok(AssistantReply::from_wire(reply, self.stated_window(facts)))
             }
         }
     }
@@ -2005,17 +2061,19 @@ mod tests {
         assert!(error.contains("would be pulled"), "{error}");
     }
 
-    /// What the server says wins; a server that says nothing leaves it to the
-    /// row's `images`, and no without it. (What a caller puts there when its
-    /// operator said nothing is its own: ai-router-core's `LlmModel::wire`.)
+    /// What the admin wrote in the row's `images` wins; a row that says
+    /// nothing leaves it to the server, and no when neither says
+    /// (model-facts-from-backend-2026-11-22.md).
     #[tokio::test]
-    async fn whether_a_model_takes_images_is_the_server_then_the_row() {
+    async fn whether_a_model_takes_images_is_the_row_then_the_server() {
         let (url, _) = ollama_keeping_bodies(json!({"capabilities": ["completion"]}), json!({})).await;
         let catalog = ModelCatalog::new(NoPull);
         let told = |spec: Value| LlmClient::new(&row(spec), &http());
-        // Ollama says text only, whatever the row claims.
+        // Ollama says text only: the row's word wins, and the server's stands without it.
         let ollama = told(json!({"service": "ollama", "url": url, "model": "m", "images": true}));
-        assert_eq!(ollama.image_capability(&catalog).await, Ok(false));
+        assert_eq!(ollama.image_capability(&catalog).await, Ok(true));
+        let unstated = told(json!({"service": "ollama", "url": url, "model": "m", "id": "unstated"}));
+        assert_eq!(unstated.image_capability(&catalog).await, Ok(false));
         // A server with no `/props` (nothing listens there): the row decides.
         let hosted = |images: Option<bool>| {
             let row = LlmRow { images, ..row(json!({"service": "openai", "url": "http://127.0.0.1:9/v1", "model": "gpt-x", "id": "r"})) };
@@ -2027,8 +2085,8 @@ mod tests {
     }
 
     /// What a row offers is read field by field by one rule
-    /// (chat-product-split-2026-11-07.md R5): images the server's before the
-    /// row's, thinking the row's before the server's, the window by family,
+    /// (chat-product-split-2026-11-07.md R5): images, thinking and the window
+    /// the row's before the server's (model-facts-from-backend-2026-11-22.md),
     /// tools the server's alone, and the depths those a call can carry. A
     /// server not heard leaves each to the row.
     #[test]
@@ -2045,9 +2103,11 @@ mod tests {
         };
         let nothing = said(None, None, None, None, None);
 
-        // Images: the server's, then the row's.
+        // Images: the row's, then the server's.
         let ollama = client(json!({"service": "ollama", "url": "http://127.0.0.1:9", "model": "m", "images": true}));
-        assert_eq!(ollama.abilities_of(Some(&said(Some(false), None, None, None, None)), &catalog).images, Some(false));
+        assert_eq!(ollama.abilities_of(Some(&said(Some(false), None, None, None, None)), &catalog).images, Some(true));
+        let unstated = client(json!({"service": "ollama", "url": "http://127.0.0.1:9", "model": "m", "id": "unstated"}));
+        assert_eq!(unstated.abilities_of(Some(&said(Some(false), None, None, None, None)), &catalog).images, Some(false));
         assert_eq!(ollama.abilities_of(Some(&nothing), &catalog).images, Some(true));
         assert_eq!(ollama.abilities_of(None, &catalog).images, Some(true), "not heard: the row's");
         let silent = client(json!({"service": "openai", "url": "http://127.0.0.1:9/v1", "model": "gpt-x"}));
@@ -2067,10 +2127,12 @@ mod tests {
         let stated = client(json!({"service": "ollama", "url": "http://127.0.0.1:9", "model": "m", "context_length": 4096}));
         assert_eq!(stated.abilities_of(Some(&said(None, Some(131072), None, None, None)), &catalog).window, Some(4096));
         assert_eq!(stated.abilities_of(None, &catalog).window, Some(4096));
-        // Another family: what its facts say (they fold in the row), else the row's.
+        // Another family: the row's, else what its server says.
         let llama = client(json!({"service": "openai", "url": "http://127.0.0.1:9/v1", "model": "q", "context_length": 1000}));
-        assert_eq!(llama.abilities_of(Some(&said(None, Some(8192), None, None, None)), &catalog).window, Some(8192));
+        assert_eq!(llama.abilities_of(Some(&said(None, Some(8192), None, None, None)), &catalog).window, Some(1000));
         assert_eq!(llama.abilities_of(None, &catalog).window, Some(1000));
+        let unstated = client(json!({"service": "openai", "url": "http://127.0.0.1:9/v1", "model": "q", "id": "unstated"}));
+        assert_eq!(unstated.abilities_of(Some(&said(None, Some(8192), None, None, None)), &catalog).window, Some(8192));
 
         // Tools: the server's alone.
         assert_eq!(ollama.abilities_of(Some(&said(None, None, None, None, Some(true))), &catalog).tools, Some(true));
@@ -2119,9 +2181,10 @@ mod tests {
         assert_eq!(unstated.abilities(&catalog).await.unwrap().window, None);
     }
 
-    /// What a server said of a row holds for the row while its server, key,
-    /// model and window stay; another temperature or way of thinking is read
-    /// afresh, and a temperature that is no number does not stop it holding.
+    /// What a server said of a row holds for the row while its server, key
+    /// and model stay; another window, images, temperature or way of thinking
+    /// is read afresh over it, and a temperature that is no number does not
+    /// stop it holding.
     #[test]
     fn a_servers_word_holds_while_what_it_was_asked_of_stays() {
         let asked = row(json!({"service": "openai", "url": "http://127.0.0.1:9/v1", "model": "q", "id": "r", "context_length": 1000, "api_key": "k"}));
@@ -2137,7 +2200,7 @@ mod tests {
         assert!(unlike(|row| row.model = "other".into()));
         assert!(unlike(|row| row.url = "http://127.0.0.1:10/v1".into()));
         assert!(unlike(|row| row.api_key = Some("other".into())));
-        assert!(unlike(|row| row.context_length = Some(2000)));
+        assert!(!unlike(|row| row.context_length = Some(2000)));
         assert!(unlike(|row| row.provider = LlmProvider::Anthropic));
     }
 
@@ -2169,9 +2232,11 @@ mod tests {
 
         let show = json!({"model_info": {"llama.context_length": 16384}, "capabilities": ["completion", "tools", "vision"]});
         let (url, asked) = noting(vec![("/api/show", show)]).await;
-        let ollama = client(json!({"service": "ollama", "url": url, "model": "m", "images": false}));
+        let ollama = client(json!({"service": "ollama", "url": url, "model": "m"}));
         let offered = ollama.abilities(&catalog).await.unwrap();
         assert_eq!(offered, Abilities { window: Some(16384), images: Some(true), thinking: Some(ThinkingSupport::Unsupported), thinking_levels: Vec::new(), tools: Some(true) });
+        let stated = client(json!({"service": "ollama", "url": url, "model": "m", "id": "stated", "images": false}));
+        assert_eq!(stated.abilities(&catalog).await.unwrap().images, Some(false), "the row's word wins");
         let (lacking, lacking_asked) = noting(Vec::new()).await;
         assert!(client(json!({"service": "ollama", "url": lacking, "model": "m"})).abilities(&catalog).await.is_err());
         assert_eq!(*asked.lock().unwrap(), ["POST /api/show"]);
@@ -2184,10 +2249,12 @@ mod tests {
             "chat_template_caps": {"supports_tools": true, "supports_tool_calls": true},
         });
         let (llama, llama_asked) = noting(vec![("/props", props)]).await;
-        let llama = client(json!({"service": "openai", "url": format!("{llama}/v1"), "model": "q", "context_length": 1000, "images": true}));
-        let offered = llama.abilities(&catalog).await.unwrap();
+        let llama_url = format!("{llama}/v1");
+        let offered = client(json!({"service": "openai", "url": llama_url, "model": "q"})).abilities(&catalog).await.unwrap();
         assert_eq!(offered, Abilities { window: Some(8192), images: Some(false), thinking: Some(ThinkingSupport::Toggle), thinking_levels: Vec::new(), tools: Some(true) });
-        assert_eq!(*llama_asked.lock().unwrap(), ["GET /props"]);
+        let stated = client(json!({"service": "openai", "url": llama_url, "model": "q", "id": "stated", "context_length": 1000, "images": true})).abilities(&catalog).await.unwrap();
+        assert_eq!((stated.window, stated.images), (Some(1000), Some(true)), "the row's word wins");
+        assert_eq!(*llama_asked.lock().unwrap(), ["GET /props", "GET /v1/models"], "a server with no list is still read by its `/props`");
 
         let info = json!({"id": "claude-x", "max_input_tokens": 200000, "capabilities": {"image_input": {"supported": true}}});
         let (anthropic, anthropic_asked) = noting(vec![("/v1/models/claude-x", info)]).await;
@@ -2199,6 +2266,15 @@ mod tests {
 
         let hosted = client(json!({"service": "openai", "url": "http://127.0.0.1:9/v1", "model": "gpt-x", "context_length": 4096}));
         assert_eq!(hosted.abilities(&catalog).await.unwrap(), Abilities { window: Some(4096), ..Abilities::default() }, "a server that says nothing");
+
+        // Strata says its model's window and images in its list, as llama.cpp names them (sskrc/ai-router#5).
+        let list = json!({"data": [{"id": "qwen3.8-flash-next-iq3_xxs", "type": "model", "meta": {"n_ctx": 32768}, "architecture": {"input_modalities": ["text", "image"]}}]});
+        let (strata, strata_asked) = noting(vec![("/v1/models", list)]).await;
+        let own = client(json!({"service": "strata", "url": strata, "model": "qwen3.8-flash-next-iq3_xxs"})).abilities(&catalog).await.unwrap();
+        assert_eq!((own.window, own.images, own.thinking), (Some(32768), Some(true), Some(ThinkingSupport::Toggle)));
+        assert_eq!(*strata_asked.lock().unwrap(), ["GET /v1/models/qwen3.8-flash-next-iq3_xxs", "GET /v1/models"]);
+        let anthropic_list = anthropic_asked.lock().unwrap().iter().any(|asked| asked == "GET /v1/models");
+        assert!(!anthropic_list, "Anthropic's own models route says it: its list is not read");
     }
 
     /// The pieces of a streamed Ollama reply reach the sink as they come.
@@ -2950,7 +3026,7 @@ mod tests {
         let list = server(LlmProvider::OpenAi, &url, Some("k-1")).list_models().await.unwrap();
         assert_eq!(
             list.models,
-            [ListedModel { id: "qwen".into(), loaded: Some(true) }, ListedModel { id: "gemma".into(), loaded: Some(false) }, ListedModel { id: "phi".into(), loaded: Some(true) }],
+            [ListedModel { id: "qwen".into(), loaded: Some(true), ..Default::default() }, ListedModel { id: "gemma".into(), loaded: Some(false), ..Default::default() }, ListedModel { id: "phi".into(), loaded: Some(true), ..Default::default() }],
             "an entry with no id, a blank one and a repeat are left out; `loading` is held"
         );
         assert_eq!(list.router_mode, Some(true));
@@ -2963,7 +3039,7 @@ mod tests {
             .route("/props", get(|| async { axum::Json(json!({"default_generation_settings": {"n_ctx": 4096}})) }));
         let url = format!("{}/v1", serve(plain).await);
         let list = server(LlmProvider::OpenAi, &url, None).list_models().await.unwrap();
-        assert_eq!((list.models, list.router_mode), (vec![ListedModel { id: "m.gguf".into(), loaded: None }], Some(false)));
+        assert_eq!((list.models, list.router_mode), (vec![ListedModel { id: "m.gguf".into(), loaded: None, ..Default::default() }], Some(false)));
 
         // A router with no model yet is a router by its `/props`.
         let empty = axum::Router::new()
@@ -3113,7 +3189,7 @@ mod tests {
         let list = server(LlmProvider::Ollama, &url, None).list_models().await.unwrap();
         assert_eq!(
             list.models,
-            [ListedModel { id: "gemma4:e4b".into(), loaded: Some(false) }, ListedModel { id: "qwen3:latest".into(), loaded: Some(true) }, ListedModel { id: "phi4".into(), loaded: Some(false) }]
+            [ListedModel { id: "gemma4:e4b".into(), loaded: Some(false), ..Default::default() }, ListedModel { id: "qwen3:latest".into(), loaded: Some(true), ..Default::default() }, ListedModel { id: "phi4".into(), loaded: Some(false), ..Default::default() }]
         );
         assert_eq!(list.router_mode, None);
         let no_ps = axum::Router::new().route("/api/tags", get(move || { let tags = tags.clone(); async move { axum::Json(tags) } }));
@@ -3160,33 +3236,51 @@ mod tests {
         endless.assert_read_at_most(crate::http::AI_MODEL_LIST_MAX_BYTES);
     }
 
-    /// A llama-server in router mode answers `/props` of no model with its own,
-    /// which says nothing of any model; asked of a model (`?model=`) it answers
-    /// for the model's own process. The round and the menus ask without
-    /// loading (`autoload=false`: a model that is not loaded is a 400), a call
-    /// that is about to use the model asks as the router does by default. Each
-    /// model of a router is heard on its own (the cache is per model), and what
-    /// a plain llama-server says is read as it was.
+    /// A llama-server in router mode (model-facts-from-backend-2026-11-22.md):
+    /// the window and the images of a model come from its `GET /models`
+    /// whether the model is loaded or not (`meta.n_ctx`, then the model's own
+    /// `/props`, then the launch arguments), and the thinking switch and the
+    /// tools from the model's own `/props`. Nobody loads a model to find out:
+    /// every `/props?model=` says `autoload=false`, a call's too. The round
+    /// keeps a miss a minute; a call keeps none, so the model a call loaded is
+    /// heard of by the next call. The list and the router's own `/props` are
+    /// asked once a minute for all its models.
     #[tokio::test]
-    async fn a_routers_models_are_heard_one_by_one_and_the_round_loads_none() {
+    async fn a_routers_models_are_heard_one_by_one_and_none_is_loaded() {
         use axum::http::{HeaderMap, Uri};
         use axum::routing::get;
+        use std::sync::atomic::{AtomicBool, Ordering};
         let asked = Asked::default();
-        let a = asked.clone();
-        let app = axum::Router::new().route("/props", get(move |uri: Uri, headers: HeaderMap| { let a = a.clone(); async move {
-            noting(&a, &uri, &headers);
-            let query = uri.query().unwrap_or_default().to_string();
-            let (status, body) = if !query.contains("model=") {
-                (200, json!({"role": "router", "default_generation_settings": {"params": {}, "n_ctx": 0}}))
-            } else if query.contains("autoload=false") && !query.contains("model=loaded") {
-                (400, json!({"error": {"message": "model is not loaded"}}))
-            } else if query.contains("model=loaded") {
-                (200, json!({"default_generation_settings": {"n_ctx": 8192}, "modalities": {"vision": true}, "chat_template": "{% if enable_thinking %}", "chat_template_caps": {"supports_tools": true, "supports_tool_calls": true}}))
-            } else {
-                (200, json!({"default_generation_settings": {"n_ctx": 32768}, "modalities": {"vision": false}, "chat_template": "plain"}))
-            };
-            (axum::http::StatusCode::from_u16(status).unwrap(), axum::Json(body))
-        }}));
+        let resting_loaded = std::sync::Arc::new(AtomicBool::new(false));
+        let (a, b, loaded_now) = (asked.clone(), asked.clone(), resting_loaded.clone());
+        let app = axum::Router::new()
+            .route("/props", get(move |uri: Uri, headers: HeaderMap| { let (a, loaded_now) = (a.clone(), loaded_now.clone()); async move {
+                noting(&a, &uri, &headers);
+                let query = uri.query().unwrap_or_default().to_string();
+                let (status, body) = if !query.contains("model=") {
+                    (200, json!({"role": "router", "default_generation_settings": {"params": {}, "n_ctx": 0}}))
+                } else if query.contains("model=loaded") {
+                    (200, json!({"default_generation_settings": {"n_ctx": 8192}, "modalities": {"vision": true}, "chat_template": "{% if enable_thinking %}", "chat_template_caps": {"supports_tools": true, "supports_tool_calls": true}}))
+                } else if query.contains("model=resting") && loaded_now.load(Ordering::SeqCst) {
+                    (200, json!({"default_generation_settings": {"n_ctx": 32768}, "modalities": {"vision": true}, "chat_template": "plain"}))
+                } else {
+                    (400, json!({"error": {"message": "model is not loaded"}}))
+                };
+                (axum::http::StatusCode::from_u16(status).unwrap(), axum::Json(body))
+            }}))
+            .route("/v1/models", get(move |uri: Uri, headers: HeaderMap| { let b = b.clone(); async move {
+                noting(&b, &uri, &headers);
+                axum::Json(json!({"data": [
+                    // Loaded, on a llama.cpp that lists no `meta` for it: its `/props`, before its arguments.
+                    {"id": "loaded", "context_length": 131072, "status": {"value": "loaded", "args": ["--ctx-size", "16384", "--parallel", "1"]}},
+                    // Not loaded, not patched: its arguments, shared by its slots.
+                    {"id": "resting", "context_length": 262144, "architecture": {"input_modalities": ["text", "image"]},
+                     "status": {"value": "unloaded", "args": ["--ctx-size", "65536", "--parallel", "2"]}},
+                    // Not loaded, patched (Gemma-V100, Bonsai2-V100): its `meta.n_ctx`, before its arguments.
+                    {"id": "patched", "context_length": 262144, "meta": {"n_ctx": 16384}, "architecture": {"input_modalities": ["text"]},
+                     "status": {"value": "unloaded", "args": ["--ctx-size", "65536", "--parallel", "1"]}}
+                ]}))
+            }}));
         let url = format!("{}/v1", serve(app).await);
         let catalog = ModelCatalog::new(NoPull);
         let client = |model: &str| LlmClient::new(&row(json!({"service": "openai", "url": url, "model": model, "api_key": "rk"})), &http());
@@ -3195,19 +3289,26 @@ mod tests {
         assert_eq!((loaded.context_length, loaded.images, loaded.tools), (Some(8192), Some(true), Some(true)));
         assert_eq!(loaded.thinking, ThinkingFacts { support: Some(ThinkingSupport::Toggle), wire: Some(ThinkingWire::ChatTemplateKwargs) });
 
+        let patched = client("patched").facts_without_pull(&catalog).await.unwrap();
+        assert_eq!((patched.context_length, patched.images, patched.thinking.support), (Some(16384), Some(false), None));
+
         let resting = client("resting").facts_without_pull(&catalog).await.unwrap();
-        assert_eq!((resting.context_length, resting.images, resting.thinking.support), (None, None, None), "the router's own answer, with no model's facts");
+        assert_eq!((resting.context_length, resting.images, resting.thinking.support), (Some(32768), Some(true), None), "the switch is the template's, unheard");
         assert_eq!(resting.thinking.wire, Some(ThinkingWire::ChatTemplateKwargs), "and the way it was spoken to before");
-        assert!(asked.lock().unwrap().iter().any(|(uri, _, _)| uri == "/props?model=resting&autoload=false"), "the round does not load");
 
+        // A call does not load it either, and keeps no miss: once loaded, the next call hears it.
         let called = client("resting").facts(&catalog).await.unwrap();
-        assert_eq!((called.context_length, called.images, called.thinking.support), (Some(32768), Some(false), Some(ThinkingSupport::Unsupported)), "a call may load the model");
-        assert!(asked.lock().unwrap().iter().any(|(uri, _, _)| uri == "/props?model=resting"));
-        assert!(asked.lock().unwrap().iter().all(|(_, bearer, _)| bearer.as_deref() == Some("Bearer rk")), "the row's key goes with each");
+        assert_eq!(called.thinking.support, None);
+        resting_loaded.store(true, Ordering::SeqCst);
+        let called = client("resting").facts(&catalog).await.unwrap();
+        assert_eq!((called.context_length, called.thinking.support), (Some(32768), Some(ThinkingSupport::Unsupported)));
 
-        // The models of one router are not mixed: the loaded one is still what it was.
-        let again = client("loaded").facts_without_pull(&catalog).await.unwrap();
-        assert_eq!(again.context_length, Some(8192));
-        assert_eq!(asked.lock().unwrap().iter().filter(|(uri, _, _)| uri == "/props").count(), 1, "the router's own `/props` is kept a minute for all of them");
+        let asked = asked.lock().unwrap();
+        assert!(asked.iter().all(|(uri, _, _)| !uri.starts_with("/props?") || uri.ends_with("&autoload=false")), "nothing is loaded: {asked:?}");
+        assert_eq!(asked.iter().filter(|(uri, _, _)| uri == "/props?model=resting&autoload=false").count(), 3, "the round's miss is kept; a call's is not");
+        assert!(asked.iter().all(|(_, bearer, _)| bearer.as_deref() == Some("Bearer rk")), "the row's key goes with each");
+        assert_eq!(asked.iter().filter(|(uri, _, _)| uri == "/props").count(), 1, "the router's own `/props` is kept a minute for all of them");
+        assert_eq!(asked.iter().filter(|(uri, _, _)| uri == "/v1/models").count(), 1, "and its list");
     }
+
 }

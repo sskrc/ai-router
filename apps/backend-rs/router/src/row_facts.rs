@@ -139,6 +139,19 @@ impl<'a> Heard<'a> {
         let wire = row.wire();
         LlmClient::new(&wire, self.http).abilities_of(self.register.facts(&wire), self.catalog)
     }
+
+    /// What `row` would offer if the admin left its window, images and
+    /// thinking to the server: what its server said in the last round, read
+    /// by the same rule (an Ollama's window inside the catalog's bounds).
+    /// `None`: the round did not hear it. The admin screen shows it beside
+    /// the fields the admin left empty, and as the first value of a row it
+    /// adds (model-facts-from-backend-2026-11-22.md).
+    pub fn from_server(&self, row: &LlmModel) -> Option<Abilities> {
+        let wire = row.wire();
+        let facts = self.register.facts(&wire)?;
+        let unstated = LlmRow { context_length: None, images: None, thinking: None, ..wire };
+        Some(LlmClient::new(&unstated, self.http).abilities_of(Some(facts), self.catalog))
+    }
 }
 
 #[cfg(test)]

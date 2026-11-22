@@ -1,5 +1,5 @@
 import type { GpuGroupSnapshot, LeaseClass } from '@sskrc/ai-router-types/arbiter'
-import type { AiEndpoint } from '@sskrc/ai-router-types/aiSettings'
+import type { AiEndpoint, ThinkingSupport } from '@sskrc/ai-router-types/aiSettings'
 
 /**
  * What the admin API says (router/src/admin.rs). The policy is
@@ -71,6 +71,17 @@ export interface Problem {
   detail: string
 }
 
+/**
+ * What an LLM row's server said of its model in the last round, as the row would read it with the window, images
+ * and thinking left empty (model-facts-from-backend-2026-11-22.md). Null fields: the server does not say.
+ */
+export interface ServerSaid {
+  context_length: number | null
+  images: boolean | null
+  thinking: ThinkingSupport | null
+  tools: boolean | null
+}
+
 /** What the last liveness round found of a row (`status_json`). */
 export interface RowStatus {
   id: string
@@ -83,6 +94,8 @@ export interface RowStatus {
   loaded: boolean | null
   /** Why a row that is down is down; a router that does not classify leaves it out (then `error` is all there is). */
   problem?: Problem | null
+  /** An LLM row's server's word; null until a round hears it, absent from a router before 2026-11-22. */
+  server?: ServerSaid | null
 }
 
 export interface EndpointsAnswer {
@@ -106,11 +119,20 @@ export interface DiscoverRequest {
   row_id?: string
 }
 
+/** One model a server lists: what its list says of it, each field absent where the list does not say. */
+export interface DiscoveredModel {
+  id: string
+  loaded?: boolean | null
+  /** The window the list says (`meta.n_ctx`, vLLM's `max_model_len`, Anthropic's `max_input_tokens`, a router's launch arguments). */
+  context_length?: number
+  images?: boolean
+}
+
 /** The models a server lists; `loaded` and `router_mode` are null where the server does not say. */
 export interface DiscoverAnswer {
   /** The kind that answered; only where the request left it out. */
   service?: 'openai' | 'anthropic' | 'strata' | 'ollama'
-  models: { id: string; loaded?: boolean | null }[]
+  models: DiscoveredModel[]
   router_mode?: boolean | null
   note?: string
 }

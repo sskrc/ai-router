@@ -15,8 +15,9 @@ import styles from './Pane.module.css'
 
 /**
  * One model of a chat server (the third level of the models tree, admin-tree-2026-11-22.md): its state, unload,
- * its latest failure and its own fields (id, name, context, temperature, thinking, parallel). What the server
- * shares (address, key, GPU group, router mode) is on the server's pane.
+ * its latest failure and its own fields (id, name, context, temperature, thinking, parallel). A field left empty
+ * shows what the server said of the model in the last round (model-facts-from-backend-2026-11-22.md). What the
+ * server shares (address, key, GPU group, router mode) is on the server's pane.
  */
 const ModelPane: React.FC<{
   row: BackendRow
@@ -38,7 +39,7 @@ const ModelPane: React.FC<{
   const { t } = useTranslation()
   const kind = kindOf(SERVICE_KINDS, row.service)
   const name = modelName(row) || t('admin.servers.model.noName')
-  const props = { row, kind, disabled, idPrefix: `model-${row.id ?? 'new'}`, onPatch }
+  const props = { row, kind, disabled, idPrefix: `model-${row.id ?? 'new'}`, onPatch, server: status?.server }
   const showLoaded = status?.loaded !== undefined && status.loaded !== null && (Boolean(kind?.can_unload) || row.router_mode === true)
   const kindLabel = t(`admin.kinds.services.${row.service}.label`, row.service)
 

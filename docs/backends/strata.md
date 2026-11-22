@@ -50,6 +50,20 @@ Strata の思考の深さは `none`・`low`・`medium`・`high` の 4 段で、�
 - **載っているか (GPU のグループの調停)**: AI-Router は 10 秒ごとに `GET {root}/health` の `loaded` と `model` を読み、調停の表に反映します。載っていれば表に入れ (再起動のあとや、AI-Router を通さずに読み込んだ場合も)、同じグループの別のモデルを呼ぶと、この Strata が `POST /v1/unload` で下ろされます。載っていなければ表から外します。Strata は 1 つのモデルを、自分の名前 (`model`) で言います: 行の `model` と同じ名前の行が載っているもの、同じ名前の行が無く、その URL の行が 1 つだけなら、その行が載っているものです。名前がどの行とも違い、行が複数あるときは、どの行も「下りた」とは見ません。大きさは言わないので、グループは 1 つずつ載せます。
 - **一覧の `loaded`**: AI-Router の行の一覧 (`models/discover`) は、Strata の `/v1/models` の `data[].id` を読みます。`loaded` は言いません (載っているかは、上の `GET /health` の巡回が読みます)。
 
+## 行の事実
+
+Strata は `GET {root}/v1/models` の `data[]` の各モデルに、llama.cpp と同じ欄で窓と画像を書きます (sskrc/ai-router#5)。AI-Router はモデルを読み込まずにこれを読みます。**管理者が行に書いた値 (`context_length`・`images`・`thinking`) が常に先**で、空の欄だけ次の値を使います。
+
+| 欄 | 読む順 (先に見つかったもの) |
+| --- | --- |
+| 窓 (`context_length`) | 行の値 → `GET {root}/v1/models/{model}` の `max_input_tokens` → 一覧の `meta.n_ctx` |
+| 画像 (`images`) | 行の値 → `GET {root}/v1/models/{model}` の `capabilities.image_input.supported` → 一覧の `architecture.input_modalities` に `"image"` |
+| 思考 (`thinking`) | 行の値 → いつも `toggle` (Strata のモデルは `none` で切れる) |
+| 道具 (`tools`) | 分からない (Strata は言わない) |
+
+- 一覧は 1 分覚え、Strata のモデル全部に使います。管理画面の「モデルの取得」も同じ一覧を読み、選ぶときに窓と画像を並べて出します。
+- Issue の文面 (`meta.n_ctx`・`input_modalities`) に合わせたもので、実際の Strata・SyncStrata の答えでは確かめていません。
+
 ## 管理画面で足す
 
 1. 「サーバーを足す」で種類 `strata` を選びます (モデルの取得・チェックの選び方は `anthropic` と同じ)。

@@ -118,6 +118,13 @@ describe('the checklist', () => {
         ]);
     });
 
+    it('carries what the server\'s list says of a model\'s window and images, and nothing it does not say', () => {
+        const items = modelItems([{ id: 'gemma4-12b', loaded: false, context_length: 32768, images: true }, { id: 'plain' }], []);
+        expect(items[0]).toMatchObject({ id: 'gemma4-12b', context_length: 32768, images: true });
+        expect(items[1]).not.toHaveProperty('context_length');
+        expect(items[1]).not.toHaveProperty('images');
+    });
+
     it('narrows by every word of the search and checks or clears only what is shown', () => {
         const items = modelItems([{ id: 'Qwen3-VL-2B' }, { id: 'qwen3-8b' }, { id: 'gemma-4' }], []);
         expect(filterModels(items, 'QWEN vl').map((item) => item.id)).toEqual(['Qwen3-VL-2B']);

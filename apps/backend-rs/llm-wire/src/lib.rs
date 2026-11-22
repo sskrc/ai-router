@@ -14,6 +14,7 @@ pub mod http;
 mod keyed_locks;
 pub mod llm;
 pub mod llm_call;
+pub mod model_list;
 pub mod ollama;
 pub mod openai_compat;
 pub mod strata;

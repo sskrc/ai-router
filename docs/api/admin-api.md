@@ -47,7 +47,7 @@ curl -sS -X POST $AI_ROUTER_URL/admin/tokens -H "Authorization: Bearer $AI_ROUTE
 
 | 道 | 中身 |
 | --- | --- |
-| `GET /admin/endpoints` | `{"rows": […], "status": […], "checked_at": <ミリ秒>}`。`rows` は表そのままで、**鍵は出さない** (鍵のある行は `api_key: ""`)。`status` は行ごとに `id`・`service`・`reach`・`liveness`・`latency_ms`・`error`・`busy`・`loaded`・`problem` (落ちている行だけ。`{"code", "detail"}`。`code` は `refused`・`timeout`・`dns`・`tls`・`unauthorized`・`http_status`・`bad_response`・`model_missing`。`detail` は `error` と同じ文。それ以外は `null`) |
+| `GET /admin/endpoints` | `{"rows": […], "status": […], "checked_at": <ミリ秒>}`。`rows` は表そのままで、**鍵は出さない** (鍵のある行は `api_key: ""`)。`status` は行ごとに `id`・`service`・`reach`・`liveness`・`latency_ms`・`error`・`busy`・`loaded`・`problem` (落ちている行だけ。`{"code", "detail"}`。`code` は `refused`・`timeout`・`dns`・`tls`・`unauthorized`・`http_status`・`bad_response`・`model_missing`。`detail` は `error` と同じ文。それ以外は `null`)・`server` (LLM の行の、サーバーがモデルについて言ったこと `{"context_length", "images", "thinking", "tools"}`。行の窓・画像・思考を空にしたときに読まれる値で、表に書いた値は入らない。言わない欄は `null`。巡回がまだ聞いていない行は `server: null`) |
 | `PUT /admin/endpoints` | `{"rows": […]}` で表を**丸ごと**取り替える (`ai_router endpoints import` と同じ検査)。答えは `{"rows", "status", "imported": {"rows", "per_service"}, "bundles_losing_rows": [{"bundle", "missing"}]}` (`checked_at` は付かない)。`bundles_losing_rows` は、表から消えた行をまだ名指ししている束 |
 
 - 行の欄: `service` (種類)・`url`・`group`・`id`・`api_key`・`model`・`label`・`temperature`・`context_length`・`images`・`thinking`・`thinking_level`・`thinking_levels`・`thinking_wire`・`max_parallel`・`router_mode`・`allowed_models`・`max_images`・`max_image_side`・`max_duration`・`license_note`。どの欄をどの種類が持てるかは [ai-features.md の「エンドポイントとグループ」](../ai-features.md#エンドポイントとグループ)。持てない欄は読むときに捨てます。
@@ -129,13 +129,14 @@ GET /admin/gpus
 ```
 POST /admin/models/discover
 {"service"?: "openai" | "anthropic" | "strata" | "ollama", "url": "<サーバーの URL>", "api_key"?: "<鍵>", "row_id"?: "<保存済みの行の id>"}
-→ 200 {"service"?: "<種類>", "models": [{"id": "<モデルの名前>", "loaded"?: true | false | null}], "router_mode"?: true | false | null, "note"?: "<補足>"}
+→ 200 {"service"?: "<種類>", "models": [{"id": "<モデルの名前>", "loaded"?: true | false | null, "context_length"?: <トークン>, "images"?: true | false}], "router_mode"?: true | false | null, "note"?: "<補足>"}
 ```
 
 - `row_id` があれば、その行の保存済みの鍵を使います (鍵を画面に戻さないため)。
 - `service` を省くと、`openai`・`ollama`・`anthropic`・`strata` の順に試し、最初に答えた種類を答えの `service` に入れます。全部だめなら、答えがあった失敗 (鍵の拒否など) を、つながらなかった失敗より先に返します。
 - 尋ねる先は、OpenAI 互換の `GET /models`・Anthropic と Strata の `GET /v1/models` (ページ送り)・Ollama の `GET /api/tags`。
 - `router_mode` は、llama-server の router mode かの判定 (`/props` の `role: "router"`)。分からなければ `null`。
+- `context_length`・`images` は、一覧がそのモデルについて言う窓と画像 (`meta.n_ctx`・vLLM の `max_model_len`・Anthropic の `max_input_tokens`・router mode の起動引数、`architecture.input_modalities`・Anthropic の `capabilities.image_input`)。言わなければ欄ごと出ません。管理画面はモデルを選ぶときにこれを並べ、表には書きません (空の欄はサーバーの値になる)。一覧のほかには何も尋ねません (Ollama の `/api/show`・モデルごとの `/props` は、保存のあとの巡回が読む)。
 - 誤り (R1 の作業中の実装が返すもの。確定は R1 の記録): `400 invalid_service` (種類が `openai`・`anthropic`・`strata`・`ollama` でない)・`400 invalid_url` (`error.detail` に理由。`http`・`https` 以外・ユーザー名とパスワード・`?` と `#`・リンクローカルのアドレスは断る)・`404 not_found` (`row_id` の行が無い)・`502 discover_unreachable`・`discover_refused`・`discover_unreadable` (サーバーに届かない・断られた・答えが読めない。`detail` つき)・`504 discover_timeout` (全体で 30 秒)。鍵は答えにもログにも出ません。`api_key` が無く `row_id` があるとき、保存済みの鍵を使うのは、種類と URL がその行と同じときだけです。
 
 ### 6.2 `POST /admin/endpoints/unload` (R1)

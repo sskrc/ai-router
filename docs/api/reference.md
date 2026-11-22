@@ -201,7 +201,7 @@ curl -fsS -H "Authorization: Bearer $AI_ROUTER_TOKEN" $AI_ROUTER_URL/v1/capabili
 | `tools` | ツールを呼べるか。`false` の行は `tools` を渡しても呼び出しを期待できない |
 | `capabilities.server_tools` | AI-Router が動かすサーバー側の道具 (`web_search` が動くか。`code_execution` はいつも `false`) |
 
-- 行の能力は、死活の巡回が行のサーバーに尋ねたもの (Ollama の `/api/show`・llama-server の `/props`・Anthropic の `GET /v1/models/{model}`) と、表の値を合わせたものです。**呼び出しが従う値と同じ**で、最大 1 分あまり古いことがあります。
+- 行の能力は、死活の巡回が行のサーバーに尋ねたもの (Ollama の `/api/show`・OpenAI 互換と Strata の `GET /v1/models` の `meta.n_ctx`・`architecture.input_modalities`・llama-server の `/props`・Anthropic の `GET /v1/models/{model}`) と、表の値を合わせたものです。**管理者が表に書いた値 (窓・画像・思考) が先**で、空の欄はサーバーの値です。モデルを読み込んで尋ねることはしません。**呼び出しが従う値と同じ**で、最大 1 分あまり古いことがあります。読む順の細部は [openai.md](../backends/openai.md#状態と下ろす)・[strata.md](../backends/strata.md#行の事実)。
 - 束の能力は、中の使える行の最小です (画像・ツールは全部ができるときだけ・窓は一番短いもの)。
 - モデルを持たない LLM の行は載りません。埋め込み・画像・音声などの行は載りません (`GET /v1/capabilities` の `rows` で見ます)。
 - URL・グループ・鍵は出ません。

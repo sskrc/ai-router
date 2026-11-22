@@ -2,7 +2,7 @@ import { changeService, hostOf } from './endpointRows';
 import type { ServiceChangeNotice } from './endpointRows';
 import { SERVICE_KINDS, kindOf } from './kinds';
 import type { AiServiceKind, BackendRow } from './kinds';
-import type { Bundle, DiscoverAnswer, DiscoverRequest, RowStatus, TokenRow } from '../../../api/types';
+import type { Bundle, DiscoverAnswer, DiscoverRequest, DiscoveredModel, RowStatus, TokenRow } from '../../../api/types';
 import type { AdminApiError } from '../../../api/client';
 
 /**
@@ -147,17 +147,24 @@ export interface ModelItem {
     listed: boolean;
     /** Typed by hand, not read from the server. */
     manual: boolean;
+    /** What the server's list says of the model's window and images (model-facts-from-backend-2026-11-22.md). */
+    context_length?: number;
+    images?: boolean;
 }
 
 /**
  * The checklist: the models the server lists, the models the table has that the server does not list (they come
  * first, since they need a look), and the ones typed by hand. A model that is in the table and listed is one line.
  */
-export function modelItems(listed: readonly { id: string; loaded?: boolean | null }[], current: readonly string[], typed: readonly string[] = []): ModelItem[] {
+export function modelItems(listed: readonly DiscoveredModel[], current: readonly string[], typed: readonly string[] = []): ModelItem[] {
     const have = new Set(current);
     const known = new Set(listed.map((model) => model.id));
     const gone: ModelItem[] = current.filter((id, at) => !known.has(id) && current.indexOf(id) === at).map((id) => ({ id, loaded: null, current: true, listed: false, manual: false }));
-    const server: ModelItem[] = listed.map((model) => ({ id: model.id, loaded: model.loaded ?? null, current: have.has(model.id), listed: true, manual: false }));
+    const server: ModelItem[] = listed.map((model) => ({
+        id: model.id, loaded: model.loaded ?? null, current: have.has(model.id), listed: true, manual: false,
+        ...(model.context_length !== undefined ? { context_length: model.context_length } : {}),
+        ...(model.images !== undefined ? { images: model.images } : {}),
+    }));
     const own: ModelItem[] = typed.filter((id) => !known.has(id) && !have.has(id)).map((id) => ({ id, loaded: null, current: false, listed: false, manual: true }));
     // Current and listed first among the server's, so the ones the table has stay on top of a long list.
     const kept = server.filter((item) => item.current);

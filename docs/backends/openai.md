@@ -57,6 +57,9 @@
 # 誤りの形
 2xx でない応答の本体は {"error": {"message": "...", "type": "..."}} がよい (AI-Router は error.message を読む。error が文字列でも、トップの message・detail でもよい)。401/403 はキーの誤り、404 でメッセージに model と not found / does not exist を含めばモデルが無い、404 でそれ以外なら道が無い (URL にバージョン /v1 が足りない) と利用者に伝わる。429 は呼び出しの制限。
 
+# 任意: モデルの一覧に窓と画像を書く (あると AI-Router が行の事実を読める。無くても動く)
+- GET {base}/models の data[] の各モデルに、llama.cpp と同じ欄: "meta":{"n_ctx":32768} (1 スロットあたりの実効の窓。モデルを読み込んでいなくても返すとよい)・"architecture":{"input_modalities":["text","image"]} ("image" を含めば画像を受ける)。vLLM の "max_model_len" も窓として読む。"context_length" は llama.cpp では学習時の最大長 (n_ctx_train) なので、窓としては読まない。router mode の llama-server は、"status":{"args":[...]} の --ctx-size ÷ --parallel (--kv-unified なら割らない。n_ctx_train で頭打ち) も最後に読む。
+
 # 任意: llama.cpp の llama-server と同じ道 (あると AI-Router が行の事実を読める。無くても動く)
 - GET {根}/props ({根} は {base} から末尾の /v1 を除いたもの)。{"default_generation_settings":{"n_ctx":8192},"modalities":{"vision":true},"chat_template":"...","chat_template_caps":{"supports_tools":true,"supports_tool_calls":true}} (default_generation_settings が無い本体は「llama-server でない」と見なす)。窓の大きさ (n_ctx。0 は無視)・画像を取るか (modalities.vision)・思考を切れるか (chat_template に enable_thinking を含むか)・道具を呼べるか (supports_tools と supports_tool_calls が両方 true / 両方 false) を読む。5 秒の待ち、結果は 1 分覚える。Bearer のキーを付けて呼ぶ。
 - GET {根}/health: モデルを読み込み中は 503、できたら 200 (キーは付けない)。
@@ -85,7 +88,8 @@ AI-Router の `openai` の行 1 つは、サーバー 1 つの**モデル 1 つ*
 | --- | --- | --- |
 | `POST {base}/chat/completions` | チャット (非ストリーム・ストリーム) | 呼び出しごと |
 | `GET {base}/models` | 死活・モデルの一覧 | 15 秒ごとの巡回 |
-| `GET {root}/props` | llama-server のモデルの事実 (任意) | 行の事実を読むとき (1 分覚える) |
+| `GET {base}/models` | 行の事実 (窓・画像) | 行の事実を読むとき (1 分覚える。サーバーごとに 1 回) |
+| `GET {root}/props` | llama-server のモデルの事実 (任意)。router mode では `?model=<id>&autoload=false` | 行の事実を読むとき (1 分覚える) |
 | `GET {root}/health` | llama-server が読み込み中か (任意) | モデルの読み込みを待つ表示 |
 | `POST {root}/models/unload` | llama-server の router mode でモデルを下ろす (任意) | 行が `router_mode` のとき、GPU のグループを渡すとき |
 
@@ -97,16 +101,19 @@ AI-Router の `openai` の行 1 つは、サーバー 1 つの**モデル 1 つ*
 
 - **死活**: `GET {base}/models` が 2xx なら `up` (本体の `data` の件数だけ読み、読めなくても `up`)。2xx 以外は `down` で、`HTTP 401 Unauthorized: ...` のように状態とサーバーの言葉が理由に出ます。
 - **読み込み中**: llama-server の `GET {root}/health` が `503` の間は、モデルを読み込み中と見ます。`404`・接続の誤りは「その道が無い (クラウドの API など)」で、読み込み済みと見ます。
-- **行の事実** (`GET {root}/props`。答えるサーバーだけ。ほかは行の欄が使われる):
+- **行の事実** (`GET {base}/models` と `GET {root}/props`。答えるサーバーだけ。モデルは読み込みません)。**管理者が行に書いた値 (`context_length`・`images`・`thinking`) が常に先**で、空の欄だけサーバーの値を使います。管理画面は空の欄にサーバーの値を「サーバーから取得」として出します。
 
-  | 読む欄 | 使い道 |
+  | 欄 | 読む順 (先に見つかったもの) |
   | --- | --- |
-  | `default_generation_settings.n_ctx` | モデルの窓 (0 は無視。router mode の根の `/props` は 0) |
-  | `modalities.vision` | 画像を取るか (無ければ行の `images`) |
-  | `chat_template` に `enable_thinking` を含むか | 思考を切れるか (`toggle`)・含まなければ思考の切り替え無し |
-  | `chat_template_caps.supports_tools` と `supports_tool_calls` | 道具を呼べるか (両方 `true` なら呼べる・両方 `false` なら呼べない・ほかは分からない) |
+  | 窓 (`context_length`) | 行の値 → 一覧の `meta.n_ctx` (無ければ `max_model_len`) → `/props` の `default_generation_settings.n_ctx` (0 は無視。router mode の根の `/props` は 0) → 一覧の `status.args` の `--ctx-size ÷ --parallel` (`--kv-unified` なら割らない。`context_length` で頭打ち) |
+  | 画像 (`images`) | 行の値 → 一覧の `architecture.input_modalities` に `"image"` → `/props` の `modalities.vision` |
+  | 思考 (`thinking`) | 行の値 → `/props` の `chat_template` に `enable_thinking` を含むか (含めば `toggle`、含まなければ切り替え無し) |
+  | 道具 (`tools`) | `/props` の `chat_template_caps.supports_tools` と `supports_tool_calls` (両方 `true` なら呼べる・両方 `false` なら呼べない・ほかは分からない)。行には欄が無い |
 
-  本体に `default_generation_settings` が無ければ、llama-server の `/props` とは見ません (200 でも)。`/props` に答えるサーバーは、思考の送り方が `chat_template_kwargs` と見なされます (行の `thinking_wire` が先)。
+  - 一覧の `context_length` は llama.cpp では学習時の最大長 (`n_ctx_train`) なので、窓には使いません。
+  - router mode の llama-server には、`/props?model=<id>&autoload=false` で尋ねます (巡回も呼び出しも)。`autoload=false` を付けないと、尋ねただけでモデルが読み込まれます (実測で VRAM を 9.5 GB 使った)。読み込まれていないモデルは断られるので、窓と画像は一覧から、思考と道具は「分からない」になります。巡回の「断られた」は 1 分覚え、呼び出しの「断られた」は覚えません (呼び出しが読み込んだモデルを、次の呼び出しが読めるように)。
+  - 本家の llama.cpp は、読み込み中のモデルにしか `meta` を付けません。読み込まれていないモデルの `meta.n_ctx` を返すのは、パッチを当てたサーバー (sskrc/Gemma-V100・sskrc/Bonsai2-V100) です。パッチの無いサーバーは `status.args` から計算します。
+  - 本体に `default_generation_settings` が無ければ、llama-server の `/props` とは見ません (200 でも)。`/props` に答えるサーバーは、思考の送り方が `chat_template_kwargs` と見なされます (行の `thinking_wire` が先)。
 - **下ろす**: 普通の OpenAI 互換のサーバーには何も送りません (モデルは常駐のまま)。行が `router_mode` のときだけ、llama-server の router mode の `POST {root}/models/unload` を送ります。
 - **載っているモデル (GPU のグループの調停)**: 行が `router_mode` のとき、AI-Router は 10 秒ごとに `GET {root}/models` の各モデルの `status` (`loaded`・`loading` は載っている) を読み、調停の表に反映します。載っているモデルは表に入り (再起動のあとや、AI-Router を通さずに読み込んだ場合も)、同じグループの別のモデルを呼ぶと下ろされます。`status` が無い (単体のサーバー)・答えない・`router_mode` でない行は、何も反映しません。大きさは言わないので、グループは 1 つずつ載せます。
 
@@ -373,8 +380,8 @@ curl -s -w '\n%{http_code}\n' http://127.0.0.1:8090/v1/chat/completions -d '{"mo
 | `api_key` | サーバーがキーを求めるときだけ |
 | `label` | 画面の名前。空なら `モデル @ グループ` |
 | `temperature` | 文字列。空にすると送らない。既定 `0.2` |
-| `context_length` | 窓 (トークン)。`/props` が答えるなら `/props` が先 |
-| `images` | 画像を取るか。`/props` が答えないサーバーのときだけ |
+| `context_length` | 窓 (トークン)。書けばサーバーの値より先。空ならサーバーの値 ([状態と下ろす](#状態と下ろす)の「行の事実」) |
+| `images` | 画像を取るか。書けばサーバーの値より先。空ならサーバーの値 |
 | `thinking`・`thinking_level`・`thinking_levels`・`thinking_wire` | 思考の設定 (`thinking_wire` は `reasoning_effort` か `chat_template_kwargs`) |
 | `router_mode` | `true` なら llama-server の router mode として、GPU のグループを渡すときに `POST /models/unload` を送る。`true` の行は、同じグループに他のサービスを置ける (`false` か無しの行は、グループを 1 つで使う) |
 | `max_parallel` | 同時に受ける呼び出しの数 (既定 1) |

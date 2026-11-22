@@ -210,12 +210,21 @@ fn problem_code(error: &str) -> &'static str {
 }
 
 /// What the last liveness round found of each row, in the table's order.
+/// An LLM row's `server` is what its server said of the model (the window,
+/// images, thinking, tools) as the row would read it with those fields left
+/// empty; `null` until a round hears it (model-facts-from-backend-2026-11-22.md).
 fn status_json(state: &AppState, rows: &[AiEndpoint]) -> Value {
+    let heard = crate::row_facts::Heard::of(state);
+    let llm: std::collections::HashMap<String, ai_router_core::config::LlmModel> = ai_router_core::config::llm_models(rows).into_iter().map(|row| (row.id.clone(), row)).collect();
     Value::Array(
         rows.iter()
             .map(|row| {
                 let health = state.liveness.health_of(&row.service, &row.url);
+                let server = row.id.as_deref().and_then(|id| llm.get(id)).and_then(|row| heard.from_server(row)).map(|said| {
+                    json!({"context_length": said.window, "images": said.images, "thinking": said.thinking, "tools": said.tools})
+                });
                 json!({
+                    "server": server,
                     "id": row.id,
                     "service": row.service,
                     "reach": row_reach(&row.url),
@@ -458,7 +467,23 @@ async fn discover_models(State(state): State<AppState>, body: Bytes) -> Result<J
     } else {
         None
     };
-    let models: Vec<Value> = list.models.iter().map(|model| json!({"id": model.id, "loaded": model.loaded})).collect();
+    // What the list says of each model's window and images, for the admin screen to show
+    // as the first values of the rows it adds; nothing more is asked of the server here
+    // (model-facts-from-backend-2026-11-22.md).
+    let models: Vec<Value> = list
+        .models
+        .iter()
+        .map(|model| {
+            let mut entry = json!({"id": model.id, "loaded": model.loaded});
+            if let Some(tokens) = model.facts.window.or(model.facts.window_from_args) {
+                entry["context_length"] = json!(tokens);
+            }
+            if let Some(images) = model.facts.images {
+                entry["images"] = json!(images);
+            }
+            entry
+        })
+        .collect();
     let mut answer = json!({"models": models, "router_mode": list.router_mode});
     if request.service.is_none() {
         answer["service"] = json!(provider.as_str());
@@ -923,6 +948,44 @@ mod tests {
         assert_eq!(ollama.json(), json!({"models": [{"id": "gemma4:e4b", "loaded": true}], "router_mode": null}), "{}", ollama.text());
         let anthropic = discover(&env, &admin, json!({"service": "anthropic", "url": url, "api_key": "sk-ant-x"})).await;
         assert_eq!(anthropic.json(), json!({"models": [{"id": "claude-sonnet-4-6", "loaded": null}], "router_mode": null}), "{}", anthropic.text());
+    }
+
+    /// What a server's list says of each model's window and images comes with
+    /// it, in the servers' own names (model-facts-from-backend-2026-11-22.md):
+    /// a patched router's `meta.n_ctx`, an unpatched one's launch arguments,
+    /// vLLM's `max_model_len`, Strata's `meta.n_ctx`; never the trained length
+    /// alone. Nothing else is asked for it.
+    #[tokio::test]
+    async fn a_discovery_says_the_window_and_images_the_list_says() {
+        use axum::routing::get;
+        let list = json!({"data": [
+            {"id": "gemma4-12b", "context_length": 262144, "meta": {"n_ctx": 32768}, "architecture": {"input_modalities": ["text", "image", "audio"]}, "status": {"value": "unloaded", "args": []}},
+            {"id": "plain-router", "context_length": 262144, "architecture": {"input_modalities": ["text"]}, "status": {"value": "unloaded", "args": ["--ctx-size", "65536", "--parallel", "4"]}},
+            {"id": "vllm-model", "max_model_len": 8192},
+            {"id": "trained-only", "context_length": 262144}
+        ]});
+        let app = axum::Router::new().route("/v1/models", get(move || { let list = list.clone(); async move { axum::Json(list) } }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let env = Env::new(table());
+        let admin = env.token("admin", ADMIN);
+        let found = discover(&env, &admin, json!({"service": "openai", "url": url})).await;
+        assert_eq!(found.json()["models"], json!([
+            {"id": "gemma4-12b", "loaded": false, "context_length": 32768, "images": true},
+            {"id": "plain-router", "loaded": false, "context_length": 16384, "images": false},
+            {"id": "vllm-model", "loaded": null, "context_length": 8192},
+            {"id": "trained-only", "loaded": null}
+        ]), "{}", found.text());
+
+        let strata = axum::Router::new().route("/v1/models", get(|| async {
+            axum::Json(json!({"data": [{"id": "qwen3.8-flash-next-sync-xs", "type": "model", "meta": {"n_ctx": 262144}, "architecture": {"input_modalities": ["text", "image"]}}], "has_more": false}))
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let strata_url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, strata).await.unwrap() });
+        let found = discover(&env, &admin, json!({"service": "strata", "url": strata_url})).await;
+        assert_eq!(found.json()["models"], json!([{"id": "qwen3.8-flash-next-sync-xs", "loaded": null, "context_length": 262144, "images": true}]), "{}", found.text());
     }
 
     /// Without `service` the kinds are tried in turn and the answer says which answered; a server that answers to none is

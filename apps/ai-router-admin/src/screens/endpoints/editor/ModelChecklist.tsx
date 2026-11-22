@@ -12,7 +12,8 @@ export const SHOWN_AT_MOST = 300;
 const SEARCH_FROM = 8;
 
 /**
- * The models of a server as a checklist: each with its box, the ones the server holds in memory marked, the ones
+ * The models of a server as a checklist: each with its box, its window and images where the server's list says them
+ * (model-facts-from-backend-2026-11-22.md), the ones the server holds in memory marked, the ones
  * the table has but the server no longer lists said so. A search narrows the list; select all and clear act on
  * what the search shows. Models the server does not list can be typed in by hand, which is also the way when the
  * list could not be fetched. The checks are the caller's (`selected`); this draws them and says what changed.
@@ -71,6 +72,8 @@ const ModelChecklist: React.FC<{
                                     <span className={`ui-text-ellipsis ${styles.modelId}`} title={item.id}>{item.id}</span>
                                 </label>
                                 <span className={styles.badges}>
+                                    {item.context_length !== undefined && <span className={styles.badge}>{t('admin.servers.list.window', { tokens: item.context_length.toLocaleString() })}</span>}
+                                    {item.images === true && <span className={styles.badge}>{t('admin.servers.list.images')}</span>}
                                     {item.loaded === true && <span className={`${styles.badge} ${styles.badgeLoaded}`}>{t('admin.servers.list.loaded')}</span>}
                                     {item.current && item.listed && <span className={styles.badge}>{t('admin.servers.list.registered')}</span>}
                                     {item.manual && <span className={styles.badge}>{t('admin.servers.list.manual')}</span>}

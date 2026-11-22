@@ -96,11 +96,11 @@ impl Servers {
         json!([
             // The admin said nothing: the server says it all.
             row("ollama", self.ollama.url.clone(), "auto", json!({})),
-            // The admin said some: thinking and the window the row's (an Ollama row has no
-            // images of its own: its server says).
+            // The admin said some: what the admin wrote wins over the server (thinking, the
+            // window), and the server says the rest (an Ollama row has no images of its own).
             row("ollama", self.ollama.url.clone(), "stated", json!({"model": "m2", "thinking": "none", "context_length": 4096})),
-            // llama-server: images and the window from `/props` before the row.
-            row("openai", format!("{}/v1", self.llama.url), "llama", json!({"images": true, "context_length": 1000})),
+            // llama-server: images and the window from the server, the row leaving them empty.
+            row("openai", format!("{}/v1", self.llama.url), "llama", json!({})),
             // A server that says nothing: the row's, and tools unknown.
             row("openai", format!("{}/v1", self.plain.url), "plain", json!({"images": true, "context_length": 2048})),
             // Anthropic: the model's window and images, thinking always, tools unknown.
@@ -112,7 +112,7 @@ impl Servers {
             // The rows the bundles hold: the same servers, and rows of their own, for the rows
             // a bundle holds are not models a caller can ask about.
             row("ollama", self.ollama.url.clone(), "auto-in", json!({})),
-            row("openai", format!("{}/v1", self.llama.url), "llama-in", json!({"images": true, "context_length": 1000})),
+            row("openai", format!("{}/v1", self.llama.url), "llama-in", json!({})),
             row("openai", format!("{}/v1", self.plain.url), "plain-in", json!({"images": true, "context_length": 2048})),
         ])
     }
@@ -142,9 +142,9 @@ fn by_id<'a>(entries: &'a Value, key: &str, id: &str) -> &'a Value {
 }
 
 /// What the servers said reaches both answers, field by field by the rule of
-/// the calls: the server's where the admin left the field empty, images the
-/// server's before the row's, thinking the row's before the server's, the
-/// window by family, tools the server's alone and unknown where it says
+/// the calls: the server's where the admin left the field empty, the row's
+/// where the admin wrote it (images, thinking, the window), tools the
+/// server's alone and unknown where it says
 /// nothing; a row found down or whose model is missing is the table's alone;
 /// a bundle offers the least of its rows'. The two answers say the same, and
 /// neither asks a server: only the round did, and nothing was pulled or
@@ -161,8 +161,12 @@ async fn the_rows_offer_what_their_servers_said_in_both_answers() {
         .collect();
     let asked = |name: &str| heard.iter().find(|(of, _)| *of == name).unwrap().1.clone();
     assert_eq!(asked("ollama"), ["POST /api/show", "POST /api/show", "POST /api/show"], "a show per row, the bundle's too, and no pull, no chat, no load");
-    assert_eq!(asked("llama"), ["GET /props", "GET /props"], "the row's, and the bundle's");
-    assert_eq!(asked("plain"), ["GET /props", "GET /props"]);
+    let sorted = |mut asked: Vec<String>| {
+        asked.sort();
+        asked
+    };
+    assert_eq!(sorted(asked("llama")), ["GET /props", "GET /props", "GET /v1/models", "GET /v1/models"], "the row's, and the bundle's, side by side");
+    assert_eq!(sorted(asked("plain")), ["GET /props", "GET /props", "GET /v1/models", "GET /v1/models"]);
     assert_eq!(asked("anthropic"), ["GET /v1/models/claude-x"]);
     assert!(asked("down").is_empty(), "a server found down is not asked");
     assert_eq!(asked("lacking"), ["POST /api/show"], "a missing model is not pulled");
@@ -206,6 +210,29 @@ async fn the_rows_offer_what_their_servers_said_in_both_answers() {
     }
 }
 
+/// The admin's table shows, by each LLM row, what its server said as the row
+/// would read it with the window, images and thinking left empty: what the
+/// admin screen shows beside the fields left to the server. A row the round
+/// did not hear shows nothing.
+#[tokio::test]
+async fn the_admin_table_shows_what_each_server_said() {
+    let servers = Servers::start().await;
+    let (env, _) = env(&servers).await;
+    let admin = env.token("admin", r#"{"admin": true, "models": ["*"]}"#);
+    let server_of = |body: &Value, id: &str| by_id(&body["status"], "id", id)["server"].clone();
+    let before = env.get(&admin, "/admin/endpoints").await.json();
+    assert_eq!(server_of(&before, "auto"), Value::Null, "not heard yet");
+    env.hear(|id| if id == "down" { Reach::Down } else { Reach::Up }).await;
+    let body = env.get(&admin, "/admin/endpoints").await.json();
+    let said = json!({"context_length": 16384, "images": true, "thinking": "toggle", "tools": true});
+    assert_eq!(server_of(&body, "auto"), said);
+    assert_eq!(server_of(&body, "stated"), said, "the server's word, not the window and thinking the admin wrote");
+    assert_eq!(server_of(&body, "llama"), json!({"context_length": 8192, "images": false, "thinking": "toggle", "tools": true}));
+    assert_eq!(server_of(&body, "claude"), json!({"context_length": 200000, "images": true, "thinking": "always", "tools": null}));
+    assert_eq!(server_of(&body, "down"), Value::Null, "found down: not heard");
+    assert_eq!(server_of(&body, "missing"), Value::Null, "its model missing: not heard");
+}
+
 /// How a request with an image to `model` is answered: its status and code.
 async fn image_to(env: &Env, token: &str, model: &str) -> (u16, String) {
     let body = json!({"model": model, "messages": [{"role": "user", "content": [{"type": "text", "text": "what"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}}]}]});
@@ -228,10 +255,11 @@ fn asked_now(servers: &Servers, name: &str) -> Vec<String> {
     }
 }
 
-/// Before any round, and for a row the admin changed since the round, the
-/// answer is the table's alone; the next round hears it again. A round that
-/// does not hear a row (its server since found down) does not carry the
-/// earlier word over.
+/// Before any round, and for a row whose server or model the admin changed
+/// since the round, the answer is the table's alone; the next round hears it
+/// again. A field the admin writes (the window, thinking) is read over what
+/// the server said without asking again. A round that does not hear a row
+/// (its server since found down) does not carry the earlier word over.
 #[tokio::test]
 async fn a_row_not_heard_as_it_stands_is_the_tables() {
     let servers = Servers::start().await;
@@ -245,10 +273,13 @@ async fn a_row_not_heard_as_it_stands_is_the_tables() {
     table[0]["context_length"] = json!(6000);
     table[0]["thinking"] = json!("none");
     crate::endpoints::replace(&env.db, &crate::endpoints::parse(&table.to_string()).unwrap()).unwrap();
-    let changed = json!({"context_length": 6000, "images": null, "thinking": "none", "thinking_levels": null, "tools": null});
-    assert_eq!(offered_by(&env, &token, "auto").await, changed, "the server was asked of the row as it was");
-    env.hear(|_| Reach::Up).await;
     let heard = json!({"context_length": 6000, "images": true, "thinking": "none", "thinking_levels": null, "tools": true});
+    assert_eq!(offered_by(&env, &token, "auto").await, heard, "the admin's word over the server's");
+    table[0]["model"] = json!("m2");
+    crate::endpoints::replace(&env.db, &crate::endpoints::parse(&table.to_string()).unwrap()).unwrap();
+    let changed = json!({"context_length": 6000, "images": null, "thinking": "none", "thinking_levels": null, "tools": null});
+    assert_eq!(offered_by(&env, &token, "auto").await, changed, "another model: the server was asked of the row as it was");
+    env.hear(|_| Reach::Up).await;
     assert_eq!(offered_by(&env, &token, "auto").await, heard);
 
     env.hear(|id| if id == "auto" || id == "stated" { Reach::Down } else { Reach::Up }).await;
@@ -260,9 +291,9 @@ async fn a_row_not_heard_as_it_stands_is_the_tables() {
     assert_eq!(offered_by(&env, &token, "missing").await["context_length"], 3000, "and is the table's meanwhile");
 }
 
-/// What a server said holds while the row's server, key, model and window
-/// stay: a temperature that is no number does not stop it, and another way
-/// of thinking written on the row is read with it.
+/// What a server said holds while the row's server, key and model stay: a
+/// temperature that is no number does not stop it, and another way of
+/// thinking or window written on the row is read over it.
 #[tokio::test]
 async fn a_servers_word_holds_while_what_it_was_asked_of_stays() {
     let servers = Servers::start().await;
@@ -281,14 +312,14 @@ async fn a_servers_word_holds_while_what_it_was_asked_of_stays() {
 
     table[2]["context_length"] = json!(2000);
     crate::endpoints::replace(&env.db, &crate::endpoints::parse(&table.to_string()).unwrap()).unwrap();
-    let table_alone = json!({"context_length": 2000, "images": true, "thinking": "none", "thinking_levels": null, "tools": null});
-    assert_eq!(offered_by(&env, &token, "llama").await, table_alone, "another window: asked again before it is read");
+    let windowed = json!({"context_length": 2000, "images": false, "thinking": "none", "thinking_levels": null, "tools": true});
+    assert_eq!(offered_by(&env, &token, "llama").await, windowed, "the row's window over the server's");
 }
 
 /// The compatible API takes an image to a row as `/v1/models` says the row
-/// takes images: what its server said in the last round before the row's
-/// `images`, and the row's alone before a round; a bundle by the row that
-/// takes the request.
+/// takes images: the row's `images` where the admin wrote it, else what its
+/// server said in the last round, and not known is tried; a bundle by the row
+/// that takes the request.
 #[tokio::test]
 async fn an_image_goes_where_the_models_say_images_go() {
     let reply = json!({"id": "c", "object": "chat.completion", "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}});
@@ -302,13 +333,15 @@ async fn an_image_goes_where_the_models_say_images_go() {
     let (seeing, blind, silent) = (server(Some(true)).await, server(Some(false)).await, server(None).await);
     let row = |url: &str, id: &str, images: Value| json!({"service": "openai", "url": format!("{url}/v1"), "model": "m", "id": id, "group": id, "temperature": "", "images": images});
     let env = Env::new(json!([
-        row(&seeing.url, "seeing", json!(false)),
-        row(&blind.url, "blind", json!(true)),
+        row(&seeing.url, "seeing", Value::Null),
+        row(&blind.url, "blind", Value::Null),
+        row(&seeing.url, "said-no", json!(false)),
+        row(&blind.url, "said-yes", json!(true)),
         row(&silent.url, "silent", json!(false)),
         row(&silent.url, "unsaid", Value::Null),
         // What the bundles hold: rows no caller names.
-        row(&seeing.url, "seeing-in", json!(false)),
-        row(&blind.url, "blind-in", json!(true)),
+        row(&seeing.url, "seeing-in", Value::Null),
+        row(&blind.url, "blind-in", Value::Null),
     ]));
     let table = crate::endpoints::load(&env.db).unwrap();
     let bundles = json!([{"id": "seers", "members": ["seeing-in"]}, {"id": "blinds", "members": ["blind-in"]}]);
@@ -317,13 +350,15 @@ async fn an_image_goes_where_the_models_say_images_go() {
     let refused = (400, "images_not_supported".to_string());
     let served = (200, String::new());
 
-    // Before a round: the rows' own.
-    assert_eq!(image_to(&env, &token, "seeing").await, refused);
+    // Before a round: the rows' own, and not known is tried.
+    assert_eq!(image_to(&env, &token, "said-no").await, refused);
     assert_eq!(image_to(&env, &token, "blind").await, served);
-    // After: the servers' word first.
+    // After: the servers' word where the row says nothing, the row's where it does.
     env.hear(|_| Reach::Up).await;
     assert_eq!(image_to(&env, &token, "seeing").await, served);
     assert_eq!(image_to(&env, &token, "blind").await, refused);
+    assert_eq!(image_to(&env, &token, "said-no").await, refused);
+    assert_eq!(image_to(&env, &token, "said-yes").await, served);
     assert_eq!(image_to(&env, &token, "seers").await, served);
     assert_eq!(image_to(&env, &token, "blinds").await, refused);
     // A server that says nothing: the row's, and not known is tried.
@@ -331,6 +366,7 @@ async fn an_image_goes_where_the_models_say_images_go() {
     assert_eq!(image_to(&env, &token, "unsaid").await, served);
     let models = env.get(&token, "/v1/models").await.json();
     assert_eq!(by_id(&models["data"], "id", "seeing")["images"], true);
+    assert_eq!(by_id(&models["data"], "id", "said-no")["images"], false);
     assert_eq!(by_id(&models["data"], "id", "blinds")["images"], false);
     assert!(seeing.asked().contains(&"POST /v1/chat/completions".to_string()));
 }

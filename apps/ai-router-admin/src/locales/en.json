@@ -740,6 +740,8 @@
         "count": "{{chosen}} checked (of {{total}})",
         "matching": " · {{count}} match the filter",
         "label": "Models",
+        "window": "Context {{tokens}}",
+        "images": "Images",
         "loaded": "On the GPU",
         "registered": "Registered",
         "manual": "Typed in",
@@ -1018,6 +1020,7 @@
       "thinkingLevels": "Depths users may choose",
       "thinkingWire": "How thinking is sent (API)",
       "images": "Image input",
+      "tools": "Tool calls",
       "contextLength": "Context length",
       "temperature": "Randomness (temperature)",
       "maxParallel": "Requests at once",
@@ -1086,11 +1089,18 @@
       "auto": "Automatic",
       "autoMeta": "Not set. AI-Router decides from what the server answers"
     },
+    "source": {
+      "server": "From the server",
+      "admin": "Set by hand",
+      "serverSays": "Server says: {{value}}",
+      "reset": "Use the server value",
+      "serverValue": "Server value ({{value}})"
+    },
     "images": {
       "auto": "Automatic",
       "on": "Takes images",
       "off": "No images",
-      "hint": "Set here only for a server that does not say."
+      "hint": "A value set here wins over what the server says."
     },
     "routerMode": {
       "hint": "Set to Yes only for a llama-server started without a model (router mode). When the GPU is switched, AI-Router unloads the model. Leave it No for an outside service.",

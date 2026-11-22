@@ -217,6 +217,37 @@ describe('ModelPane', () => {
 });
 
 // A server's pane: its state is of the address, a chat server lists its models, any other kind is a leaf with its own fields.
+describe('what the server said, in the model fields', () => {
+    // model-facts-from-backend-2026-11-22.md: an empty field shows the server's value, marked as the server's; a
+    // field the admin wrote wins and offers the way back; tools are the server's alone.
+    const row: BackendRow = { service: 'openai', url: 'http://127.0.0.1:8080/v1', group: 'gpu1', model: 'gemma4-12b', id: 'a' };
+    const said = status({ service: 'openai', server: { context_length: 32768, images: true, thinking: 'toggle', tools: true } });
+
+    it('shows the server\'s window as the field\'s value and marks it the server\'s', () => {
+        const drawn = drawModel(row, { status: said });
+        expect(drawn).toContain('value="32768"');
+        expect(drawn).toContain('rowEditor.source.server');
+        expect(drawn).not.toContain('rowEditor.source.admin');
+        expect(drawn).toContain('rowEditor.source.serverValue');
+        expect(drawn).toContain('rowEditor.fields.tools');
+    });
+
+    it('keeps what the admin wrote, says the server\'s beside it, and offers the way back', () => {
+        const drawn = drawModel({ ...row, context_length: 8192, images: false, thinking: 'none' }, { status: said });
+        expect(drawn).toContain('value="8192"');
+        expect(drawn).toContain('rowEditor.source.admin');
+        expect(drawn).toContain('rowEditor.source.serverSays');
+        expect(drawn.split('rowEditor.source.reset').length - 1).toBe(3);
+    });
+
+    it('says nothing of a source the round has not heard', () => {
+        const drawn = drawModel(row, { status: status({ service: 'openai', server: null }) });
+        expect(drawn).not.toContain('rowEditor.source.server');
+        expect(drawn).not.toContain('rowEditor.fields.tools');
+        expect(drawn).toContain('placeholder="rowEditor.contextLength.unknown"');
+    });
+});
+
 describe('ServerPane', () => {
     const models: BackendRow[] = [
         { service: 'openai', url: 'http://192.168.1.20:8080/v1', group: 'remote1', id: 'a', model: 'qwen3-8b', router_mode: true },

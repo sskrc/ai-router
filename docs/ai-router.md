@@ -248,12 +248,12 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 `state` は `up`・`down`・`unknown`・`unavailable`。`external` は、公開 API の行か (束なら、使える行のどれかが公開 API か。送ったものが運用者のネットワークの外に出うる)。URL・グループ・鍵は出しません。
 
-行の能力 (`context_length`・`images`・`thinking`・`thinking_levels`・`tools`) は、**その行の呼び出しが従うものと同じ**です。死活の巡回が、上と答えた LLM の行のサーバーに、モデルについて尋ねたもの (Ollama の `/api/show`・llama-server の `/props`・Anthropic の `GET /v1/models/{model}`。モデルを引き込まず、読み込みもさせない) を、表の行と、欄ごとの決まりで合わせます。決まりは `llm-wire` の `LlmClient::abilities_of` の 1 か所で、互換 API の呼び出し (送る思考と深さ・使用量の窓) も同じ決まりで読みます。画像の付いた要求をその行 (束なら、受けた行) が断るか (`400 images_not_supported`) も、ここの `images` で決めます: `false` なら断り、無ければ試します。
+行の能力 (`context_length`・`images`・`thinking`・`thinking_levels`・`tools`) は、**その行の呼び出しが従うものと同じ**です。死活の巡回が、上と答えた LLM の行のサーバーに、モデルについて尋ねたもの (Ollama の `/api/show`・OpenAI 互換と Strata の `GET /v1/models`・llama-server の `/props`・Anthropic の `GET /v1/models/{model}`。モデルを引き込まず、読み込みもさせない。router mode の `/props?model=` は呼び出しの時も `autoload=false`) を、表の行と、欄ごとの決まりで合わせます。**管理者が表に書いた値 (窓・画像・思考) が常に先**で、空の欄だけサーバーの値を使います (sskrc/ai-router#5)。管理画面は空の欄にサーバーの値を「サーバーから取得」として出し、モデルを足すときは一覧が言う窓と画像を並べます。決まりは `llm-wire` の `LlmClient::abilities_of` の 1 か所で、互換 API の呼び出し (送る思考と深さ・使用量の窓) も同じ決まりで読みます。画像の付いた要求をその行 (束なら、受けた行) が断るか (`400 images_not_supported`) も、ここの `images` で決めます: `false` なら断り、無ければ試します。
 
 | 欄 | 決まり |
 | --- | --- |
-| `context_length` (窓) | Ollama: 表の値、無ければモデルの窓を `AI_OLLAMA_NUM_CTX_MIN`〜`MAX` (既定 8192〜32768) に収めたもの (モデルが言わなければ上限。呼び出しが `num_ctx` に送るもの)。llama-server: `/props` の `n_ctx`、無ければ表の値。Anthropic: 表の値、無ければモデルの `max_input_tokens`。ほかの OpenAI 互換: 表の値 |
-| `images` | サーバーの答え (Ollama の能力・llama-server の `modalities.vision`・Anthropic の `image_input`)、無ければ表の値 |
+| `context_length` (窓) | 表の値。無ければ: Ollama はモデルの窓を `AI_OLLAMA_NUM_CTX_MIN`〜`MAX` (既定 8192〜32768) に収めたもの (モデルが言わなければ上限。呼び出しが `num_ctx` に送るもの)。OpenAI 互換は一覧の `meta.n_ctx` (無ければ vLLM の `max_model_len`) → `/props` の `n_ctx` (0 は無視) → router mode の一覧の `status.args` (`--ctx-size ÷ --parallel`、`--kv-unified` なら割らない、学習時の長さで頭打ち)。一覧の `context_length` (学習時の長さ) は使わない。Anthropic はモデルの `max_input_tokens`。Strata はそれと一覧の `meta.n_ctx` |
+| `images` | 表の値。無ければサーバーの答え (Ollama の能力・一覧の `architecture.input_modalities` に `image`・llama-server の `modalities.vision`・Anthropic の `image_input`) |
 | `thinking` | 表の値、無ければサーバーの答え (Ollama の能力 `thinking`・llama-server の雛形が `enable_thinking` を取るか・Anthropic は `always`) |
 | `thinking_levels` | 表が出す深さのうち、モデルが考えて (`thinking` が `toggle` か `always`)、呼び出しが運べる (llama-server の雛形の切り替えは深さを運ばない) もの。このプロセスでサーバーが断った深さは除く |
 | `tools` | サーバーの答えだけ (表に欄は無い)。Ollama: `/api/show` の `capabilities` に `tools` があるか。llama-server: `/props` の `chat_template_caps` の `supports_tools` (雛形がツールを並べる) と `supports_tool_calls` (呼び出しを書き戻す) が両方 `true` なら `true`、両方 `false` なら `false`、片方だけなら無し (LFM2・LFM2.5 の雛形はツールを並べて呼び出しを書かないが、llama-server が専用の読み方で呼び出しを返すので、この組だけでは決まらない)。OpenAI・Anthropic などの公開 API は何も言わないので無し |

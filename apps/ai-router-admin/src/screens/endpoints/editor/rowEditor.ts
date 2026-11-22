@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next';
 import type { SelectMenuOption } from '../../../components/SelectMenu';
 import type { AiServiceKind, BackendRow } from './kinds';
+import type { ServerSaid } from '../../../api/types';
 
 /** What each block of a row's fields is handed. */
 export interface RowEditorProps {
@@ -11,6 +12,8 @@ export interface RowEditorProps {
     idPrefix: string;
     /** Merge `patch` into the row and take the `drop` fields out of it. */
     onPatch: (patch: Partial<BackendRow>, drop?: (keyof BackendRow)[]) => void;
+    /** What the row's server said of its model in the last round (an LLM row's), shown where the row leaves a field empty. */
+    server?: ServerSaid | null;
 }
 
 /** A tri-state select's value for an optional boolean field. */

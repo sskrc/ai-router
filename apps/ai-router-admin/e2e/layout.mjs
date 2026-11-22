@@ -23,14 +23,15 @@ const now = Date.now();
 const policy = (patch = {}) => ({ models: ['*'], services: ['llm'], external_providers: false, default_class: 'interactive', max_class: 'interactive', concurrency: { interactive: 4, user_job: 2, batch: 2 }, rate_per_minute: 600, jobs: true, memo: true, admin: false, ...patch });
 const rows = [
   { service: 'ollama', url: 'http://127.0.0.1:11434', group: 'gpu1', id: 'gemma', model: 'gemma4:e4b', label: 'Gemma 4' },
-  { service: 'ollama', url: 'http://127.0.0.1:11434', group: 'gpu1', id: 'qwen', model: 'qwen3:8b' },
+  { service: 'ollama', url: 'http://127.0.0.1:11434', group: 'gpu1', id: 'qwen', model: 'qwen3:8b', context_length: 8192 },
   { service: 'whisper', url: 'http://127.0.0.1:8604', group: 'gpu2', id: 'whisper' },
   { service: 'embedding', url: 'http://192.168.5.4:6900', group: 'gpu2', id: 'embed' },
   { service: 'anthropic', url: 'https://api.anthropic.com', group: 'cloud', id: 'claude', model: 'claude-sonnet-5', api_key: '' },
 ];
 const status = [
-  { id: 'gemma', service: 'ollama', reach: 'this_machine', liveness: 'up', latency_ms: 4, error: null, busy: false, loaded: true },
-  { id: 'qwen', service: 'ollama', reach: 'this_machine', liveness: 'up', latency_ms: 4, error: null, busy: false, loaded: false },
+  // What each LLM row's server said in the last round (model-facts-from-backend-2026-11-22.md).
+  { id: 'gemma', service: 'ollama', reach: 'this_machine', liveness: 'up', latency_ms: 4, error: null, busy: false, loaded: true, server: { context_length: 32768, images: true, thinking: 'toggle', tools: true } },
+  { id: 'qwen', service: 'ollama', reach: 'this_machine', liveness: 'up', latency_ms: 4, error: null, busy: false, loaded: false, server: { context_length: 32768, images: false, thinking: 'toggle', tools: true } },
   { id: 'whisper', service: 'whisper', reach: 'this_machine', liveness: 'down', latency_ms: null, error: 'error sending request for url (http://127.0.0.1:8604/health)', busy: null, loaded: null, problem: { code: 'refused', detail: 'error sending request for url (http://127.0.0.1:8604/health): connection refused' } },
   { id: 'embed', service: 'embedding', reach: 'other_node', liveness: 'up', latency_ms: 12, error: null, busy: false, loaded: true },
   { id: 'claude', service: 'anthropic', reach: 'hosted_api', liveness: 'up', latency_ms: 210, error: null, busy: null, loaded: null },
@@ -66,7 +67,7 @@ const server = createServer((request, response) => {
   if (path.startsWith('/admin/')) {
     response.setHeader('content-type', 'application/json');
     if (request.method === 'GET' && answers[path]) { response.end(JSON.stringify(answers[path])); return; }
-    if (request.method === 'POST' && path === '/admin/models/discover') { response.end(JSON.stringify({ service: 'ollama', models: [{ id: 'gemma4:e4b', loaded: true }, { id: 'llama3.2:1b', loaded: false }], router_mode: false })); return; }
+    if (request.method === 'POST' && path === '/admin/models/discover') { response.end(JSON.stringify({ service: 'openai', models: [{ id: 'gemma4-12b', loaded: false, context_length: 32768, images: true }, { id: 'bonsai-2-27b', loaded: true, context_length: 65536, images: true }, { id: 'jevk5-4b', loaded: false, context_length: 262144, images: false }], router_mode: true })); return; }
     if (request.method === 'PUT' && path === '/admin/endpoints') {
       let body = ''; request.on('data', (chunk) => { body += chunk; });
       request.on('end', () => { const next = JSON.parse(body).rows; answers['/admin/endpoints'] = { rows: next, status, checked_at: now }; response.end(JSON.stringify({ rows: next, status, imported: { rows: next.length, per_service: {} }, bundles_losing_rows: [] })); });
@@ -111,11 +112,16 @@ for (const [name, width, mobile] of [['desktop', 1440, false], ['mobile', 390, t
     await click(cdp, byText('モデルを追加', 'button'));
     await waitFor(cdp, `document.querySelector('.modal-sheet')`, 5000);
     await look('models-add');
+    // Step 2: the models the server lists, with the window and images its list says.
+    await evaluate(cdp, `(() => { const input = document.querySelector('.modal-sheet input[type="url"], .modal-sheet input[id$="url"]'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(input, 'http://192.168.5.4:8080'); input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await click(cdp, byText('次へ', 'button'));
+    await waitFor(cdp, `document.body.innerText.includes('コンテキスト 32,768')`, 5000);
+    await look('models-add-list');
     await evaluate(cdp, `document.querySelector('.modal-sheet [aria-label="閉じる"]').click()`);
     await sleep(300);
     // The tree (admin-tree-2026-11-22.md): a server, one of its models, a leaf server with a problem, the bundles.
     const pick = (text) => evaluate(cdp, `[...document.querySelectorAll('main nav button')].find((b) => b.textContent.includes(${JSON.stringify(text)})).click()`);
-    for (const [text, label] of [['127.0.0.1:11434', 'models-server'], ['Gemma 4', 'models-model'], ['127.0.0.1:8604', 'models-leaf'], ['バンドル', 'models-bundles']]) {
+    for (const [text, label] of [['127.0.0.1:11434', 'models-server'], ['Gemma 4', 'models-model'], ['qwen3:8b', 'models-model-written'], ['127.0.0.1:8604', 'models-leaf'], ['バンドル', 'models-bundles']]) {
       await pick(text);
       await waitFor(cdp, `document.querySelector('main #pane-title') || document.querySelector('main h3')`, 5000);
       await look(label);
