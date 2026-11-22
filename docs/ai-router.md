@@ -252,7 +252,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 | 欄 | 決まり |
 | --- | --- |
-| `context_length` (窓) | 表の値。無ければ: Ollama はモデルの窓を `AI_OLLAMA_NUM_CTX_MIN`〜`MAX` (既定 8192〜32768) に収めたもの (モデルが言わなければ上限。呼び出しが `num_ctx` に送るもの)。OpenAI 互換は一覧の `meta.n_ctx` (無ければ vLLM の `max_model_len`) → `/props` の `n_ctx` (0 は無視) → router mode の一覧の `status.args` (`--ctx-size ÷ --parallel`、`--kv-unified` なら割らない、学習時の長さで頭打ち)。一覧の `context_length` (学習時の長さ) は使わない。Anthropic はモデルの `max_input_tokens`。Strata はそれと一覧の `meta.n_ctx` |
+| `context_length` (窓) | 表の値。無ければ: Ollama はモデルの窓を `AI_OLLAMA_NUM_CTX_MIN`〜`MAX` (既定 8192〜32768) に収めたもの (モデルが言わなければ上限。呼び出しが `num_ctx` に送るもの)。OpenAI 互換は一覧の `meta.n_ctx` (無ければ vLLM の `max_model_len`) → `/props` の `n_ctx` (0 は無視) → router mode の一覧の `status.args` (`--ctx-size ÷ --parallel`、`--kv-unified` なら割らない、学習時の長さで頭打ち)。一覧の `context_length` (学習時の長さ) は使わない。Anthropic はモデルの `max_input_tokens`。Strata は一覧の `meta.n_ctx`、無ければ `max_input_tokens` |
 | `images` | 表の値。無ければサーバーの答え (Ollama の能力・一覧の `architecture.input_modalities` に `image`・llama-server の `modalities.vision`・Anthropic の `image_input`) |
 | `thinking` | 表の値、無ければサーバーの答え (Ollama の能力 `thinking`・llama-server の雛形が `enable_thinking` を取るか・Anthropic は `always`) |
 | `thinking_levels` | 表が出す深さのうち、モデルが考えて (`thinking` が `toggle` か `always`)、呼び出しが運べる (llama-server の雛形の切り替えは深さを運ばない) もの。このプロセスでサーバーが断った深さは除く |

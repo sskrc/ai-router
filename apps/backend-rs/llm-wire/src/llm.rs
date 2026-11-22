@@ -1132,11 +1132,14 @@ impl LlmClient {
             }
             Wire::OpenAi { http, endpoint } => {
                 // Neither the round nor a call loads the model to hear of it (`autoload=false`).
-                let props = catalog.props(http, endpoint, model, pull).await;
                 // The list says the window and the images of a model whether it is loaded or
                 // not: first (model-facts-from-backend-2026-11-22.md). A router's launch
                 // arguments come last, for a llama.cpp that says no window of a resting model.
-                let listed = catalog.listed(endpoint.base_url.clone(), oai::request(http, reqwest::Method::GET, endpoint, "models"), model).await;
+                // Both are asked side by side, within the round's time for a row.
+                let (props, listed) = tokio::join!(
+                    catalog.props(http, endpoint, model, pull),
+                    catalog.listed(endpoint.base_url.clone(), oai::request(http, reqwest::Method::GET, endpoint, "models"), model),
+                );
                 Ok(ModelFacts {
                     images: listed.images.or_else(|| props.as_ref().and_then(oai::props_supports_vision)),
                     context_length: listed.window.or_else(|| props.as_ref().and_then(oai::props_context_length)).or(listed.window_from_args),
@@ -1154,18 +1157,21 @@ impl LlmClient {
                 })
             }
             Wire::Anthropic { http, endpoint } => {
-                let info = catalog.anthropic_info(http, endpoint, model).await;
-                // Strata says its model's window and images in its list, in llama.cpp's
-                // names (`meta.n_ctx`, `architecture.input_modalities`).
-                let listed = if self.server.strata {
+                // Strata says its model's window and images in its list, in llama.cpp's names
+                // (`meta.n_ctx`, `architecture.input_modalities`): first, before what its models
+                // route says (model-facts-from-backend-2026-11-22.md). Anthropic's own API says
+                // them in its models route alone.
+                let listed = async {
+                    if !self.server.strata {
+                        return crate::model_list::ListedFacts::default();
+                    }
                     let request = ant::request(http, reqwest::Method::GET, endpoint, "models").query(&[("limit", "1000")]);
                     catalog.listed(format!("anthropic {}", endpoint.base_url), request, model).await
-                } else {
-                    crate::model_list::ListedFacts::default()
                 };
+                let (info, listed) = tokio::join!(catalog.anthropic_info(http, endpoint, model), listed);
                 Ok(ModelFacts {
-                    images: info.as_ref().and_then(ant::info_supports_images).or(listed.images),
-                    context_length: info.as_ref().and_then(ant::info_context_length).or(listed.window),
+                    images: listed.images.or_else(|| info.as_ref().and_then(ant::info_supports_images)),
+                    context_length: listed.window.or_else(|| info.as_ref().and_then(ant::info_context_length)),
                     // Today's models think by default; one that can stop is the admin's `toggle`.
                     // Strata's can all stop (`thinking: disabled`), and think at its `high` unasked.
                     thinking: ThinkingFacts { support: Some(if self.server.strata { ThinkingSupport::Toggle } else { ThinkingSupport::Always }), wire: None },
@@ -2254,7 +2260,9 @@ mod tests {
         assert_eq!(offered, Abilities { window: Some(8192), images: Some(false), thinking: Some(ThinkingSupport::Toggle), thinking_levels: Vec::new(), tools: Some(true) });
         let stated = client(json!({"service": "openai", "url": llama_url, "model": "q", "id": "stated", "context_length": 1000, "images": true})).abilities(&catalog).await.unwrap();
         assert_eq!((stated.window, stated.images), (Some(1000), Some(true)), "the row's word wins");
-        assert_eq!(*llama_asked.lock().unwrap(), ["GET /props", "GET /v1/models"], "a server with no list is still read by its `/props`");
+        let mut llama_asked = llama_asked.lock().unwrap().clone();
+        llama_asked.sort();
+        assert_eq!(llama_asked, ["GET /props", "GET /v1/models"], "a server with no list is still read by its `/props`");
 
         let info = json!({"id": "claude-x", "max_input_tokens": 200000, "capabilities": {"image_input": {"supported": true}}});
         let (anthropic, anthropic_asked) = noting(vec![("/v1/models/claude-x", info)]).await;
@@ -2267,12 +2275,20 @@ mod tests {
         let hosted = client(json!({"service": "openai", "url": "http://127.0.0.1:9/v1", "model": "gpt-x", "context_length": 4096}));
         assert_eq!(hosted.abilities(&catalog).await.unwrap(), Abilities { window: Some(4096), ..Abilities::default() }, "a server that says nothing");
 
-        // Strata says its model's window and images in its list, as llama.cpp names them (sskrc/ai-router#5).
+        // Strata says its model's window and images in its list, as llama.cpp names them, and that comes
+        // before what its models route says (sskrc/ai-router#5).
         let list = json!({"data": [{"id": "qwen3.8-flash-next-iq3_xxs", "type": "model", "meta": {"n_ctx": 32768}, "architecture": {"input_modalities": ["text", "image"]}}]});
-        let (strata, strata_asked) = noting(vec![("/v1/models", list)]).await;
+        let info = json!({"id": "qwen3.8-flash-next-iq3_xxs", "max_input_tokens": 262144, "capabilities": {"image_input": {"supported": false}}});
+        let (strata, strata_asked) = noting(vec![("/v1/models", list), ("/v1/models/qwen3.8-flash-next-iq3_xxs", info)]).await;
         let own = client(json!({"service": "strata", "url": strata, "model": "qwen3.8-flash-next-iq3_xxs"})).abilities(&catalog).await.unwrap();
         assert_eq!((own.window, own.images, own.thinking), (Some(32768), Some(true), Some(ThinkingSupport::Toggle)));
-        assert_eq!(*strata_asked.lock().unwrap(), ["GET /v1/models/qwen3.8-flash-next-iq3_xxs", "GET /v1/models"]);
+        let mut strata_asked = strata_asked.lock().unwrap().clone();
+        strata_asked.sort();
+        assert_eq!(strata_asked, ["GET /v1/models", "GET /v1/models/qwen3.8-flash-next-iq3_xxs"]);
+        // A Strata whose list says nothing of it: its models route.
+        let (bare, _) = noting(vec![("/v1/models", json!({"data": [{"id": "m"}]})), ("/v1/models/m", json!({"id": "m", "max_input_tokens": 8192}))]).await;
+        let bare = client(json!({"service": "strata", "url": bare, "model": "m"})).abilities(&catalog).await.unwrap();
+        assert_eq!(bare.window, Some(8192));
         let anthropic_list = anthropic_asked.lock().unwrap().iter().any(|asked| asked == "GET /v1/models");
         assert!(!anthropic_list, "Anthropic's own models route says it: its list is not read");
     }

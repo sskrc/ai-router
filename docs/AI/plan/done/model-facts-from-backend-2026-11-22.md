@@ -9,8 +9,8 @@
 | # | 判断 |
 | --- | --- |
 | F1 | **取る欄は Issue のとおり。独自の欄は作らない。** `GET {base}/models` の `data[]` の `meta.n_ctx` (窓)・`architecture.input_modalities` に `"image"` (画像)。vLLM の `max_model_len`、Anthropic の一覧の `max_input_tokens`・`capabilities.image_input` も同じ読み手 (`llm-wire` の `model_list`) で読む。`context_length` (llama.cpp では `n_ctx_train`) は窓にしない |
-| F2 | **OpenAI 互換の窓の順は Issue のとおり**: 一覧の `meta.n_ctx` (と `max_model_len`) → `/props` の `n_ctx` (0 は無視) → 一覧の `status.args` (`--ctx-size ÷ --parallel`)。起動引数の計算には、llama.cpp が実際にする 2 つ (`--kv-unified` なら割らない・`n_ctx_train` で頭打ち) を入れる (実測 8 件が読み込み後の `/props` と一致。調査の表)。画像は一覧 → `/props` の `modalities.vision` |
-| F3 | **Strata も一覧を読む**: `GET /v1/models/{id}` (今まで) の値の後に、一覧の `meta.n_ctx`・`input_modalities`。Strata の実物では確かめていない (ソースも実サーバーも手元に無い)。Issue の文面に合わせ、試験の作り物もその形 |
+| F2 | **OpenAI 互換の窓の順は Issue のとおり** (一覧と `/props` は並べて聞き、行ごとの 5 秒に収める): 一覧の `meta.n_ctx` (と `max_model_len`) → `/props` の `n_ctx` (0 は無視) → 一覧の `status.args` (`--ctx-size ÷ --parallel`)。起動引数の計算には、llama.cpp が実際にする 2 つ (`--kv-unified` なら割らない・`n_ctx_train` で頭打ち) を入れる (実測 8 件が読み込み後の `/props` と一致。調査の表)。画像は一覧 → `/props` の `modalities.vision` |
+| F3 | **Strata も一覧を読み、一覧を先にする** (Issue が Strata の窓を `meta.n_ctx` と言うため): 一覧の `meta.n_ctx`・`input_modalities`、無ければ `GET /v1/models/{id}` (今まで) の `max_input_tokens`・`image_input`。2 つは並べて聞く。Strata の実物では確かめていない (ソースも実サーバーも手元に無い)。Issue の文面に合わせ、試験の作り物もその形 |
 | F4 | **`/props?model=` は全部 `autoload=false`** (呼び出しの時も)。`RouterLoad` を消す。呼び出しは「断られた」を覚えない (巡回の「断られた」は 1 分覚える)。呼び出しが読み込んだモデルは次の呼び出しで読める。読み込まれていないモデルへの最初の呼び出しは、思考の切り替えが分からない (行の `thinking` を書けば決まる) |
 | F5 | **管理者が書いた値が常に先** (窓・画像・思考)。`ModelFacts` はサーバーの言葉だけにし (行の窓を混ぜない)、行を先にするのは `abilities_of` と呼び出しの窓 (`stated_window`) の 1 か所。今まで llama-server の `/props` が行より先だった窓と、サーバーが先だった画像は、行が先に変わる。保存済みの表で窓・画像を書いていた行は、その値が効くようになる |
 | F6 | **登録時の「初期値」は表に書き込まない。** 空の欄は「サーバーの値」で、画面はその値を欄に出して「サーバーから取得」と印を付ける。書いた欄は「手入力」で、横にサーバーの値と「サーバーの値に戻す」を出す。書き込むと、サーバーの設定が変わっても表の古い値が勝ち続け、どれが取った値かも分からなくなるため。Issue の「初期値として入る・編集できる・編集が先・出所が分かる」をこれで満たす |
@@ -30,3 +30,4 @@
 | 4 | 管理画面: 型・モデルの選択に窓と画像・モデルの欄にサーバーの値と出所・戻す・道具。試験・`e2e/layout.mjs` | ✅ |
 | 5 | 文書: `openai.md`・`strata.md` の「行の事実」・`reference.md`・`admin-api.md`・`ai-router.md` | ✅ |
 | 6 | `cargo test --workspace`・clippy・`pnpm lint`・`typecheck`・`test`・`build`・目視 | ✅ |
+| 7 | 見直し: Strata は一覧を先に (F3)・一覧と `/props` を並べて聞く・コンテキスト長の欄を空にすると戻ってしまうのを直す (入力中は打った文字を保つ。`e2e/layout.mjs` でブラウザで確かめる) | ✅ |

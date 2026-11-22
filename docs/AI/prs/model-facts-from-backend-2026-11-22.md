@@ -10,8 +10,8 @@
 
 - 新しい `model_list`: 一覧の 1 項目 (`data[]`) から窓 (`meta.n_ctx` → `max_model_len` → `max_input_tokens`)・起動引数の窓 (`status.args`。`--kv-unified`・`n_ctx_train` の頭打ち・後の引数が勝つ・短い名前)・画像 (`architecture.input_modalities` → `capabilities.image_input.supported`) を読む。`ListedModel` に `facts` を足し、OpenAI 互換と Anthropic (Strata) の一覧の読み手がこれを埋める。
 - `LlmClient::read_facts`
-  - OpenAI 互換: `GET {base}/models` を 1 分覚え (サーバーごと)、窓は 一覧 → `/props` → 起動引数、画像は 一覧 → `/props`。行の窓を混ぜない。
-  - Strata: `GET /v1/models/{id}` の値の後に、一覧 (`GET /v1/models?limit=1000`、1 分覚える) の値。Anthropic の公開 API は今までどおり `GET /v1/models/{id}` だけ。
+  - OpenAI 互換: `GET {base}/models` を 1 分覚え (サーバーごと)、窓は 一覧 → `/props` → 起動引数、画像は 一覧 → `/props`。一覧と `/props` は並べて聞く (`tokio::join!`。巡回の行ごとの 5 秒に収める)。行の窓を混ぜない。
+  - Strata: 一覧 (`GET /v1/models?limit=1000`、1 分覚える) の値を先に、無ければ `GET /v1/models/{id}` の値。2 つは並べて聞く。Anthropic の公開 API は今までどおり `GET /v1/models/{id}` だけ。
 - `/props?model=` は全部 `autoload=false`。`openai_compat::RouterLoad` を消した。`ModelCatalog::props` は、呼び出し (`call`) のときは「断られた」を覚えない (`remembered_answer`)。
 - 行が先: `abilities_of` の窓 (`stated_window`) と画像、呼び出しが使用量に使う窓。`LlmRow::same_facts_as` から窓を外した (サーバーの言葉に行の窓が入らなくなったため。窓を変えてもサーバーに聞き直さない)。
 
@@ -23,9 +23,9 @@
 ### 管理画面
 
 - モデルの追加 (手順 2): 各モデルに「コンテキスト 32,768」「画像入力」の札 (`ModelChecklist`)。
-- モデルのペイン (`LlmFields`): 空の欄にサーバーの値を出し、「サーバーから取得」の札。コンテキスト長はサーバーの値を欄の値として出し (編集すると行の値になる)、画像入力と Thinking の「自動」は「サーバーの値 (対応)」のように出す。書いた欄は「手入力」の札・サーバーの値・「サーバーの値に戻す」(欄を消す)。ツール呼び出しはサーバーの値を読むだけで出す。
+- モデルのペイン (`LlmFields`): 空の欄にサーバーの値を出し、「サーバーから取得」の札。コンテキスト長はサーバーの値を欄の値として出し (編集すると行の値になる。入力中は打った文字を保つので、空にしてから打ち直せる)、画像入力と Thinking の「自動」は「サーバーの値 (対応)」のように出す。書いた欄は「手入力」の札・サーバーの値・「サーバーの値に戻す」(欄を消す)。ツール呼び出しはサーバーの値を読むだけで出す。
 - 型: `ServerSaid`・`RowStatus.server`・`DiscoveredModel`。文言: `rowEditor.source.*`・`rowEditor.fields.tools`・`admin.servers.list.window`・`images`。`rowEditor.images.hint` を「指定するとサーバーの値より優先します。」に。
-- `e2e/layout.mjs`: 立て替えの答えにサーバーの値と、窓と画像つきの一覧。手順 2 (`models-add-list`) と、手入力の窓の行 (`models-model-written`) を撮る。
+- `e2e/layout.mjs`: 立て替えの答えにサーバーの値と、窓と画像つきの一覧。手順 2 (`models-add-list`) と、手入力の窓の行 (`models-model-written`) を撮る。コンテキスト長の欄を空にして 8192 と打つ操作をブラウザで行い、空のまま打てて「手入力」になることを確かめる (`models-model-typed`)。
 
 ### 文書
 
@@ -39,7 +39,8 @@
 ## 検証
 
 - `cargo test --workspace` (1047 件)・`cargo clippy --workspace --all-targets` (新しい警告なし。残る 2 つは前からのもの)。足した試験: `model_list` の 3 つ (実測の fixture 9 件・各サーバーの欄・起動引数)、`a_routers_models_are_heard_one_by_one_and_none_is_loaded` (一覧 → `/props` → 起動引数・全部 `autoload=false`・呼び出しは「断られた」を覚えない)、Strata の一覧、`a_discovery_says_the_window_and_images_the_list_says`、`the_admin_table_shows_what_each_server_said`。行が先になった既存の試験を直した。
-- `pnpm lint`・`typecheck`・`test` (184 件)・`build`。`node e2e/layout.mjs`: 全画面で横のはみ出しとエラー無し。手順 2・サーバーの値の欄・手入力の欄の絵を目で見た。
+- `pnpm lint`・`typecheck`・`test` (184 件)・`build`。`node e2e/layout.mjs`: 全画面で横のはみ出しとエラー無し、コンテキスト長の欄の操作 (デスクトップ幅と 390px)。手順 2・サーバーの値の欄・手入力の欄の絵を目で見た。
+- ai-chat (`~/Desktop/ai-chat`) は、変えた公開の型と関数 (`RouterLoad`・`llama_router_model_props`・`ListedModel`) を使っていない (grep で確かめた)。
 - `scripts/check-doc-links.py`: 壊れたリンク 0。
 
 ## していないこと・確かめていないこと

@@ -56,8 +56,8 @@ Strata は `GET {root}/v1/models` の `data[]` の各モデルに、llama.cpp �
 
 | 欄 | 読む順 (先に見つかったもの) |
 | --- | --- |
-| 窓 (`context_length`) | 行の値 → `GET {root}/v1/models/{model}` の `max_input_tokens` → 一覧の `meta.n_ctx` |
-| 画像 (`images`) | 行の値 → `GET {root}/v1/models/{model}` の `capabilities.image_input.supported` → 一覧の `architecture.input_modalities` に `"image"` |
+| 窓 (`context_length`) | 行の値 → 一覧の `meta.n_ctx` → `GET {root}/v1/models/{model}` の `max_input_tokens` |
+| 画像 (`images`) | 行の値 → 一覧の `architecture.input_modalities` に `"image"` → `GET {root}/v1/models/{model}` の `capabilities.image_input.supported` |
 | 思考 (`thinking`) | 行の値 → いつも `toggle` (Strata のモデルは `none` で切れる) |
 | 道具 (`tools`) | 分からない (Strata は言わない) |
 

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import SelectMenu from '../../../components/SelectMenu';
 import type { SelectMenuOption } from '../../../components/SelectMenu';
@@ -49,6 +49,9 @@ export const ModelFields: React.FC<RowEditorProps> = ({ row, kind, disabled, idP
     const saidWindow = server?.context_length ?? null;
     const saidTools = server?.tools ?? null;
     const yesNo = (value: boolean) => t(value ? 'rowEditor.images.on' : 'rowEditor.images.off');
+    // What is typed in the window while it has focus: emptied, it stays empty to type in (the row's value is
+    // dropped at once), and the server's value comes back only when the field is left.
+    const [typedWindow, setTypedWindow] = useState<string | null>(null);
 
     return (
         <>
@@ -83,9 +86,12 @@ export const ModelFields: React.FC<RowEditorProps> = ({ row, kind, disabled, idP
                     hint={<Source written={row.context_length !== undefined} said={saidWindow === null ? null : saidWindow.toLocaleString()} disabled={disabled} onReset={() => onPatch({}, ['context_length'])} />}>
                     {/* The server's window is the field's value while the row leaves it empty: editing it writes the row's. */}
                     <input id={id('ctx')} type="text" inputMode="numeric" className="ui-input" disabled={disabled}
-                        value={row.context_length ?? saidWindow ?? ''}
-                        placeholder={t('rowEditor.contextLength.unknown')}
+                        value={typedWindow ?? row.context_length ?? saidWindow ?? ''}
+                        placeholder={saidWindow === null ? t('rowEditor.contextLength.unknown') : saidWindow.toLocaleString()}
+                        onFocus={(e) => setTypedWindow(e.target.value)}
+                        onBlur={() => setTypedWindow(null)}
                         onChange={(e) => {
+                            setTypedWindow(e.target.value);
                             const tokens = Number.parseInt(e.target.value.replace(/[^0-9]/g, ''), 10);
                             const ok = Number.isFinite(tokens) && tokens > 0;
                             onPatch(ok ? { context_length: tokens } : {}, ok ? [] : ['context_length']);

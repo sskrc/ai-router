@@ -126,6 +126,26 @@ for (const [name, width, mobile] of [['desktop', 1440, false], ['mobile', 390, t
       await waitFor(cdp, `document.querySelector('main #pane-title') || document.querySelector('main h3')`, 5000);
       await look(label);
     }
+    // The window field (model-facts-from-backend-2026-11-22.md): it shows the server's 32768; emptied while it has
+    // focus it stays empty to type in, and what is typed is the row's, marked as typed by hand.
+    await pick('Gemma 4');
+    await sleep(200);
+    const windowField = await evaluate(cdp, `(async () => {
+      const input = document.querySelector('main input[id$="-ctx"]');
+      const set = (value) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })); };
+      const tick = () => new Promise((done) => setTimeout(done, 50));
+      const shown = input.value;
+      input.focus(); input.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); await tick();
+      set(''); await tick();
+      const emptied = document.querySelector('main input[id$="-ctx"]').value;
+      set('8192'); await tick();
+      input.blur(); input.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); await tick();
+      const typed = document.querySelector('main input[id$="-ctx"]').value;
+      return JSON.stringify({ shown, emptied, typed, byHand: document.querySelector('main').innerText.includes('手入力') });
+    })()`);
+    if (windowField !== JSON.stringify({ shown: '32768', emptied: '', typed: '8192', byHand: true })) failures.push(`window field: ${windowField}`);
+    console.log(`window field: ${windowField}`);
+    await look('models-model-typed');
     // An edit shows the save bar.
     await pick('Gemma 4');
     await sleep(200);
