@@ -83,6 +83,8 @@ const ModelTree: React.FC<{
                               return (
                                 <li key={model.id || model.index}>
                                   <div className={`${styles.row} ${styles.indent2} ${is(modelSelection) ? styles.selected : ''}`}>
+                                    {/* The chevron's column, as on a leaf server: each level steps in by the same width. */}
+                                    <span className={styles.spacer} />
                                     <button type="button" className={styles.pick} disabled={!model.id} aria-current={is(modelSelection) ? 'true' : undefined} onClick={() => onSelect(modelSelection)}>
                                       <Dot state={model.state} label={stateLabel(model.state)} />
                                       <span className="ui-text-ellipsis">{model.name}</span>

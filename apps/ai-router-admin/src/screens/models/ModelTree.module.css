@@ -31,12 +31,14 @@
   font-weight: var(--weight-medium);
 }
 
+/* Each level steps in by one width, and every row keeps the chevron's column (a leaf a spacer), so a child's
+   mark sits one step right of its parent's and its name right of the parent's name. */
 .indent1 {
   padding-left: 18px;
 }
 
 .indent2 {
-  padding-left: 40px;
+  padding-left: 36px;
 }
 
 .toggle,
@@ -160,7 +162,7 @@
 }
 
 .none.indent2 {
-  padding-left: 48px;
+  padding-left: calc(36px + 22px + var(--space-1) + var(--space-2));
 }
 
 .bundles {
