@@ -45,6 +45,6 @@
 
 ## していないこと・確かめていないこと
 
-- 実サーバー (Gemma-V100・Bonsai2-V100・Strata・SyncStrata) では動かしていない。Strata の一覧の形は Issue の文面だけが根拠。
+- 実サーバーでの確認は、このあと dev に入れて行った: [dev-deploy-model-facts-2026-11-22.md](dev-deploy-model-facts-2026-11-22.md) (Gemma・Bonsai・SyncStrata は Issue の値と同じ。Strata の 1 行は行の `model` の名前が一覧の id と違い、空)。
 - 道具 (`tools`) の欄を表に足すこと (F8)。
 - 読み込まれていないモデルの思考の切り替えを、読み込まずに知ること (llama-server に言う形が無い)。
