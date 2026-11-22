@@ -86,15 +86,3 @@
 .inlineButton {
   align-self: flex-start;
 }
-
-.rows {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.none {
-  margin: 0;
-  font-size: var(--text-2);
-  color: var(--text-muted);
-}

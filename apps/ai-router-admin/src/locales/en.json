@@ -718,7 +718,6 @@
       "models": {
         "title": "Models",
         "total": "Models registered: {{count}}",
-        "count": "{{count}} models",
         "fetchAgain": "Fetch the models again",
         "typeIn": "Type a name",
         "needUrl": "Enter a URL to fetch the models from the server.",
@@ -732,8 +731,7 @@
       "model": {
         "noName": "(no model name)",
         "inUse": "In use",
-        "unsaved": "The state shows after saving",
-        "remove": "Remove {{model}}"
+        "unsaved": "The state shows after saving"
       },
       "list": {
         "search": "Filter the models",
@@ -888,11 +886,7 @@
     },
     "models": {
       "title": "Models",
-      "lead": "What a caller can ask for by name. Adding, changing and removing are saved at once.",
       "add": "Add a model",
-      "empty": "There is no model yet. Enter the address of a server and add the models it runs.",
-      "open": "Open the details of {{name}}",
-      "where": "{{server}} · GPU {{gpu}}",
       "state": {
         "loaded": "Loaded",
         "standby": "Standby",
@@ -902,7 +896,6 @@
       "failureUnknown": "Not known",
       "failureNone": "None",
       "failureAt": "{{span}} ago ({{code}})",
-      "remove": "Remove {{name}}",
       "removed": "Removed \"{{name}}\".",
       "manyModels": "{{count}} models",
       "added": "Added {{count}} models. Their state shows in about 15 seconds.",
@@ -910,10 +903,6 @@
       "undo": "Undo",
       "undone": "Undone.",
       "bundlesLosing": "Some model sets are left short of members: {{bundles}}",
-      "detail": {
-        "title": "Details of {{name}}",
-        "save": "Save"
-      },
       "wizard": {
         "title": "Add a model",
         "steps": "Steps",
@@ -959,14 +948,51 @@
       "ok": "OK",
       "failed": "Failed ({{status}})",
       "foot": "Kept in AI-Router's memory only. A restart empties it (at most 1,000 calls)."
+    },
+    "tree": {
+      "label": "Backends",
+      "bundles": "Bundles",
+      "empty": "No backends.",
+      "select": "Select an item in the tree.",
+      "expand": "Expand {{name}}",
+      "collapse": "Collapse {{name}}",
+      "group": {
+        "level": "GPU group",
+        "summary": "{{servers}} servers · {{models}} models",
+        "add": "Add server",
+        "servers": "Servers",
+        "rename": "Rename",
+        "name": "Name",
+        "nameHint": "Sets group on every row in this group.",
+        "taken": "Another group has this name.",
+        "apply": "Rename"
+      },
+      "cols": {
+        "kind": "Kind",
+        "address": "Address",
+        "state": "State",
+        "models": "Models"
+      },
+      "server": {
+        "level": "Server",
+        "remove": "Delete server"
+      },
+      "model": {
+        "level": "Model",
+        "remove": "Delete model",
+        "lastFailure": "Last failure"
+      },
+      "save": {
+        "region": "Unsaved changes",
+        "changed": "Unsaved changes.",
+        "discard": "Discard",
+        "save": "Save"
+      }
     }
   },
   "rowEditor": {
     "row": {
-      "add": "Add a server",
-      "expand": "Show details",
-      "collapse": "Hide details",
-      "remove": "Remove this server"
+      "add": "Add a server"
     },
     "group": {
       "new": "New GPU name…",

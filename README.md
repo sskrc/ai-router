@@ -112,7 +112,7 @@ A1 で AI-Router からチャットの機能を外した版です (記録 [docs/
 
 ### v0.7.0 の変更 (v0.6.0 から)
 
-全二重の音声対話の版です (方針 [docs/AI/plan/open/dialogue-haru-2026-11-21.md](docs/AI/plan/open/dialogue-haru-2026-11-21.md)、記録は [docs/AI/prs/release-v0-7-0-2026-11-21.md](docs/AI/prs/release-v0-7-0-2026-11-21.md))。
+全二重の音声対話の版です (方針 [docs/AI/plan/done/dialogue-haru-2026-11-21.md](docs/AI/plan/done/dialogue-haru-2026-11-21.md)、記録は [docs/AI/prs/release-v0-7-0-2026-11-21.md](docs/AI/prs/release-v0-7-0-2026-11-21.md))。
 
 - `ai-contract`: `ServiceKind::Dialogue`・`Family::HaruServer` が増えた。**古い `ai-router-client` は新しい種類 `dialogue` を含む `capabilities` を読めないことがある。取り込む側を先に v0.7.0 に替えてから、AI-Router を入れ替える。**
 - AI-Router のサーバー: `GET /v1/dialogue` (WebSocket の中継)・haru-server の行・行の `max_session_seconds`・`GET /v1/engines` の `dialogue`・`app` の方針。

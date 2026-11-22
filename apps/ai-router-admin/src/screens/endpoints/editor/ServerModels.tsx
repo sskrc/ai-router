@@ -3,19 +3,17 @@ import { useTranslation } from 'react-i18next';
 import { Download, ListPlus, LoaderCircle, Plus, X } from 'lucide-react';
 import type { AdminApi } from '../../../api/client';
 import ModelChecklist, { DiscoverFailure, RouterModeNotice } from './ModelChecklist';
-import ModelRowCard from './ModelRowCard';
-import { applySelection, canUnloadRow, discoverRequestFor, modelItems, modelsOf } from './serverModel';
+import { applySelection, discoverRequestFor, modelItems, modelsOf } from './serverModel';
 import type { Server } from './serverModel';
 import { useDiscover } from './useDiscover';
 import type { BackendRow, AiServiceKind } from './kinds';
-import type { RowStatus } from '../../../api/types';
 import { randomUUID } from '../../../utils/randomId';
 import styles from './ServerModels.module.css';
 
 /**
- * The models of a chat server inside its card: a row for each model the table has, and the way to change which
- * models there are. "Fetch the models again" asks the server for its list and shows it as a checklist with the
- * models the table has already checked; checking a new one adds a row with the server's common fields, clearing
+ * Which models a chat server has (the models themselves are nodes of the models tree, admin-tree-2026-11-22.md).
+ * "Fetch the models again" asks the server for its list and shows it as a checklist with the models the table has
+ * already checked; checking a new one adds a row with the server's common fields, clearing
  * one takes its row out. Nothing is saved until the page's own Save: the checklist writes to the table the form
  * holds, and the table is saved as a whole.
  */
@@ -26,13 +24,9 @@ const ServerModels: React.FC<{
     rows: readonly BackendRow[];
     saved: readonly BackendRow[];
     kind: AiServiceKind | undefined;
-    statuses: ReadonlyMap<string, RowStatus>;
     disabled: boolean;
-    openModels: ReadonlySet<string>;
-    onToggleModel: (key: string) => void;
     onRows: (rows: BackendRow[]) => void;
-    onUnload: (row: BackendRow) => void;
-}> = ({ api, idPrefix, server, rows, saved, kind, statuses, disabled, openModels, onToggleModel, onRows, onUnload }) => {
+}> = ({ api, idPrefix, server, rows, saved, kind, disabled, onRows }) => {
     const { t } = useTranslation();
     const discover = useDiscover(api);
     const [panel, setPanel] = useState(false);
@@ -110,38 +104,6 @@ const ServerModels: React.FC<{
                     </div>
                 </div>
             )}
-
-            <div className={styles.rows}>
-                {server.indices.map((index, at) => {
-                    const row = rows[index];
-                    const key = row.id ?? `${row.service}|${row.model ?? ''}|${index}`;
-                    const status = row.id ? statuses.get(row.id) : undefined;
-                    const unloadWay = row.service === 'ollama' || (row.service === 'openai' && row.router_mode === true);
-                    return (
-                        <ModelRowCard
-                            key={key}
-                            idPrefix={`${idPrefix}-m${at}`}
-                            row={row}
-                            kind={kind}
-                            status={status}
-                            disabled={disabled}
-                            open={openModels.has(key)}
-                            onToggle={() => onToggleModel(key)}
-                            onRemove={() => onRows(rows.filter((_, i) => i !== index))}
-                            onPatch={(patch, drop = []) => onRows(rows.map((one, i) => {
-                                if (i !== index) return one;
-                                const merged: BackendRow = { ...one, ...patch };
-                                for (const field of drop) delete merged[field];
-                                return merged;
-                            }))}
-                            unloadWay={unloadWay}
-                            unloadReady={canUnloadRow(row, saved)}
-                            onUnload={() => onUnload(row)}
-                        />
-                    );
-                })}
-                {server.indices.length === 0 && <p className={styles.none}>{t('admin.servers.models.none')}</p>}
-            </div>
         </div>
     );
 };

@@ -105,7 +105,7 @@ for (const [name, width, mobile] of [['desktop', 1440, false], ['mobile', 390, t
       await waitFor(cdp, `document.querySelector('main h2')`, 8000);
       await look(tab);
     }
-    // The dialogs the screens open: add a model (step 1), the details of one, a new token.
+    // The dialogs the screens open: add a model (step 1), a new token; and the models tree's panes.
     await go('models');
     await waitFor(cdp, `document.querySelector('main h2')`, 8000);
     await click(cdp, byText('モデルを追加', 'button'));
@@ -113,13 +113,22 @@ for (const [name, width, mobile] of [['desktop', 1440, false], ['mobile', 390, t
     await look('models-add');
     await evaluate(cdp, `document.querySelector('.modal-sheet [aria-label="閉じる"]').click()`);
     await sleep(300);
-    await evaluate(cdp, `document.querySelector('main ul button[aria-label^="Gemma 4"]').click()`);
-    await waitFor(cdp, `document.querySelector('.modal-sheet')`, 5000);
-    await look('models-detail');
-    await evaluate(cdp, `document.querySelector('.modal-sheet [aria-label="閉じる"]').click()`);
+    // The tree (admin-tree-2026-11-22.md): a server, one of its models, a leaf server with a problem, the bundles.
+    const pick = (text) => evaluate(cdp, `[...document.querySelectorAll('main nav button')].find((b) => b.textContent.includes(${JSON.stringify(text)})).click()`);
+    for (const [text, label] of [['127.0.0.1:11434', 'models-server'], ['Gemma 4', 'models-model'], ['127.0.0.1:8604', 'models-leaf'], ['バンドル', 'models-bundles']]) {
+      await pick(text);
+      await waitFor(cdp, `document.querySelector('main #pane-title') || document.querySelector('main h3')`, 5000);
+      await look(label);
+    }
+    // An edit shows the save bar.
+    await pick('Gemma 4');
+    await sleep(200);
+    await evaluate(cdp, `(() => { const input = document.querySelector('main input[id$="-label"]'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(input, 'Gemma 4 (edited)'); input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await waitFor(cdp, `document.body.innerText.includes('未保存の変更があります')`, 5000);
+    await look('models-dirty');
     await go('tokens');
     await waitFor(cdp, `document.querySelector('main h2')`, 8000);
-    await click(cdp, byText('トークンを作る', 'button'));
+    await click(cdp, byText('トークンを作成', 'button'));
     await waitFor(cdp, `document.querySelector('.modal-sheet')`, 5000);
     await look('tokens-new');
     const errors = cdp.errors();

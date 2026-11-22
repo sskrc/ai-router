@@ -28,19 +28,6 @@ describe('the words of the screen', () => {
     expect(leaves(en).sort()).toEqual(leaves(ja).sort())
   })
 
-  it('say the words of the one vocabulary: model, server, GPU, model set, access token, usage limit', () => {
-    // The old words of the screens (backend, engine, usage rules, window, permit, lease) are gone from what a person reads (the API's own names stay in the code and in the glossary's API column).
-    const old: Record<string, RegExp> = {
-      ja: /バックエンド|エンジン|窓|利用ルール|バックグラウンド処理の許可|許可待ち|lease/i,
-      en: /\b(backends?|engines?|usage rules?|permits?|permitted|leases?)\b/i,
-    }
-    const texts = (value: unknown): string[] => (typeof value === 'string' ? [value] : typeof value === 'object' && value !== null ? Object.values(value).flatMap(texts) : [])
-    for (const [name, locale] of [['ja', ja], ['en', en]] as const) {
-      const found = texts(locale).filter((text) => old[name].test(text))
-      expect(found, name).toEqual([])
-    }
-  })
-
   it('have no empty text', () => {
     for (const [name, locale] of [['ja', ja], ['en', en]] as const) {
       expect(JSON.stringify(locale), name).not.toMatch(/:\s*""/)

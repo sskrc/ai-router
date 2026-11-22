@@ -1,42 +1,45 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import ServerCard from '../ServerCard';
-import { parseModelIds } from '../modelIds';
-import { SERVICE_KINDS, kindOf } from '../kinds';
-import type { BackendRow } from '../kinds';
-import { serversOf } from '../serverModel';
-import ModelRowCard from '../ModelRowCard';
+import ServerPane from '../ServerPane';
+import ModelPane from '../ModelPane';
+import { parseModelIds } from '../../../endpoints/editor/modelIds';
+import type { BackendRow } from '../../../endpoints/editor/kinds';
+import { serversOf } from '../../../endpoints/editor/serverModel';
 import type { AdminApi } from '../../../../api/client';
 import type { RowStatus } from '../../../../api/types';
 
-/** A server drawn open with every one of its models open too: the card of the kind of its first row. */
-const renderRows = (rows: BackendRow[], status?: RowStatus, saved: BackendRow[] = rows) => {
+// The per-kind field rules of the models tree's panes (admin-tree-2026-11-22.md), moved from the old server card.
+
+type ModelProps = Partial<React.ComponentProps<typeof ModelPane>>;
+
+/** One model's pane. */
+const drawModel = (row: BackendRow, props: ModelProps = {}) => renderToStaticMarkup(
+    <ModelPane row={row} status={undefined} disabled={false} unloadWay={false} unloadReady={false} failure={undefined} failuresKnown={false} now={0}
+        onPatch={() => undefined} onUnload={() => undefined} onRemove={() => undefined} onSelectServer={() => undefined} {...props} />,
+);
+
+/** A server's pane, and the pane of each of its models (a chat server's models are their own nodes). */
+const renderRows = (rows: BackendRow[], status?: RowStatus, saved: BackendRow[] = rows, keyNeeded = false) => {
     const server = serversOf(rows)[0];
-    return renderToStaticMarkup(
-        <ServerCard
+    const statuses = new Map(status ? [[status.id, status]] : []);
+    const pane = renderToStaticMarkup(
+        <ServerPane
             api={{} as AdminApi}
-            idPrefix="r"
             server={server}
             rows={rows}
             saved={saved}
-            kind={kindOf(SERVICE_KINDS, server.service)}
-            statuses={new Map(status ? [[status.id, status]] : [])}
+            statuses={statuses}
             disabled={false}
-            open
-            onToggle={() => undefined}
-            openModels={new Set(rows.flatMap((row) => (row.id ? [row.id] : [])))}
-            onToggleModel={() => undefined}
-            onRows={() => undefined}
-            onRemove={() => undefined}
-            onChangeKind={() => undefined}
-            onUnload={() => undefined}
-            notices={[]}
-            onUndo={() => undefined}
-            keyNeeded={false}
+            keyNeeded={keyNeeded}
             groups={[{ name: rows[0].group, members: [0] }]}
             describeGroup={() => ''}
+            onRows={() => undefined}
+            onRemove={() => undefined}
+            onSelectModel={() => undefined}
         />,
     );
+    const models = server.llm ? server.indices.map((index) => drawModel(rows[index], { status: rows[index].id ? statuses.get(rows[index].id!) : undefined })).join('') : '';
+    return pane + models;
 };
 const render = (row: BackendRow, status?: RowStatus) => renderRows([row], status);
 
@@ -44,7 +47,7 @@ const status = (patch: Partial<RowStatus>): RowStatus => ({
     id: 'a', service: 'ollama', reach: 'this_machine', liveness: 'up', latency_ms: null, error: null, busy: null, loaded: true, ...patch,
 });
 
-describe('BackendRowCard', () => {
+describe('the fields of each kind', () => {
     it('shows no temperature on anthropic', () => {
         const anthropic = render({ service: 'anthropic', url: 'https://api.anthropic.com', group: 'cloud', model: 'c', id: 'b' });
         expect(anthropic).not.toContain('rowEditor.fields.temperature');
@@ -173,12 +176,9 @@ describe('BackendRowCard', () => {
 });
 
 // The unload button is drawn on a row the router can let a model go from, and works once the router holds the row as drawn.
-describe('ModelRowCard', () => {
+describe('ModelPane', () => {
     const row: BackendRow = { service: 'openai', url: 'http://192.168.1.20:8080/v1', group: 'remote1', id: 'm', model: 'qwen3-8b', router_mode: true };
-    const draw = (patch: Partial<BackendRow>, props: { unloadWay: boolean; unloadReady: boolean }, status?: RowStatus) => renderToStaticMarkup(
-        <ModelRowCard idPrefix="m" row={{ ...row, ...patch }} kind={kindOf(SERVICE_KINDS, 'openai')} status={status} disabled={false} open={false}
-            onToggle={() => undefined} onRemove={() => undefined} onPatch={() => undefined} onUnload={() => undefined} {...props} />,
-    );
+    const draw = (patch: Partial<BackendRow>, props: { unloadWay: boolean; unloadReady: boolean }, status?: RowStatus) => drawModel({ ...row, ...patch }, { ...props, status });
 
     it('draws the unload button where there is a way, enabled only when the router holds the row', () => {
         expect(draw({}, { unloadWay: false, unloadReady: false })).not.toContain('admin.servers.unload.button');
@@ -188,19 +188,22 @@ describe('ModelRowCard', () => {
         expect(draw({}, { unloadWay: true, unloadReady: true })).not.toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*admin\.servers\.unload\.button/);
     });
 
-    it('says a model is in use and on the GPU from the row\'s own state, and a new row has none yet', () => {
+    it('says a model is in use and loaded from the row\'s own state, and a new row has none yet', () => {
         const html = draw({}, { unloadWay: true, unloadReady: true }, status({ id: 'm', service: 'openai', busy: true, loaded: true }));
         expect(html).toContain('admin.servers.model.inUse');
         expect(html).toContain('rowEditor.status.loaded');
         expect(draw({}, { unloadWay: true, unloadReady: false })).toContain('admin.servers.model.unsaved');
     });
 
+    it('says the latest failure, none, or that it is not known', () => {
+        expect(drawModel(row)).toContain('admin.models.failureUnknown');
+        expect(drawModel(row, { failuresKnown: true })).toContain('admin.models.failureNone');
+        expect(drawModel(row, { failuresKnown: true, now: 120_000, failure: { at: 0, token_name: null, route: '/v1/chat/completions', row_id: 'm', model: null, status: 502, took_ms: 1, waited_ms: null, error: { code: 'upstream_error', message: 'x' } } })).toContain('admin.models.failureAt');
+    });
+
     // R1 added three ways of sending how deeply a model thinks; each is chosen from the model's own fields and explained there.
     it('explains the way of sending thinking that the row has chosen, and offers the depth where the way carries one', () => {
-        const open = (patch: Partial<BackendRow>) => renderToStaticMarkup(
-            <ModelRowCard idPrefix="m" row={{ ...row, thinking: 'toggle', ...patch }} kind={kindOf(SERVICE_KINDS, 'openai')} status={undefined} disabled={false} open
-                onToggle={() => undefined} onRemove={() => undefined} onPatch={() => undefined} onUnload={() => undefined} unloadWay unloadReady />,
-        );
+        const open = (patch: Partial<BackendRow>) => drawModel({ ...row, thinking: 'toggle', ...patch }, { unloadWay: true, unloadReady: true });
         expect(open({})).toContain('rowEditor.thinkingWire.hint.openai');
         for (const wire of ['chat_template_effort', 'reasoning_budget'] as const) {
             const html = open({ thinking_wire: wire });
@@ -208,48 +211,42 @@ describe('ModelRowCard', () => {
             expect(html).toContain('rowEditor.fields.thinkingLevel');
         }
         expect(open({ thinking_wire: 'chat_template_kwargs' })).not.toContain('rowEditor.fields.thinkingLevel"');
-        const anthropic = renderToStaticMarkup(
-            <ModelRowCard idPrefix="m" row={{ service: 'anthropic', url: 'https://api.anthropic.com', group: 'cloud', id: 'a', model: 'c', thinking: 'toggle', thinking_wire: 'budget_tokens' }}
-                kind={kindOf(SERVICE_KINDS, 'anthropic')} status={undefined} disabled={false} open
-                onToggle={() => undefined} onRemove={() => undefined} onPatch={() => undefined} onUnload={() => undefined} unloadWay={false} unloadReady={false} />,
-        );
+        const anthropic = drawModel({ service: 'anthropic', url: 'https://api.anthropic.com', group: 'cloud', id: 'a', model: 'c', thinking: 'toggle', thinking_wire: 'budget_tokens' });
         expect(anthropic).toContain('rowEditor.thinkingWire.budget_tokens');
     });
 });
 
-// A server is one card: its state is of the address, a chat server lists its models in it, any other kind has none.
-describe('ServerCard', () => {
+// A server's pane: its state is of the address, a chat server lists its models, any other kind is a leaf with its own fields.
+describe('ServerPane', () => {
     const models: BackendRow[] = [
         { service: 'openai', url: 'http://192.168.1.20:8080/v1', group: 'remote1', id: 'a', model: 'qwen3-8b', router_mode: true },
         { service: 'openai', url: 'http://192.168.1.20:8080/v1', group: 'remote1', id: 'b', model: 'gemma-4', router_mode: true },
     ];
+    const pane = (rows: BackendRow[], status?: RowStatus, saved: BackendRow[] = rows, keyNeeded = false) => renderToStaticMarkup(
+        <ServerPane api={{} as AdminApi} server={serversOf(rows)[0]} rows={rows} saved={saved} statuses={new Map(status ? [[status.id, status]] : [])} disabled={false}
+            keyNeeded={keyNeeded} groups={[]} describeGroup={() => ''} onRows={() => undefined} onRemove={() => undefined} onSelectModel={() => undefined} />,
+    );
 
-    it('draws the models of a chat server inside its one card, with the server\'s common fields once', () => {
-        const html = renderRows(models, status({ id: 'a', service: 'openai', reach: 'other_node', latency_ms: 40, loaded: true }));
-        expect(html.match(/aria-labelledby="r-name"/g)).toHaveLength(1);
+    it('lists the models of a chat server and has the server\'s common fields once', () => {
+        const html = pane(models, status({ id: 'a', service: 'openai', reach: 'other_node', latency_ms: 40, loaded: true }));
         expect(html).toContain('admin.servers.models.fetchAgain');
         expect(html).toContain('qwen3-8b');
         expect(html).toContain('gemma-4');
-        expect(html.match(/id="r-url"/g)).toHaveLength(1);
+        expect(html.match(/id="server-a-url"/g)).toHaveLength(1);
         expect(html.match(/rowEditor\.fields\.routerMode/g)).toHaveLength(1);
+        expect(html).not.toContain('rowEditor.fields.temperature');
         expect(html).toContain('40 ms');
         expect(html).toContain('admin.kinds.places.other_node.label');
     });
 
-    it('draws a server of any other kind with no models', () => {
-        const html = render({ service: 'whisper', url: 'http://127.0.0.1:8604', group: 'gpu1', id: 'w' });
+    it('draws a server of any other kind with no model list', () => {
+        const html = pane([{ service: 'whisper', url: 'http://127.0.0.1:8604', group: 'gpu1', id: 'w' }]);
         expect(html).not.toContain('admin.servers.models.fetchAgain');
         expect(html).not.toContain('admin.servers.models.title');
     });
 
     it('says the key has to be typed again when the router would not keep it', () => {
-        const server = serversOf(models)[0];
-        const html = renderToStaticMarkup(
-            <ServerCard api={{} as AdminApi} idPrefix="r" server={server} rows={models.map((row) => ({ ...row, api_key: '' }))} saved={[]} kind={kindOf(SERVICE_KINDS, 'openai')}
-                statuses={new Map()} disabled={false} open openModels={new Set()} onToggleModel={() => undefined} onRows={() => undefined} onRemove={() => undefined}
-                onChangeKind={() => undefined} onUnload={() => undefined} notices={[]} onUndo={() => undefined} keyNeeded groups={[]} describeGroup={() => ''}
-                onToggle={() => undefined} />,
-        );
+        const html = pane(models.map((row) => ({ ...row, api_key: '' })), undefined, [], true);
         expect(html).toContain('admin.servers.keyNeeded');
         expect(html).toContain('admin.servers.keyNeededPlaceholder');
     });

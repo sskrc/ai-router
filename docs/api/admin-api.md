@@ -1,6 +1,6 @@
 # AI-Router 管理 API (`/admin/*`)
 
-運用者と管理画面が使う API です。トークンの作成と取り消し、エンドポイントの表 (行)、モデルのまとめ名 (束)、GPU の使われ方の読み取りを扱います。呼び手のアプリ・エージェントは使いません。
+運用者と管理画面が使う API です。トークンの作成と取り消し、エンドポイントの表 (行)、束 (画面ではバンドル)、GPU の使われ方の読み取りを扱います。呼び手のアプリ・エージェントは使いません。
 
 読む人: 運用者・管理画面を作る人・管理を自動化するエージェント。呼び手向けの API は [reference.md](reference.md)、語は [glossary.md](glossary.md)。
 
@@ -58,7 +58,7 @@ curl -sS -X POST $AI_ROUTER_URL/admin/tokens -H "Authorization: Bearer $AI_ROUTE
 - `reach` は URL から決まります: `this_machine` (ループバック)・`other_node` (私的なアドレス・ローカルの名前)・`hosted_api` (公開アドレス)。`liveness` は `up`・`down`・`unknown`。`error` は、鍵のある行では `": "` より前だけ (`HTTP 401 Unauthorized`)。
 - `tts-wrapper`・`triposr`・`hyperflow` の行は、URL が私的なアドレスでなければ設定の検査が `needs_private_address` で断ります。鍵は `X-API-Key` で、その行の URL にだけ送ります ([ai-router.md の「別の機械のエンジン」](../ai-router.md#別の機械のエンジン-tts-wrappertriposrhyperflow))。
 
-## 4. 束 (モデルのまとめ名) (実装済み)
+## 4. 束 (バンドル) (実装済み)
 
 | 道 | 中身 |
 | --- | --- |
@@ -89,9 +89,9 @@ curl -sS -X POST $AI_ROUTER_URL/admin/tokens -H "Authorization: Bearer $AI_ROUTE
 - `demands`: 窓を待っている需要とその得点。
 - 管理画面は 3 秒ごとにこれを読みます。呼び手のアプリは使いません。
 
-## 5.1 いまの様子を読む: `GET /admin/activity`・`GET /admin/gpus`
+## 5.1 最近の要求と GPU を読む: `GET /admin/activity`・`GET /admin/gpus`
 
-どちらも管理トークンで読みます (管理画面の「記録」と「いまの様子」が使います)。
+どちらも管理トークンで読みます (管理画面の「ログ」と「状態」が使います)。
 
 ```
 GET /admin/activity?limit=<n≤500>&failed=<bool>&row_id=<行の id>&token=<トークンの名前>

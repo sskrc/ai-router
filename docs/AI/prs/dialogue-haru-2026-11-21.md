@@ -1,6 +1,6 @@
 # 全二重の音声対話 (`GET /v1/dialogue`・`haru-server`) の AI-Router の分
 
-方針と進みは [dialogue-haru-2026-11-21.md](../plan/open/dialogue-haru-2026-11-21.md)。2026-11-21。バックエンドの実装は `sskrc/haru-server`、RAG-System の側は `voice-call-dialogue-2026-11-21.md`。版は上げていない・Release は切っていない・`ai-router-dev` には触っていない。
+方針と進みは [dialogue-haru-2026-11-21.md](../plan/done/dialogue-haru-2026-11-21.md)。2026-11-21。バックエンドの実装は `sskrc/haru-server`、RAG-System の側は `voice-call-dialogue-2026-11-21.md`。版は上げていない・Release は切っていない・`ai-router-dev` には触っていない。
 
 ## 変えたもの
 

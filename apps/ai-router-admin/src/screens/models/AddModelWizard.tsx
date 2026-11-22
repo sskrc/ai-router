@@ -34,9 +34,11 @@ const AddModelWizard: React.FC<{
   rows: readonly AiEndpoint[]
   /** The kind the docs' "add this kind" asked for. */
   initialKind?: string
+  /** The GPU group the tree's "add to this group" asked for. */
+  initialGroup?: string
   onAdd: (added: AiEndpoint[]) => Promise<AdminApiError | undefined>
   onClose: () => void
-}> = ({ api, rows, initialKind, onAdd, onClose }) => {
+}> = ({ api, rows, initialKind, initialGroup, onAdd, onClose }) => {
   const { t } = useTranslation()
   const discover = useDiscover(api)
   const [step, setStep] = useState<Step>('address')
@@ -46,7 +48,7 @@ const AddModelWizard: React.FC<{
   const [service, setService] = useState<string>()
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const [typed, setTyped] = useState<string[]>([])
-  const [pickedGroup, setPickedGroup] = useState<string>()
+  const [pickedGroup, setPickedGroup] = useState<string | undefined>(initialGroup)
   const [error, setError] = useState<AdminApiError>()
   const [busy, setBusy] = useState(false)
 
