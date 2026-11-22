@@ -74,6 +74,26 @@
       "revokeBody": "次のリクエストから使えなくなります。元に戻せません。",
       "revokeConfirm": "取り消す",
       "empty": "トークンはありません。",
+      "columns": {
+        "name": "名前",
+        "kind": "用途",
+        "state": "状態",
+        "models": "モデル",
+        "maxClass": "優先度の上限",
+        "external": "外部サービス",
+        "admin": "管理",
+        "lastUsed": "最終使用",
+        "created": "作成",
+        "actions": "操作"
+      },
+      "cell": {
+        "all": "すべて",
+        "count": "{{count}} 件",
+        "yes": "可",
+        "no": "—",
+        "revoked": "取り消し済み",
+        "unknown": "不明"
+      },
       "secretTitle": "{{name}} のトークン",
       "secretOnce": "トークンはこの 1 回だけ表示します。AI-Router はハッシュしか保存しないため、閉じると再表示できません。",
       "secretField": "新しいトークン",
@@ -483,6 +503,7 @@
       "refreshing": "更新中…",
       "every": "{{seconds}} 秒ごとに自動更新",
       "results": "結果",
+      "selectShown": "表示中の行をすべて選択",
       "noRows": "測定対象のサーバーがありません。「サーバー」で追加してください。",
       "noMatch": "条件に合う行がありません。",
       "footnote": "URL やモデルを変えた行は「未測定」に戻ります。所要時間はキュー待ち・ロード・ウォームアップを含む全体の時間です。",
@@ -535,6 +556,8 @@
       "columns": {
         "pick": "選択",
         "model": "モデル",
+        "kind": "種類",
+        "server": "サーバー",
         "grade": "グレード",
         "result": "結果",
         "took": "所要時間",

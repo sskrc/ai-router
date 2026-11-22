@@ -59,36 +59,9 @@
   gap: var(--space-5);
 }
 
-.resultsHead {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-3) var(--space-5);
-}
-
-.heading {
-  margin: 0;
-  margin-right: var(--space-4);
-  font-size: var(--text-5);
-  font-weight: var(--weight-semibold);
-}
-
-.reload {
-  margin-left: auto;
-}
-
 .every {
   font-size: var(--text-2);
   color: var(--text-muted);
-}
-
-.tally {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3) var(--space-4);
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 
 .controls {
@@ -110,12 +83,6 @@
   align-self: flex-end;
 }
 
-.servers {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-}
-
 .empty {
   margin: 0;
   padding: var(--space-8);
@@ -129,4 +96,8 @@
   font-size: var(--text-2);
   color: var(--text-muted);
   line-height: var(--leading-normal);
+}
+
+.guideToggle {
+  margin-left: auto;
 }

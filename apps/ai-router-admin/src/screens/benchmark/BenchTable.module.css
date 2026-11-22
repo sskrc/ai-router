@@ -1,0 +1,130 @@
+/* The benchmark as one table (admin-tables-tokens-benchmark-2026-11-22.md B2): a model a line; a narrow window
+   scrolls it sideways rather than breaking it into cards. */
+.wrap {
+  min-width: 0;
+  padding: 0;
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-3);
+}
+
+.table th,
+.table td {
+  padding: var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--border-hairline);
+  text-align: left;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.table thead th {
+  color: var(--text-muted);
+  font-size: var(--text-2);
+  font-weight: var(--weight-medium);
+}
+
+.table tbody th {
+  font-weight: var(--weight-normal);
+}
+
+.table tbody tr:last-child th,
+.table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.table tbody tr:hover {
+  background: var(--surface-hover);
+}
+
+.pick {
+  width: 1%;
+  padding-right: 0;
+}
+
+.pick input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent-primary);
+}
+
+.model {
+  max-width: 260px;
+}
+
+.name,
+.sub {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.name {
+  font-weight: var(--weight-semibold);
+}
+
+.sub {
+  font-size: var(--text-2);
+  color: var(--text-muted);
+}
+
+.kind {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-2);
+  color: var(--text-secondary);
+}
+
+.result {
+  white-space: nowrap;
+}
+
+.value {
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.metricName {
+  font-size: var(--text-2);
+  color: var(--text-muted);
+}
+
+.failed {
+  color: var(--danger);
+  font-weight: var(--weight-medium);
+}
+
+.rowFailed {
+  background: var(--danger-soft);
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.quiet {
+  color: var(--text-muted);
+}
+
+.action {
+  width: 1%;
+  text-align: right;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

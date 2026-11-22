@@ -39,15 +39,6 @@ export interface BenchRow {
   measuring: boolean
 }
 
-/** A server: the rows of one kind at one address, each a model. */
-export interface BenchServer {
-  key: string
-  service: string
-  category: CategoryKey
-  url: string
-  reach: Reach
-  rows: BenchRow[]
-}
 
 /** The address as one string whatever its trailing slashes (what the router signs a result by). */
 export const normalUrl = (url: string): string => url.trim().replace(/\/+$/, '')
@@ -105,18 +96,6 @@ export const benchRowsOf = (
   })
 }
 
-/** The rows grouped by server (kind and address), in the order their first row appears in the table. */
-export const serversOf = (rows: readonly BenchRow[]): BenchServer[] => {
-  const servers: BenchServer[] = []
-  for (const row of rows) {
-    const key = `${row.service}|${normalUrl(row.url)}`
-    const home = servers.find((server) => server.key === key)
-    if (home) home.rows.push(row)
-    else servers.push({ key, service: row.service, category: row.category, url: row.url, reach: row.reach, rows: [row] })
-  }
-  return servers
-}
-
 /**
  * The rows a run measures when nothing is named: the ones that are not a public service and not heavy. The router
  * decides for itself when no ids are sent; these are the ones the screen names, a subset of its choice (a row the
@@ -150,28 +129,22 @@ export const prune = (selected: ReadonlySet<string>, rows: readonly BenchRow[]):
 }
 
 export type CategoryFilter = CategoryKey | 'all'
-export type GradeFilter = BenchGrade | 'none' | 'all'
 /** Which rows to show by how they stand: all, only the ones that failed, only the ones not yet measured. */
 export type ShowFilter = 'all' | 'failed' | 'unmeasured'
 
 export interface Filter {
   category: CategoryFilter
-  grade: GradeFilter
   show: ShowFilter
 }
 
-export const NO_FILTER: Filter = { category: 'all', grade: 'all', show: 'all' }
+export const NO_FILTER: Filter = { category: 'all', show: 'all' }
 
-export const isFiltering = (filter: Filter): boolean => filter.category !== 'all' || filter.grade !== 'all' || filter.show !== 'all'
+export const isFiltering = (filter: Filter): boolean => filter.category !== 'all' || filter.show !== 'all'
 
 const matches = (row: BenchRow, filter: Filter): boolean => {
   if (filter.category !== 'all' && row.category !== filter.category) return false
   if (filter.show === 'failed' && row.state !== 'failed') return false
-  if (filter.show === 'unmeasured' && row.state !== 'unmeasured') return false
-  if (filter.grade === 'all') return true
-  if (row.state !== 'ok') return false
-  const grade = row.result?.grade
-  return filter.grade === 'none' ? grade === undefined : grade === filter.grade
+  return !(filter.show === 'unmeasured' && row.state !== 'unmeasured')
 }
 
 export type Order = 'table' | 'problems' | 'fastest' | 'recent'
@@ -201,22 +174,13 @@ const rankOf = (row: BenchRow, order: Order): number => {
 }
 
 /**
- * The servers that still have a row after the filter, with those rows in the order asked. In every order but the
- * table's, a server stands where its first row of the order stands, and ties keep the table's order.
+ * The rows that pass the filter, in the order asked, as one table (admin-tables-tokens-benchmark-2026-11-22.md B2):
+ * ties keep the table's order.
  */
-export const arrange = (servers: readonly BenchServer[], filter: Filter, order: Order): BenchServer[] => {
-  const kept = servers
-    .map((server) => ({ ...server, rows: server.rows.filter((row) => matches(row, filter)) }))
-    .filter((server) => server.rows.length > 0)
+export const arrangeRows = (rows: readonly BenchRow[], filter: Filter, order: Order): BenchRow[] => {
+  const kept = rows.filter((row) => matches(row, filter))
   if (order === 'table') return kept
-  const sorted = kept.map((server) => ({
-    ...server,
-    rows: server.rows.map((row, index) => ({ row, index })).sort((a, b) => rankOf(a.row, order) - rankOf(b.row, order) || a.index - b.index).map(({ row }) => row),
-  }))
-  return sorted
-    .map((server, index) => ({ server, index }))
-    .sort((a, b) => rankOf(a.server.rows[0], order) - rankOf(b.server.rows[0], order) || a.index - b.index)
-    .map(({ server }) => server)
+  return kept.map((row, index) => ({ row, index })).sort((a, b) => rankOf(a.row, order) - rankOf(b.row, order) || a.index - b.index).map(({ row }) => row)
 }
 
 /** The purposes the rows are in, in the order of the headings, for the filter's choices. */
@@ -224,36 +188,6 @@ export const categoriesOf = (rows: readonly BenchRow[]): CategoryKey[] => {
   const present = new Set(rows.map((row) => row.category))
   return [...CATEGORY_IDS, OTHER_CATEGORY].filter((category) => present.has(category as CategoryKey)) as CategoryKey[]
 }
-
-export interface Tally {
-  total: number
-  /** Measured, by step. */
-  grades: Record<BenchGrade, number>
-  /** Measured with a number the kind has no steps for (speech, separation, generation). */
-  ungraded: number
-  failed: number
-  skipped: number
-  unmeasured: number
-  /** The latest time any row was measured (seconds), or null when none was. */
-  lastAt: number | null
-}
-
-export const tallyOf = (rows: readonly BenchRow[]): Tally => {
-  const tally: Tally = { total: rows.length, grades: { A: 0, B: 0, C: 0, D: 0 }, ungraded: 0, failed: 0, skipped: 0, unmeasured: 0, lastAt: null }
-  for (const row of rows) {
-    if (row.state === 'unmeasured') tally.unmeasured += 1
-    else if (row.state === 'failed') tally.failed += 1
-    else if (row.state === 'skipped') tally.skipped += 1
-    else if (row.result?.grade) tally.grades[row.result.grade] += 1
-    else tally.ungraded += 1
-    const at = row.result?.measured_at
-    if (at !== undefined && (tally.lastAt === null || at > tally.lastAt)) tally.lastAt = at
-  }
-  return tally
-}
-
-/** The measured rows of the slowest step. */
-export const slowRows = (rows: readonly BenchRow[]): BenchRow[] => rows.filter((row) => row.state === 'ok' && row.result?.grade === 'D')
 
 /** The row a progress names, for "now measuring". */
 export const measuringRow = (rows: readonly BenchRow[], progress: BenchProgress | undefined): BenchRow | undefined =>

@@ -16,10 +16,11 @@ import styles from './TokensScreen.module.css'
 type Open = { kind: 'new' } | { kind: 'edit'; token: TokenRow } | { kind: 'revoke'; token: TokenRow } | { kind: 'secret'; made: MadeToken }
 
 /**
- * The tokens: who may call the router and with what permissions. A token is made
- * here with its policy and shown once; its policy can be changed while it is
- * live, and it can be revoked at once. A revoked token stays in the list, with
- * when it was revoked.
+ * The tokens: who may call the router and with what permissions, as one table
+ * (admin-tables-tokens-benchmark-2026-11-22.md B1): a token a line, a column a
+ * permission. A token is made here with its policy and shown once; its policy
+ * can be changed while it is live, and it can be revoked at once. A revoked
+ * token stays in the table, faded, with when it was revoked as its title.
  */
 const TokensScreen: React.FC = () => {
   const { t, i18n } = useTranslation()
@@ -72,47 +73,71 @@ const TokensScreen: React.FC = () => {
       {!data && !error && <p className="ui-loading-note">{t('admin.common.loading')}</p>}
 
       {data && (
-        <ul className={`panel ${styles.list}`}>
-          {tokens.map((token) => {
-            const revoked = token.revoked_at !== null
-            return (
-              <li key={token.id} className={`${styles.row} ${revoked ? styles.revoked : ''}`}>
-                <div className={styles.who}>
-                  <span className={`ui-text-ellipsis ${styles.name}`}>{token.name}</span>
-                  <span className={styles.meta}>
-                    <code>{token.id}</code> · {t('admin.tokens.created', { when: whenText(token.created_at, i18n.language) })}
-                  </span>
-                </div>
-                <div className={styles.what}>
-                  <span className={`${styles.state} ${revoked ? styles.stateRevoked : styles.stateLive}`}>
-                    {revoked ? t('admin.tokens.revokedAt', { when: whenText(token.revoked_at, i18n.language) }) : t('admin.tokens.live')}
-                  </span>
-                  <span className={styles.chip}>{t(`admin.tokens.kinds.${kindOfPolicy(token.policy)}`)}</span>
-                  {token.policy.admin && (
-                    <span className={`${styles.chip} ${styles.chipWarn}`}><ShieldAlert size={12} aria-hidden="true" /> {t('admin.tokens.adminChip')}</span>
-                  )}
-                  {token.policy.external_providers && <span className={`${styles.chip} ${styles.chipWarn}`}>{t('admin.tokens.externalChip')}</span>}
-                  <span className={styles.chip}>{token.policy.models.includes('*') ? t('admin.tokens.modelsAll') : t('admin.tokens.modelsSome', { count: token.policy.models.length })}</span>
-                  <span className={styles.chip}>{t('admin.tokens.classChip', { class: t(`admin.policy.classes.${token.policy.max_class}.label`) })}</span>
-                  <span className={styles.lastUsed}>
-                    {token.last_used_at === undefined ? t('admin.tokens.lastUsedUnknown') : token.last_used_at === null ? t('admin.tokens.neverUsed') : t('admin.tokens.lastUsed', { when: whenText(token.last_used_at, i18n.language) })}
-                  </span>
-                </div>
-                {!revoked && (
-                  <div className={styles.rowActions}>
-                    <button type="button" className="ui-icon-button" aria-label={t('admin.tokens.edit', { name: token.name })} title={t('admin.tokens.edit', { name: token.name })} onClick={() => setOpen({ kind: 'edit', token })}>
-                      <Pencil size={16} aria-hidden="true" />
-                    </button>
-                    <button type="button" className="ui-icon-button ui-icon-button--danger" aria-label={t('admin.tokens.revoke', { name: token.name })} title={t('admin.tokens.revoke', { name: token.name })} onClick={() => setOpen({ kind: 'revoke', token })}>
-                      <Ban size={16} aria-hidden="true" />
-                    </button>
-                  </div>
-                )}
-              </li>
-            )
-          })}
-          {tokens.length === 0 && <li className={styles.empty}>{t('admin.tokens.empty')}</li>}
-        </ul>
+        <div className={`panel ${styles.tableWrap}`} tabIndex={0} role="region" aria-label={t('admin.tokens.title')}>
+          <table className={styles.table}>
+            <thead>
+              <tr>
+                <th scope="col">{t('admin.tokens.columns.name')}</th>
+                <th scope="col">{t('admin.tokens.columns.kind')}</th>
+                <th scope="col">{t('admin.tokens.columns.state')}</th>
+                <th scope="col">{t('admin.tokens.columns.models')}</th>
+                <th scope="col">{t('admin.tokens.columns.maxClass')}</th>
+                <th scope="col">{t('admin.tokens.columns.external')}</th>
+                <th scope="col">{t('admin.tokens.columns.admin')}</th>
+                <th scope="col">{t('admin.tokens.columns.lastUsed')}</th>
+                <th scope="col">{t('admin.tokens.columns.created')}</th>
+                <th scope="col"><span className={styles.srOnly}>{t('admin.tokens.columns.actions')}</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {tokens.map((token) => {
+                const revoked = token.revoked_at !== null
+                const yesNo = (on: boolean) => (on ? t('admin.tokens.cell.yes') : <span className={styles.quiet}>{t('admin.tokens.cell.no')}</span>)
+                return (
+                  <tr key={token.id} className={revoked ? styles.revoked : undefined}>
+                    <th scope="row" className={styles.who}>
+                      <span className={styles.name}>{token.name}</span>
+                      <code className={styles.id}>{token.id}</code>
+                    </th>
+                    <td>{t(`admin.tokens.kinds.${kindOfPolicy(token.policy)}`)}</td>
+                    <td>
+                      {revoked
+                        ? <span className={styles.quiet} title={whenText(token.revoked_at, i18n.language)}>{t('admin.tokens.cell.revoked')}</span>
+                        : <span className={styles.live}>{t('admin.tokens.live')}</span>}
+                    </td>
+                    <td>{token.policy.models.includes('*') ? t('admin.tokens.cell.all') : t('admin.tokens.cell.count', { count: token.policy.models.length })}</td>
+                    <td><code>{token.policy.max_class}</code></td>
+                    <td>{yesNo(token.policy.external_providers)}</td>
+                    <td>{token.policy.admin ? <span className={styles.warn}><ShieldAlert size={13} aria-hidden="true" /> {t('admin.tokens.cell.yes')}</span> : yesNo(false)}</td>
+                    <td className={styles.when}>
+                      {token.last_used_at === undefined
+                        ? <span className={styles.quiet}>{t('admin.tokens.cell.unknown')}</span>
+                        : token.last_used_at === null
+                          ? <span className={styles.quiet}>{t('admin.tokens.neverUsed')}</span>
+                          : whenText(token.last_used_at, i18n.language)}
+                    </td>
+                    <td className={styles.when}>{whenText(token.created_at, i18n.language)}</td>
+                    <td className={styles.rowActions}>
+                      {!revoked && (
+                        <>
+                          <button type="button" className="ui-icon-button" aria-label={t('admin.tokens.edit', { name: token.name })} title={t('admin.tokens.edit', { name: token.name })} onClick={() => setOpen({ kind: 'edit', token })}>
+                            <Pencil size={16} aria-hidden="true" />
+                          </button>
+                          <button type="button" className="ui-icon-button ui-icon-button--danger" aria-label={t('admin.tokens.revoke', { name: token.name })} title={t('admin.tokens.revoke', { name: token.name })} onClick={() => setOpen({ kind: 'revoke', token })}>
+                            <Ban size={16} aria-hidden="true" />
+                          </button>
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
+              {tokens.length === 0 && (
+                <tr><td colSpan={10} className={styles.empty}>{t('admin.tokens.empty')}</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       )}
 
       {open?.kind === 'new' && (

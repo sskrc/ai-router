@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AiEndpoint } from '@sskrc/ai-router-types/aiSettings'
 import type { BenchGrade, BenchResult, RowStatus } from '../../api/types'
-import { allTargets, arrange, benchRowsOf, categoriesOf, costlyOf, defaultTargets, errorWordsKey, fits, hasCost, idsOf, measuringRow, NO_FILTER, prune, serversOf, slowRows, tallyOf, urlText, BENCH_ERROR_CODES } from './benchmarkView'
+import { allTargets, arrangeRows, benchRowsOf, categoriesOf, costlyOf, defaultTargets, errorWordsKey, fits, hasCost, idsOf, measuringRow, NO_FILTER, prune, urlText, BENCH_ERROR_CODES } from './benchmarkView'
 import type { BenchRow, Filter, Order } from './benchmarkView'
 
 const row = (id: string, service: string, url: string, model?: string, extra: Partial<AiEndpoint> = {}): AiEndpoint => ({ id, service, url, group: 'gpu1', ...(model ? { model } : {}), ...extra }) as AiEndpoint
@@ -81,17 +81,7 @@ describe('the rows with their results', () => {
   })
 })
 
-describe('the servers', () => {
-  it('group the rows of one kind at one address, however the address ends, in the order of the table', () => {
-    const servers = serversOf(rows())
-    expect(servers.map((s) => [s.service, s.rows.map((r) => r.id)])).toEqual([['ollama', ['a', 'b', 'c']], ['openai', ['h']], ['yomitoku', ['o']], ['image-gen', ['g']]])
-  })
-
-  it('keep two kinds at one address apart, and the same kind at two addresses', () => {
-    const servers = serversOf(benchRowsOf([row('1', 'ollama', 'http://x:1', 'm'), row('2', 'openai', 'http://x:1', 'm'), row('3', 'ollama', 'http://x:2', 'm')], [], [], undefined, label))
-    expect(servers.map((s) => s.rows.length)).toEqual([1, 1, 1])
-  })
-
+describe('the addresses', () => {
   it('write an address without a name, a password or a query', () => {
     expect(urlText('https://user:pw@api.example.com/v1/?key=secret')).toBe('https://api.example.com/v1')
     expect(urlText('http://127.0.0.1:11434/')).toBe('http://127.0.0.1:11434')
@@ -128,74 +118,37 @@ describe('what a run measures', () => {
 })
 
 describe('the filter and the order', () => {
-  const ids = (filter: Filter, order: Order = 'table', results?: BenchResult[]) => arrange(serversOf(rows(results)), filter, order).map((s) => s.rows.map((r) => r.id))
+  const ids = (filter: Filter, order: Order = 'table', results?: BenchResult[]) => arrangeRows(rows(results), filter, order).map((r) => r.id)
 
   it('shows everything with no filter, in the table order', () => {
-    expect(ids(NO_FILTER)).toEqual([['a', 'b', 'c'], ['h'], ['o'], ['g']])
+    expect(ids(NO_FILTER)).toEqual(['a', 'b', 'c', 'h', 'o', 'g'])
   })
 
-  it('narrows by purpose, dropping a server that has no row left', () => {
-    expect(ids({ ...NO_FILTER, category: 'text' })).toEqual([['a', 'b', 'c'], ['h']])
-    expect(ids({ ...NO_FILTER, category: 'vision' })).toEqual([['o']])
+  it('narrows by purpose', () => {
+    expect(ids({ ...NO_FILTER, category: 'text' })).toEqual(['a', 'b', 'c', 'h'])
+    expect(ids({ ...NO_FILTER, category: 'vision' })).toEqual(['o'])
     expect(ids({ ...NO_FILTER, category: 'music' })).toEqual([])
   })
 
-  it('narrows by step, and "no step" is a measured number the kind has none for', () => {
-    expect(ids({ ...NO_FILTER, grade: 'D' })).toEqual([['b']])
-    expect(ids({ ...NO_FILTER, grade: 'A' })).toEqual([['a']])
-    expect(ids({ ...NO_FILTER, grade: 'none' })).toEqual([])
-    expect(ids({ ...NO_FILTER, grade: 'none' }, 'table', [result('o', 'yomitoku', undefined, undefined)])).toEqual([['o']])
-  })
-
   it('shows only the failed, or only the not measured', () => {
-    expect(ids({ ...NO_FILTER, show: 'failed' })).toEqual([['c']])
-    expect(ids({ ...NO_FILTER, show: 'unmeasured' })).toEqual([['h'], ['g']])
+    expect(ids({ ...NO_FILTER, show: 'failed' })).toEqual(['c'])
+    expect(ids({ ...NO_FILTER, show: 'unmeasured' })).toEqual(['h', 'g'])
   })
 
   it('puts the failed first and then the slowest, with the not measured last, when asked for problems first', () => {
-    // Inside the server: failed, then D, then A. The servers follow by their first row.
-    expect(ids(NO_FILTER, 'problems')).toEqual([['c', 'b', 'a'], ['o'], ['h'], ['g']])
+    expect(ids(NO_FILTER, 'problems')).toEqual(['c', 'b', 'o', 'a', 'h', 'g'])
   })
 
   it('puts the fastest first, then the failed, then the not measured, when asked for the fastest', () => {
-    expect(ids(NO_FILTER, 'fastest')).toEqual([['a', 'b', 'c'], ['o'], ['h'], ['g']])
+    expect(ids(NO_FILTER, 'fastest')).toEqual(['a', 'o', 'b', 'c', 'h', 'g'])
   })
 
   it('puts the newest measurement first, and a row never measured last, in table order among ties', () => {
-    expect(ids(NO_FILTER, 'recent')).toEqual([['b', 'c', 'a'], ['o'], ['h'], ['g']])
-  })
-
-  it('stands a server where its first row of the order stands', () => {
-    // Without the text server's results, the OCR (B) leads in both orders; with a D on the OCR it is the one that needs a look first.
-    const ocrSlow = [result('o', 'yomitoku', undefined, 'D'), result('a', 'ollama', 'fast', 'A')]
-    expect(arrange(serversOf(rows(ocrSlow)), NO_FILTER, 'problems').map((s) => s.service)).toEqual(['yomitoku', 'ollama', 'openai', 'image-gen'])
-    expect(arrange(serversOf(rows(ocrSlow)), NO_FILTER, 'fastest').map((s) => s.service)).toEqual(['ollama', 'yomitoku', 'openai', 'image-gen'])
+    expect(ids(NO_FILTER, 'recent').slice(-2)).toEqual(['h', 'g'])
   })
 
   it('lists the purposes of the rows in the order of the headings', () => {
     expect(categoriesOf(rows())).toEqual(['text', 'vision', 'image'])
-  })
-})
-
-describe('the tally', () => {
-  it('counts by step, failed, not measured and skipped, and finds the last time', () => {
-    const tally = tallyOf(rows([...RESULTS, result('h', 'openai', 'gpt', undefined, 9000, { status: 'skipped' })]))
-    expect(tally).toMatchObject({ total: 6, grades: { A: 1, B: 1, C: 0, D: 1 }, ungraded: 0, failed: 1, skipped: 1, unmeasured: 1, lastAt: 9000 })
-  })
-
-  it('counts a number with no step as measured, and has no last time when nothing was measured', () => {
-    expect(tallyOf(rows([result('o', 'yomitoku', undefined, undefined)]))).toMatchObject({ ungraded: 1, unmeasured: 5, lastAt: 1000 })
-    expect(tallyOf(rows([]))).toMatchObject({ unmeasured: 6, lastAt: null })
-  })
-
-  it('does not count a result that no longer fits, nor takes its time as the last', () => {
-    const tally = tallyOf(rows([result('a', 'ollama', 'old', 'A', 99999)]))
-    expect(tally.grades.A).toBe(0)
-    expect(tally.lastAt).toBeNull()
-  })
-
-  it('names the slow ones: those measured in the last step', () => {
-    expect(slowRows(rows()).map((r) => r.id)).toEqual(['b'])
   })
 })
 

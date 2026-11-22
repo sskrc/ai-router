@@ -74,6 +74,26 @@
       "revokeBody": "A revoked token stops working from its next request. This cannot be undone; make a new token if it is needed again.",
       "revokeConfirm": "Revoke",
       "empty": "There are no tokens yet.",
+      "columns": {
+        "name": "Name",
+        "kind": "Use",
+        "state": "State",
+        "models": "Models",
+        "maxClass": "Max priority",
+        "external": "External services",
+        "admin": "Admin",
+        "lastUsed": "Last used",
+        "created": "Created",
+        "actions": "Actions"
+      },
+      "cell": {
+        "all": "All",
+        "count": "{{count}}",
+        "yes": "Yes",
+        "no": "—",
+        "revoked": "Revoked",
+        "unknown": "Unknown"
+      },
       "secretTitle": "Token of {{name}}",
       "secretOnce": "This is the only time the token can be seen. The AI-Router keeps only a hash of it, so it cannot be got back once this is closed.",
       "secretField": "The new token",
@@ -483,6 +503,7 @@
       "refreshing": "Refreshing…",
       "every": "Refreshes by itself every {{seconds}} seconds",
       "results": "Results",
+      "selectShown": "Select all shown lines",
       "noRows": "There are no servers to measure. Add one on the Servers screen.",
       "noMatch": "No row matches this filter.",
       "footnote": "A row whose URL or model changed loses its old result and goes back to \"Not measured\". \"Time the measuring took\" is the whole of it, waiting for a turn, loading and one warm-up included, and not the speed itself.",
@@ -535,6 +556,8 @@
       "columns": {
         "pick": "Pick",
         "model": "Model",
+        "kind": "Kind",
+        "server": "Server",
         "grade": "Step",
         "result": "Result",
         "took": "Time the measuring took",
