@@ -954,6 +954,13 @@
     "tree": {
       "label": "Backends",
       "bundles": "Bundles",
+      "bundle": {
+        "level": "Bundle",
+        "summary": "{{count}} models",
+        "remove": "Remove bundle",
+        "settings": "Settings",
+        "missing": "{{id}} (not found)"
+      },
       "empty": "No backends.",
       "select": "Select an item in the tree.",
       "expand": "Expand {{name}}",

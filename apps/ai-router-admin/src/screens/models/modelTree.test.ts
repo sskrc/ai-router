@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AiEndpoint } from '@sskrc/ai-router-types/aiSettings'
 import type { ActivityEntry, RowStatus } from '../../api/types'
-import { lastFailures, locate, renameGroup, stateOf, treeOf } from './modelTree'
+import { bundleTreeOf, lastFailures, locate, renameGroup, stateOf, treeOf } from './modelTree'
 
 const row = (patch: Partial<AiEndpoint>): AiEndpoint => ({ service: 'ollama', url: 'http://127.0.0.1:11434', group: 'gpu1', id: 'a', model: 'gemma4', ...patch })
 const status = (patch: Partial<RowStatus>): RowStatus => ({ id: 'a', service: 'ollama', reach: 'this_machine', liveness: 'up', latency_ms: 3, error: null, busy: null, loaded: null, ...patch })
@@ -63,5 +63,21 @@ describe('the models tree', () => {
     const found = lastFailures([call({ at: 9 }), call({ at: 8, status: 502, error: { code: 'upstream_error', message: 'm' } }), call({ at: 7, status: 500 }), call({ row_id: null, status: 500 })])
     expect([...found.keys()]).toEqual(['a'])
     expect(found.get('a')?.at).toBe(8)
+  })
+})
+
+describe('the bundles in the tree', () => {
+  it('draws each bundle by its label, with the models it sends to, the one that is gone marked and not picked', () => {
+    const rows = [
+      row({ id: 'p40', model: 'gemma4-12b', url: 'http://10.0.0.1:8080/v1', service: 'openai' }),
+      row({ id: 'v100', model: 'gemma4-12b', url: 'http://10.0.0.2:8080/v1', service: 'openai', label: 'Gemma 12B' }),
+    ]
+    const tree = bundleTreeOf([{ id: 'gemma-any', label: 'Gemma (どれでも)', members: ['p40', 'v100', 'gone'] }, { id: 'plain', label: null, members: ['p40'] }], rows, byId([status({ id: 'p40', loaded: true })]), (service) => service)
+    expect(tree.map((bundle) => bundle.name)).toEqual(['Gemma (どれでも)', 'plain'])
+    expect(tree[0].members).toEqual([
+      { id: 'p40', name: 'gemma4-12b', host: '10.0.0.1:8080', state: 'loaded', missing: false },
+      { id: 'v100', name: 'Gemma 12B', host: '10.0.0.2:8080', state: 'unknown', missing: false },
+      { id: 'gone', name: 'gone', host: '', state: 'unknown', missing: true },
+    ])
   })
 })

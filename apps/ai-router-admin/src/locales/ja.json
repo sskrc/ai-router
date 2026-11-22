@@ -954,6 +954,13 @@
     "tree": {
       "label": "バックエンド",
       "bundles": "バンドル",
+      "bundle": {
+        "level": "バンドル",
+        "summary": "モデル {{count}}",
+        "remove": "バンドルを削除",
+        "settings": "設定",
+        "missing": "{{id}} (見つかりません)"
+      },
       "empty": "バックエンドがありません。",
       "select": "ツリーから項目を選択",
       "expand": "{{name}} を展開",

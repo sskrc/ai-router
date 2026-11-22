@@ -19,10 +19,11 @@ import { isChanged, statusesById } from '../endpoints/endpointsDraft'
 import AddModelWizard from './AddModelWizard'
 import BundlesSection from './BundlesSection'
 import ModelTree from './ModelTree'
-import { lastFailures, locate, renameGroup, treeOf } from './modelTree'
+import { bundleTreeOf, lastFailures, locate, renameGroup, treeOf } from './modelTree'
 import type { Selection } from './modelTree'
 import { losesKey, undoable } from './modelsView'
 import { useModelsData } from './useModelsData'
+import BundlePane from './panes/BundlePane'
 import GroupPane from './panes/GroupPane'
 import ModelPane from './panes/ModelPane'
 import ServerPane from './panes/ServerPane'
@@ -72,6 +73,8 @@ const ModelsScreen: React.FC = () => {
   const statuses = useMemo(() => statusesById(endpoints.data?.status ?? []), [endpoints.data])
   const kindLabel = useCallback((service: string) => t(`admin.kinds.services.${service}.label`, service), [t])
   const tree = useMemo(() => treeOf(rows, statuses, kindLabel), [rows, statuses, kindLabel])
+  const bundleList = bundles.data?.bundles
+  const bundleTree = useMemo(() => (bundleList ? bundleTreeOf(bundleList, saved, statuses, kindLabel) : undefined), [bundleList, saved, statuses, kindLabel])
   const servers = useMemo(() => serversOf(rows), [rows])
   const needKey = serversNeedingKey(rows, servers, saved)
   const groups = groupsOf(rows)
@@ -79,10 +82,15 @@ const ModelsScreen: React.FC = () => {
   const failures = lastFailures(activity.data?.entries ?? [])
   const say = useCallback((text: string, action?: ToastMessage['action'], tone?: ToastMessage['tone']) => setToast({ id: Date.now(), text, action, tone }), [])
 
-  // What is picked: the person's pick while it is in the tree, else the first group.
-  const found = selection?.kind === 'bundles' ? undefined : locate(tree, selection)
-  const current: Selection | undefined = selection?.kind === 'bundles' || found ? selection : tree[0] ? { kind: 'group', group: tree[0].name } : undefined
-  const place = current?.kind === 'bundles' ? undefined : found ?? locate(tree, current)
+  // What is picked: the person's pick while it is in the tree, else the first group. A bundle that is gone (removed,
+  // or not read yet) leaves the bundles picked.
+  const pickedBundle = selection?.kind === 'bundle' ? bundleList?.find((one) => one.id === selection.id) : undefined
+  const onBundles = selection?.kind === 'bundles' || selection?.kind === 'bundle'
+  const found = onBundles ? undefined : locate(tree, selection)
+  const current: Selection | undefined = selection?.kind === 'bundle' && !pickedBundle
+    ? { kind: 'bundles' }
+    : onBundles || found ? selection : tree[0] ? { kind: 'group', group: tree[0].name } : undefined
+  const place = onBundles ? undefined : found ?? locate(tree, current)
 
   const edit = (next: AiEndpoint[]) => {
     setError(undefined)
@@ -186,8 +194,16 @@ const ModelsScreen: React.FC = () => {
   }
 
   const pane = () => {
+    if (current?.kind === 'bundle' && pickedBundle && bundleList) {
+      return (
+        <BundlePane key={pickedBundle.id} bundle={pickedBundle} bundles={bundleList} rows={saved} save={saveBundles}
+          onSaved={(id) => setSelection({ kind: 'bundle', id })} onRemoved={() => setSelection({ kind: 'bundles' })} />
+      )
+    }
     if (current?.kind === 'bundles') {
-      return bundles.data ? <BundlesSection bundles={bundles.data.bundles} rows={saved} save={saveBundles} /> : <p className="ui-loading-note">{t('admin.common.loading')}</p>
+      return bundleList
+        ? <BundlesSection bundles={bundleList} rows={saved} save={saveBundles} onOpen={(id) => setSelection({ kind: 'bundle', id })} />
+        : <p className="ui-loading-note">{t('admin.common.loading')}</p>
     }
     if (!place) return <p className={styles.placeholder}>{t('admin.tree.select')}</p>
     if (place.model && place.server) {
@@ -284,7 +300,7 @@ const ModelsScreen: React.FC = () => {
       {endpoints.data && (
         <div className={styles.layout}>
           <aside className={`panel ${styles.side}`}>
-            <ModelTree tree={tree} bundles={bundles.data?.bundles.length} selection={current} onSelect={setSelection} />
+            <ModelTree tree={tree} bundles={bundleTree} selection={current} onSelect={setSelection} />
           </aside>
           <div className={`panel ${styles.main}`}>
             {pane()}

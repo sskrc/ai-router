@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronRight, Cpu, Layers } from 'lucide-react'
+import { Boxes, ChevronRight, Cpu, Layers } from 'lucide-react'
 import { KindMark } from '../../kinds/KindMark'
-import type { ModelState, Selection, TreeGroup } from './modelTree'
+import type { ModelState, Selection, TreeBundle, TreeGroup } from './modelTree'
 import styles from './ModelTree.module.css'
 
 const DOT: Record<ModelState, string> = { loaded: styles.dotLoaded, standby: styles.dotUp, down: styles.dotDown, unknown: styles.dotUnknown }
@@ -21,11 +21,13 @@ const Toggle: React.FC<{ open: boolean; name: string; onClick: () => void }> = (
 
 /**
  * The tree of the models screen (admin-tree-2026-11-22.md): GPU group > server (kind · host) > model, and the
- * bundles at the end. Everything starts open; a node is folded by its chevron and picked by its name.
+ * bundles at the end: bundle > the models it sends to (admin-tree-bundles-2026-11-22.md). A bundle's model is
+ * picked as the model itself. Everything starts open; a node is folded by its chevron and picked by its name.
  */
 const ModelTree: React.FC<{
   tree: readonly TreeGroup[]
-  bundles: number | undefined
+  /** `undefined` while the bundles are not read yet. */
+  bundles: readonly TreeBundle[] | undefined
   selection: Selection | undefined
   onSelect: (selection: Selection) => void
 }> = ({ tree, bundles, selection, onSelect }) => {
@@ -108,13 +110,57 @@ const ModelTree: React.FC<{
         {bundles !== undefined && (
           <li className={styles.bundles}>
             <div className={`${styles.row} ${is({ kind: 'bundles' }) ? styles.selected : ''}`}>
-              <span className={styles.spacer} />
+              <Toggle open={!folded.has('bundles')} name={t('admin.tree.bundles')} onClick={() => fold('bundles')} />
               <button type="button" className={styles.pick} aria-current={is({ kind: 'bundles' }) ? 'true' : undefined} onClick={() => onSelect({ kind: 'bundles' })}>
                 <Layers size={15} className={styles.groupIcon} aria-hidden="true" />
                 <span className={`ui-text-ellipsis ${styles.groupName}`}>{t('admin.tree.bundles')}</span>
-                <span className={styles.count}>{bundles}</span>
+                <span className={styles.count}>{bundles.length}</span>
               </button>
             </div>
+            {!folded.has('bundles') && (
+              <ul className={styles.level}>
+                {bundles.map((bundle) => {
+                  const bundleNode = `b:${bundle.id}`
+                  const bundleOpen = !folded.has(bundleNode)
+                  const bundleSelection: Selection = { kind: 'bundle', id: bundle.id }
+                  return (
+                    <li key={bundleNode}>
+                      <div className={`${styles.row} ${styles.indent1} ${is(bundleSelection) ? styles.selected : ''}`}>
+                        <Toggle open={bundleOpen} name={bundle.name} onClick={() => fold(bundleNode)} />
+                        <button type="button" className={styles.pick} aria-current={is(bundleSelection) ? 'true' : undefined} onClick={() => onSelect(bundleSelection)}>
+                          <Boxes size={15} className={styles.groupIcon} aria-hidden="true" />
+                          <span className={`ui-text-ellipsis ${styles.bundleName}`}>{bundle.name}</span>
+                          <span className={styles.count}>{bundle.members.length}</span>
+                        </button>
+                      </div>
+                      {bundleOpen && (
+                        <ul className={styles.level}>
+                          {bundle.members.map((member) => {
+                            const modelSelection: Selection = { kind: 'model', id: member.id }
+                            const label = member.missing ? t('admin.tree.bundle.missing', { id: member.id }) : member.name
+                            return (
+                              <li key={member.id}>
+                                <div className={`${styles.row} ${styles.indent2}`}>
+                                  <span className={styles.spacer} />
+                                  <button type="button" className={styles.pick} disabled={member.missing} onClick={() => onSelect(modelSelection)}>
+                                    <Dot state={member.state} label={stateLabel(member.state)} />
+                                    <span className={styles.serverName}>
+                                      <span className="ui-text-ellipsis">{label}</span>
+                                      {member.host && <span className={`ui-text-ellipsis ${styles.host}`}>{member.host}</span>}
+                                    </span>
+                                  </button>
+                                </div>
+                              </li>
+                            )
+                          })}
+                        </ul>
+                      )}
+                    </li>
+                  )
+                })}
+                {bundles.length === 0 && <li className={`${styles.none} ${styles.indent1}`}>{t('admin.bundles.empty')}</li>}
+              </ul>
+            )}
           </li>
         )}
       </ul>

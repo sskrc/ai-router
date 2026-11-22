@@ -198,3 +198,12 @@
   flex: none;
   white-space: nowrap;
 }
+
+/* A pane's own save, for what is saved apart from the table (a bundle). */
+.paneActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}

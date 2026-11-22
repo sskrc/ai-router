@@ -6,37 +6,33 @@ import { AdminApiError } from '../../api/client'
 import type { Bundle } from '../../api/types'
 import Dialog from '../../components/Dialog'
 import ErrorNote from '../../components/ErrorNote'
-import RowField from '../../components/RowField'
-import SelectMenu from '../../components/SelectMenu'
-import type { SelectMenuOption } from '../../components/SelectMenu'
 import { randomUUID } from '../../utils/randomId'
-import { bundleRows, bundlesOf, draftsOf, problemsOf } from '../bundles/bundleDraft'
+import { draftsOf, listOf, problemOf } from '../bundles/bundleDraft'
+import BundleFields from './BundleFields'
 import type { BundleDraft } from '../bundles/bundleDraft'
 import { rowName } from '../endpoints/editor/endpointRows'
 import styles from './BundlesSection.module.css'
 
+/** A new bundle, in a dialog: it has no node in the tree until it is saved. */
 const BundleDialog: React.FC<{
   draft: BundleDraft
-  fresh: boolean
   others: readonly BundleDraft[]
   rows: readonly AiEndpoint[]
   onSave: (draft: BundleDraft) => Promise<AdminApiError | undefined>
   onClose: () => void
-}> = ({ draft: start, fresh, others, rows, onSave, onClose }) => {
+}> = ({ draft: start, others, rows, onSave, onClose }) => {
   const { t } = useTranslation()
   const [draft, setDraft] = useState(start)
   const [error, setError] = useState<AdminApiError>()
   const [busy, setBusy] = useState(false)
-  const candidates = bundleRows(rows)
-  const options: SelectMenuOption[] = candidates.map((row) => ({ value: row.id as string, label: rowName(row, t(`admin.kinds.services.${row.service}.label`, row.service)), meta: `${row.model} · ${row.group}` }))
-  const problem = problemsOf([...others, draft], candidates)[draft.key]
+  const problem = problemOf(draft, others, rows)
   const save = async () => {
     setBusy(true)
     setError(await onSave(draft))
     setBusy(false)
   }
   return (
-    <Dialog wide busy={busy} title={t(fresh ? 'admin.bundles.newTitle' : 'admin.bundles.editTitle', { name: start.id })} onClose={onClose}
+    <Dialog wide busy={busy} title={t('admin.bundles.newTitle')} onClose={onClose}
       footer={(
         <>
           <button type="button" className="ui-secondary-action" disabled={busy} onClick={onClose}>{t('admin.common.cancel')}</button>
@@ -45,48 +41,39 @@ const BundleDialog: React.FC<{
           </button>
         </>
       )}>
-      <div className={styles.fields}>
-        {candidates.length === 0 && <p className={styles.note}>{t('admin.bundles.noRows')}</p>}
-        <RowField label={t('admin.bundles.name')} htmlFor="bundle-id" hint={problem && draft.id.trim() ? <span className={styles.problem} role="alert">{t(`admin.bundles.problems.${problem}`)}</span> : t('admin.bundles.nameHint')}>
-          <input id="bundle-id" type="text" className="ui-input" value={draft.id} maxLength={64} aria-invalid={problem && draft.id.trim() ? true : undefined} onChange={(event) => setDraft({ ...draft, id: event.target.value })} />
-        </RowField>
-        <RowField label={t('admin.bundles.label')} htmlFor="bundle-label" hint={t('admin.bundles.labelHint')}>
-          <input id="bundle-label" type="text" className="ui-input" value={draft.label} onChange={(event) => setDraft({ ...draft, label: event.target.value })} />
-        </RowField>
-        <RowField wide label={t('admin.bundles.members')} htmlFor="bundle-members" hint={t('admin.bundles.membersHint')}>
-          <SelectMenu id="bundle-members" multiple value={draft.members} options={options} placeholder={t('admin.bundles.pick')} onChange={(members) => setDraft({ ...draft, members })} />
-        </RowField>
-        {error && <ErrorNote error={error} />}
-      </div>
+      <BundleFields draft={draft} others={others} rows={rows} onChange={setDraft} />
+      {error && <ErrorNote error={error} />}
     </Dialog>
   )
 }
 
 /**
- * The model sets, as lines among the models: one name for several models that run the same thing. Adding, changing or
- * removing one saves the whole list at once (`save`), and the screen offers the undo.
+ * The bundles' pane (the tree's "bundles" node): one name for several models that run the same thing. A bundle is
+ * changed on its own pane (its node in the tree, `onOpen`); a new one is made in a dialog and then opened. Adding,
+ * changing or removing one saves the whole list at once (`save`), and the screen offers the undo.
  */
 const BundlesSection: React.FC<{
   bundles: readonly Bundle[]
   rows: readonly AiEndpoint[]
   /** Saves the list; resolves to the error where the router refused it. */
   save: (next: Bundle[], message: string, undo: Bundle[] | undefined) => Promise<AdminApiError | undefined>
-}> = ({ bundles, rows, save }) => {
+  /** Open a bundle's own pane. */
+  onOpen: (id: string) => void
+}> = ({ bundles, rows, save, onOpen }) => {
   const { t } = useTranslation()
-  const [editing, setEditing] = useState<{ draft: BundleDraft; fresh: boolean }>()
+  const [editing, setEditing] = useState<{ draft: BundleDraft }>()
   const [error, setError] = useState<AdminApiError>()
   const drafts = draftsOf(bundles)
   const nameOfRow = (id: string) => {
     const row = rows.find((one) => one.id === id)
     return row ? rowName(row, t(`admin.kinds.services.${row.service}.label`, row.service)) : id
   }
-  const listOf = (next: readonly BundleDraft[]): Bundle[] => bundlesOf(next).map((bundle) => ({ id: bundle.id, label: bundle.label ?? null, members: bundle.members }))
 
   return (
     <section className={styles.section} aria-labelledby="models-bundles">
       <header className={styles.head}>
         <h3 id="models-bundles" className={styles.title}><Layers size={16} aria-hidden="true" /> {t('admin.bundles.title')}</h3>
-        <button type="button" className="ui-outline-action" onClick={() => setEditing({ draft: { key: randomUUID(), id: '', label: '', members: [] }, fresh: true })}>
+        <button type="button" className="ui-outline-action" onClick={() => setEditing({ draft: { key: randomUUID(), id: '', label: '', members: [] } })}>
           <Plus size={16} aria-hidden="true" /> {t('admin.bundles.add')}
         </button>
       </header>
@@ -95,11 +82,11 @@ const BundlesSection: React.FC<{
       <ul className={`panel ${styles.list}`}>
         {drafts.map((draft) => (
           <li key={draft.key} className={styles.line}>
-            <div className={styles.name}>
+            <button type="button" className={styles.name} onClick={() => onOpen(draft.id)}>
               <span className="ui-text-ellipsis">{draft.label || draft.id}</span>
               <span className={`ui-text-ellipsis ${styles.sub}`}>{draft.members.map(nameOfRow).join('・')}</span>
-            </div>
-            <button type="button" className="ui-icon-button" aria-label={t('admin.bundles.edit', { name: draft.id })} title={t('admin.bundles.edit', { name: draft.id })} onClick={() => setEditing({ draft, fresh: false })}>
+            </button>
+            <button type="button" className="ui-icon-button" aria-label={t('admin.bundles.edit', { name: draft.id })} title={t('admin.bundles.edit', { name: draft.id })} onClick={() => onOpen(draft.id)}>
               <Pencil size={16} aria-hidden="true" />
             </button>
             <button type="button" className="ui-icon-button ui-icon-button--danger" aria-label={t('admin.bundles.remove', { name: draft.id })} title={t('admin.bundles.remove', { name: draft.id })}
@@ -113,14 +100,15 @@ const BundlesSection: React.FC<{
       {editing && (
         <BundleDialog
           draft={editing.draft}
-          fresh={editing.fresh}
-          others={drafts.filter((one) => one.key !== editing.draft.key)}
+          others={drafts}
           rows={rows}
           onClose={() => setEditing(undefined)}
           onSave={async (draft) => {
-            const next = editing.fresh ? [...drafts, draft] : drafts.map((one) => (one.key === draft.key ? draft : one))
-            const failed = await save(listOf(next), t('admin.bundles.saved', { name: draft.id.trim() }), [...bundles])
-            if (!failed) setEditing(undefined)
+            const failed = await save(listOf([...drafts, draft]), t('admin.bundles.saved', { name: draft.id.trim() }), [...bundles])
+            if (!failed) {
+              setEditing(undefined)
+              onOpen(draft.id.trim())
+            }
             return failed
           }}
         />

@@ -50,3 +50,10 @@ export const problemsOf = (drafts: readonly BundleDraft[], rows: readonly AiEndp
 
 /** Whether the drafts differ from what the router has. */
 export const isChanged = (drafts: readonly BundleDraft[], saved: readonly Bundle[]): boolean => JSON.stringify(bundlesOf(drafts)) !== JSON.stringify(bundlesOf(draftsOf(saved)))
+
+/** What stops `draft` being saved beside `others`, if anything (the router checks the rest). */
+export const problemOf = (draft: BundleDraft, others: readonly BundleDraft[], rows: readonly AiEndpoint[]): BundleProblem | undefined =>
+  problemsOf([...others, draft], bundleRows(rows))[draft.key]
+
+/** The list sent for `drafts`, in the shape the router answers. */
+export const listOf = (drafts: readonly BundleDraft[]): Bundle[] => bundlesOf(drafts).map((bundle) => ({ id: bundle.id, label: bundle.label ?? null, members: bundle.members }))

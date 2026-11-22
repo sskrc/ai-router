@@ -121,7 +121,7 @@ for (const [name, width, mobile] of [['desktop', 1440, false], ['mobile', 390, t
     await sleep(300);
     // The tree (admin-tree-2026-11-22.md): a server, one of its models, a leaf server with a problem, the bundles.
     const pick = (text) => evaluate(cdp, `[...document.querySelectorAll('main nav button')].find((b) => b.textContent.includes(${JSON.stringify(text)})).click()`);
-    for (const [text, label] of [['127.0.0.1:11434', 'models-server'], ['Gemma 4', 'models-model'], ['qwen3:8b', 'models-model-written'], ['127.0.0.1:8604', 'models-leaf'], ['バンドル', 'models-bundles']]) {
+    for (const [text, label] of [['127.0.0.1:11434', 'models-server'], ['Gemma 4', 'models-model'], ['qwen3:8b', 'models-model-written'], ['127.0.0.1:8604', 'models-leaf'], ['バンドル', 'models-bundles'], ['Gemma (どれでも)', 'models-bundle']]) {
       await pick(text);
       await waitFor(cdp, `document.querySelector('main #pane-title') || document.querySelector('main h3')`, 5000);
       await look(label);

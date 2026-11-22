@@ -1,5 +1,5 @@
 import type { AiEndpoint } from '@sskrc/ai-router-types/aiSettings'
-import type { ActivityEntry, RowStatus } from '../../api/types'
+import type { ActivityEntry, Bundle, RowStatus } from '../../api/types'
 import { hostOf } from '../endpoints/editor/endpointRows'
 import { serversOf, statusOfServer } from '../endpoints/editor/serverModel'
 import type { Server } from '../endpoints/editor/serverModel'
@@ -8,7 +8,8 @@ import type { Server } from '../endpoints/editor/serverModel'
  * The models screen's tree (admin-tree-2026-11-22.md): GPU group > server (kind at an address) > model (row).
  * `serversOf` runs on the whole table so a server's indices point into it (the editors patch by them); the
  * group is then read per row, so a server whose rows sit in two groups is under both (T2). A server of a kind
- * with no model list is a leaf: its one row's settings are the server's (T3).
+ * with no model list is a leaf: its one row's settings are the server's (T3). The bundles are the last node: each
+ * bundle, and under it the models it sends to (admin-tree-bundles-2026-11-22.md).
  */
 
 export type ModelState = 'loaded' | 'standby' | 'down' | 'unknown'
@@ -37,12 +38,43 @@ export interface TreeGroup {
   servers: TreeServer[]
 }
 
-/** What is selected: a group, a server under a group, or one row. */
+/** One model a bundle sends to: a row of the table, or the id of one that is gone. */
+export interface TreeMember {
+  id: string
+  name: string
+  /** Where it runs: the same model on two servers reads apart by it. */
+  host: string
+  state: ModelState
+  /** The table has no such row (removed since): drawn, not picked. */
+  missing: boolean
+}
+
+export interface TreeBundle {
+  id: string
+  name: string
+  members: TreeMember[]
+}
+
+/** What is selected: a group, a server under a group, one row, the bundles, or one bundle. */
 export type Selection =
   | { kind: 'group'; group: string }
   | { kind: 'server'; group: string; server: string }
   | { kind: 'model'; id: string }
   | { kind: 'bundles' }
+  | { kind: 'bundle'; id: string }
+
+/** The bundles as the tree draws them: each by its label (else its name), with the models it sends to. */
+export function bundleTreeOf(bundles: readonly Bundle[], rows: readonly AiEndpoint[], statuses: ReadonlyMap<string, RowStatus>, labelOf: (service: string) => string): TreeBundle[] {
+  return bundles.map((bundle) => ({
+    id: bundle.id,
+    name: bundle.label || bundle.id,
+    members: bundle.members.map((id) => {
+      const row = rows.find((one) => one.id === id)
+      if (!row) return { id, name: id, host: '', state: 'unknown' as const, missing: true }
+      return { id, name: row.label || row.model || labelOf(row.service), host: hostOf(row.url), state: stateOf(statuses.get(id)), missing: false }
+    }),
+  }))
+}
 
 /** A row's state as the tree marks it: on the GPU, answering but not loaded, not answering, not known. */
 export const stateOf = (status: RowStatus | undefined): ModelState => {
