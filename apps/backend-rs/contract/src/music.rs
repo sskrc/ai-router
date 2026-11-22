@@ -40,8 +40,20 @@ impl MusicPlan {
 pub enum MusicLength {
     /// The seconds it is asked for.
     Duration,
-    /// Its lyrics and score (YuE2): it is asked for no length.
+    /// Its lyrics and score (YuE2-Turbo): it is asked for no length.
     Lyrics,
+    /// Its lyrics and score, stopped at the seconds it is asked for (YuE2 on
+    /// ComfyUI, whose node takes the longest it may make): `duration` is the
+    /// longest the piece may be, and may be left out (the engine's longest).
+    /// A piece whose lyrics end sooner ends sooner.
+    Capped,
+}
+
+impl MusicLength {
+    /// Whether a request may say how long the piece is (`duration`).
+    pub fn takes_seconds(self) -> bool {
+        matches!(self, Self::Duration | Self::Capped)
+    }
 }
 
 /// The kinds of score there are: YuE2's dialect of ABC.

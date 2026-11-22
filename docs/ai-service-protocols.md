@@ -204,7 +204,7 @@
 
   | 項目 | 意味 |
   | --- | --- |
-  | `length` | `duration` = 要求の `duration` (秒) に従う。`lyrics` = 歌詞と楽譜で長さが決まり、`duration` を受けない |
+  | `length` | `duration` = 要求の `duration` (秒) に従う。`lyrics` = 歌詞と楽譜で長さが決まり、`duration` を受けない。`capped` = 歌詞と楽譜で長さが決まり、`duration` (秒) を受けたらそこで止める (無ければエンジンの最長。歌詞が短ければ早く終わる) |
   | `max_seconds` | 作る最も長い曲 (秒、5〜3,600) |
   | `score` | 楽譜の形。`null` = 楽譜を扱わない。`abc-yue2` = YuE2 の ABC の方言 (下) |
   | `plans` | 受ける `plan`。`score` が `null` なら空 |
@@ -222,7 +222,7 @@
   | --- | --- |
   | `tags` | 1〜2,000 字。ジャンル・楽器・声・言語・テンポ |
   | `lyrics` | 16,000 字まで。`null` は `instrumental` のエンジン、または `only_score: true` のときに送る |
-  | `duration` | `length: "duration"` のエンジンには秒 (5〜`max_seconds`)。`length: "lyrics"` のエンジンには `null` |
+  | `duration` | `length: "duration"` のエンジンには秒 (5〜`max_seconds`)。`length: "lyrics"` のエンジンには `null`。`length: "capped"` のエンジンには止める秒 (5〜`max_seconds`) か `null` |
   | `seed` | 0〜2^32-1。バックエンドがいつも決めて送る |
   | `plan` | `plans` のどれか、または `null` (エンジンの既定)。楽譜を扱わないエンジンには `null` |
   | `score` | 楽譜の文字列 (64,000 字まで) か `null`。渡すと、エンジンは楽譜を自分で書かずにこれに従う。`plan` が `full` か `melody` のときだけ |

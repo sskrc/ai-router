@@ -33,7 +33,7 @@ use crate::liveness::Reach;
 use ai_router_core::ai_services::{family_of, Family};
 use ai_router_core::ai_service_client::heavy::{ImageRequest, SeparationOptions, SpeechRequest};
 use ai_router_core::ai_service_client::hyperflow::{self, Hyperflow, VideoRequest};
-use ai_router_core::ai_service_client::music::{MusicAskWire, MusicEngine, MusicLength, MusicPlan};
+use ai_router_core::ai_service_client::music::{MusicAskWire, MusicEngine, MusicPlan};
 use ai_router_core::ai_service_client::speech::{ReadingSettings, SpeechEngine};
 use ai_router_core::ai_service_client::triposr::{GenerateError, MeshFormat, MeshRequest, Triposr, FOREGROUND_RATIO_DEFAULT, GENERATE_TIMEOUT, MC_RESOLUTION_DEFAULT, MESH_MAX_BYTES, SETTLE_TIMEOUT};
 use ai_router_core::ai_service_client::{own_api, AiService, ImageInput};
@@ -588,8 +588,9 @@ async fn image_gen(state: &AppState, row: &AiEndpoint, cancel: &CancellationToke
 async fn music(state: &AppState, row: &AiEndpoint, cancel: &CancellationToken) -> Result<Measured, Fail> {
     let engine = MusicEngine::for_row(state.serving.http.ai.clone(), row).ok_or_else(|| Fail::new("unsupported", "この行は音楽のエンジンとして読めません。"))?;
     let capabilities = within(cancel, ASK_TIMEOUT, engine.capabilities(ASK_TIMEOUT)).await?.map_err(|error| upstream(row, &error))?;
-    let timed = capabilities.length == MusicLength::Duration;
-    // The old benchmark's: no lyrics where the engine can do without, 10 seconds where it is asked a length.
+    let timed = capabilities.length.takes_seconds();
+    // The old benchmark's: no lyrics where the engine can do without, 10 seconds where it is asked a length
+    // (a capped engine stops there too).
     let lyrics = (!(timed && capabilities.instrumental)).then(|| "[Verse]\nla la la, the morning light\n".to_string());
     let seconds = 10.min(row.music_seconds_limit()).min(capabilities.max_seconds);
     let ask = MusicAskWire {

@@ -39,7 +39,7 @@ YuE2-Turbo の API そのもので話すエンジンは、別の種類 [yue2-tur
 
 ## GET /api/ai/music
   {"length": "lyrics", "max_seconds": 360, "score": "abc-yue2", "plans": ["full", "melody", "off"], "instrumental": false, "audio_input": false}
-- length: "duration" = 要求の duration (秒) に従って長さを決める。"lyrics" = 歌詞と楽譜で長さが決まり、duration を受けない。
+- length: "duration" = 要求の duration (秒) に従って長さを決める。"lyrics" = 歌詞と楽譜で長さが決まり、duration を受けない。"capped" = 歌詞と楽譜で長さが決まり、duration (秒) を受けたらそこで止める (null ならエンジンの最長。歌詞が短ければ早く終わる。止めたら truncated)。
 - max_seconds: 作る最も長い曲の秒数 (5 から 3600)。
 - score: 楽譜の形。null = 楽譜を扱わない。"abc-yue2" = YuE2 の ABC の方言。
 - plans: 受ける plan ("full", "melody", "off")。score が null なら空配列。
@@ -51,7 +51,7 @@ YuE2-Turbo の API そのもので話すエンジンは、別の種類 [yue2-tur
   {"tags": "j-pop, female vocal, piano", "lyrics": "[verse]\nla la", "duration": null, "seed": 42, "plan": "full", "score": null, "only_score": false}
 - tags: 1 から 2000 字 (ジャンル・楽器・声・言語・テンポ)。
 - lyrics: 16000 字まで。null は instrumental が true のエンジンにだけ送る。
-- duration: length が "duration" のエンジンには秒 (5 から max_seconds。AI-Router は管理者が決めた行の上限も守る)。length が "lyrics" のエンジンには null。
+- duration: length が "duration" のエンジンには秒 (5 から max_seconds。AI-Router は管理者が決めた行の上限も守る)。length が "lyrics" のエンジンには null。length が "capped" のエンジンには止める秒 (範囲は同じ) か null。
 - seed: 0 から 4294967295 の整数。AI-Router がいつも決めて送る (null にならない)。
 - plan: plans のどれか、または null (エンジンの既定)。楽譜を扱わないエンジンには null。
 - score: 楽譜の文字列 (64000 字まで) か null。渡されたらエンジンは楽譜を自分で書かずにこれに従う。plan が "full" か "melody" のときだけ。
@@ -148,7 +148,7 @@ AI-Router が送る前に確かめること (呼び手には 400 で返り、エ
 | `lyrics` が 16,000 字超 | `invalid_lyrics` |
 | `lyrics` が無いのに `instrumental: false` | `lyrics_required` |
 | `length: "duration"` なのに `duration` が無い | `duration_required` |
-| `duration` が 5 未満、または `min(max_seconds, 行の最長の秒)` 超 | `invalid_duration` |
+| `duration` が 5 未満、または `min(max_seconds, 行の最長の秒)` 超 (`duration`・`capped`) | `invalid_duration` |
 | `length: "lyrics"` なのに `duration` がある | `duration_not_accepted` |
 | `plan` が `plans` に無い | `plan_not_supported` |
 | `score` があるのに `score` が `null` のエンジン / 空・64,000 字超 | `score_not_supported` / `invalid_score` |
@@ -277,8 +277,10 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 r = json.loads(body)
                 assert isinstance(r["tags"], str) and 1 <= len(r["tags"]) <= 2000
-                by_lyrics = CAPS["length"] == "lyrics"
-                assert by_lyrics == (r["duration"] is None)
+                if CAPS["length"] == "lyrics":
+                    assert r["duration"] is None
+                if CAPS["length"] == "duration":
+                    assert r["duration"] is not None
                 assert r["lyrics"] is not None or CAPS["instrumental"]
                 assert CAPS["score"] is not None or (r["plan"] is None and r["score"] is None and not r["only_score"])
                 assert r["duration"] is None or 5 <= r["duration"] <= CAPS["max_seconds"]
@@ -332,7 +334,7 @@ curl -s -w '\n%{http_code}\n' -XPOST $BASE/api/ai/generate \
 | URL | エンジンの URL (例 `http://10.0.0.6:9000`) |
 | API キー | エンジンが鍵を確かめるなら同じ値。空なら何も送らない |
 | GPU グループ | エンジンの機械の名前 (例 `remote2`)。既定は `gpu1` |
-| 最長の曲の秒 (`max_duration`) | 5〜600、既定 120。`length: "duration"` のエンジンの `duration` の上限になる (`length: "lyrics"` のエンジンは長さを歌詞が決めるので切らない) |
+| 最長の曲の秒 (`max_duration`) | 5〜600、既定 120。`length: "duration"`・`"capped"` のエンジンの `duration` の上限になる (`length: "lyrics"` のエンジンは長さを歌詞が決めるので切らない) |
 | ライセンスの注記 (`license_note`) | 管理者の言葉で、エンジンの版・ライセンス (200 字まで) |
 
 ## 出どころ

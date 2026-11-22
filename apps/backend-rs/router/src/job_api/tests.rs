@@ -448,6 +448,31 @@ async fn a_cover_is_made_by_turbo_from_a_flac_of_the_recording() {
     assert_eq!(bad.failure().as_deref(), Some("engine_failed"));
 }
 
+/// An engine whose lyrics make the length but which stops at the seconds it is
+/// asked for (`length: capped`): `duration` may be given, within 5 and the
+/// longest of the row, and goes to the engine; or left out.
+#[tokio::test]
+async fn a_capped_engine_takes_the_longest_seconds_or_none() {
+    let r = rig().await;
+    r.engine.set(Behavior {
+        music: Some(json!({"length": "capped", "max_seconds": 300, "score": "abc-yue2", "plans": ["full", "melody", "off"], "instrumental": true, "audio_input": false})),
+        polls_to_finish: 1,
+        ..Behavior::default()
+    });
+    let token = r.env.token("app", WIDE_FILES);
+    for (params, code) in [(json!({"tags": "pop", "duration": 4}), "invalid_duration"), (json!({"tags": "pop", "duration": 121}), "invalid_duration")] {
+        assert_eq!(r.env.job(&token, music(params.clone()), None).await.code(), code, "{params} (the row's longest is 120 seconds)");
+    }
+    assert_eq!(r.engine.requests("generate"), 0, "none of them reached the engine");
+    let capped = run(&r, &token, music(json!({"tags": "pop", "duration": 30})), None).await;
+    assert!(capped.is_done(), "{:?}", capped.events());
+    assert_eq!(r.engine.last_body("generate").unwrap()["duration"].as_u64(), Some(30));
+    settled(&r).await;
+    let longest = run(&r, &token, music(json!({"tags": "pop", "lyrics": "la"})), None).await;
+    assert!(longest.is_done(), "{:?}", longest.events());
+    assert!(r.engine.last_body("generate").unwrap()["duration"].is_null(), "no seconds: the engine's longest");
+}
+
 #[tokio::test]
 async fn a_cover_with_only_score_transcribes_without_tags_or_lyrics() {
     let r = rig().await;

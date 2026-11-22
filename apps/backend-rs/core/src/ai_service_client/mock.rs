@@ -355,8 +355,13 @@ fn music_job(engine: &Engine, body: &Value) -> Response {
         return new_job(engine, vec![("music".to_string(), "audio/wav", audio(engine, wav_bytes(seconds * 100)))]);
     };
     let bad = |message: &str| refuse(StatusCode::BAD_REQUEST, "invalid_request", message);
-    let by_lyrics = music["length"] == "lyrics";
-    if by_lyrics != body["duration"].is_null() {
+    // `lyrics` takes no seconds, `duration` needs them, `capped` takes them or not.
+    let fits = match music["length"].as_str() {
+        Some("lyrics") => body["duration"].is_null(),
+        Some("duration") => !body["duration"].is_null(),
+        _ => true,
+    };
+    if !fits {
         return bad("duration does not match the engine's length");
     }
     let only_score = body["only_score"].as_bool().unwrap_or(false);
@@ -379,7 +384,8 @@ fn music_job(engine: &Engine, body: &Value) -> Response {
     }
     let mut outputs = Vec::new();
     if !only_score {
-        let seconds = if by_lyrics { 3 } else { body["duration"].as_u64().unwrap_or(5) as u32 };
+        // The lyrics make 3 seconds (a capped engine's seconds are at least 5, so they never stop it).
+        let seconds = if music["length"] == "duration" { body["duration"].as_u64().unwrap_or(5) as u32 } else { 3 };
         outputs.push(("music".to_string(), "audio/wav", audio(engine, wav_bytes(seconds * 24_000))));
     }
     if scores && plan != Some("off") {

@@ -705,7 +705,7 @@ POST /v1/jobs   multipart/form-data
 | `kind` | 入力 | `params` | 出力 |
 | --- | --- | --- | --- |
 | `separation` | part `input`: 音声か動画。先頭の 20 分を、ffmpeg で 16 bit・ステレオ・44.1 kHz の WAV にしてエンジンへ渡す (超えるなら `done` の `warnings` に `truncated`) | `separation_model` (行の管理者が許し、エンジンが持つモデル。書かなければ先頭)・`stems` (そのモデルの stem から) | stem ごとに 1 ファイル `<stem>.wav` (か `.flac`) |
-| `music` | なし | `tags` (必須・2,000 字まで)・`lyrics` (16,000 字まで。歌の無い曲を作れないエンジンには必須)・`duration` (秒。長さを歌詞で決めるエンジンには書かない・秒で決めるエンジンには必須。5 から行の上限 `max_duration` まで)・`seed`・`plan` (`full`・`melody`・`off`)・`score` (64,000 字まで)・`only_score`・`candidates` (YuE2-Turbo だけ 2 まで) | 曲ごとに `music-<n>.<ext>` と、楽譜があれば `score-<n>.abc` (`text/vnd.abc`) |
+| `music` | なし | `tags` (必須・2,000 字まで)・`lyrics` (16,000 字まで。歌の無い曲を作れないエンジンには必須)・`duration` (秒。長さを歌詞で決めるエンジン (`lyrics`) には書かない・秒で決めるエンジン (`duration`) には必須・歌詞で決めて秒で止めるエンジン (`capped`) には任意で、そこで止める。5 から行の上限 `max_duration` まで)・`seed`・`plan` (`full`・`melody`・`off`)・`score` (64,000 字まで)・`only_score`・`candidates` (YuE2-Turbo だけ 2 まで) | 曲ごとに `music-<n>.<ext>` と、楽譜があれば `score-<n>.abc` (`text/vnd.abc`) |
 | `cover` | part `input`: 音声か動画。先頭の 10 分を 24 kHz・モノラルの FLAC にしてエンジンへ渡す (40 MiB まで) | `tags` (必須)・`lyrics` (YuE2-Turbo では必須。録音を受けて歌の無い曲を作れる music-gen の行は無しでもよい)・`seed` | `music-1.<ext>` と楽譜 |
 | `upscale` | part `input`: 画像 (PNG・JPEG・GIF・WebP・BMP・TIFF)。[高解像度化](#高解像度化-upscale) | `upscale_model` (書かなければ先頭の 2 倍のモデル) | `<元の名前>-x<倍率>.png` の 1 ファイル。アルファがあれば付けて返す |
 | `image` | なし | `prompt` (必須・4,000 字まで)・`negative_prompt` (`negative` も可・4,000 字まで)・`size` (`<幅>x<高さ>`・64〜4,096 の 16 の倍数・`auto` 可)・`n` (`count` も可・1〜8、既定 1)・`seed`・`steps` (1〜200) | `image-1.png`〜`image-<n>.png` (`image/png`) |

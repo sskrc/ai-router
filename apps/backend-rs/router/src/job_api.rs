@@ -265,7 +265,7 @@ async fn music_ask(state: &AppState, call: &Call, params: MusicParams) -> Result
     }
     match (abilities.length, params.duration) {
         (MusicLength::Duration, None) => return Err(invalid("duration_required")),
-        (MusicLength::Duration, Some(seconds)) if seconds < 5 || seconds > abilities.max_seconds.min(call.row.music_seconds_limit()) => return Err(invalid("invalid_duration")),
+        (MusicLength::Duration | MusicLength::Capped, Some(seconds)) if seconds < 5 || seconds > abilities.max_seconds.min(call.row.music_seconds_limit()) => return Err(invalid("invalid_duration")),
         (MusicLength::Lyrics, Some(_)) => return Err(invalid("duration_not_accepted")),
         _ => {}
     }
