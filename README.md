@@ -103,6 +103,13 @@ A1 で AI-Router からチャットの機能を外した版です (記録 [docs/
 - AI-Router のサーバー: `app` の型のトークンの方針が `video-gen`・`mesh-gen` を許す (`index` は許さない。**すでに作ったトークンの方針は、`apply-config` で当て直すまで変わらない**)。`kind: "video"`・`"mesh"` のジョブは、方針が許さないトークンには `403 service_not_allowed` です。行に `router_mode` (`openai` の行だけ) が増えた。
 - **順番 (破壊的)**: v0.4.0 以前の `ai-router-client` は、`ServiceKind` の知らない値 (`video-gen`・`mesh-gen`) を含む `capabilities` を読めない (知らない値を読み飛ばさない)。新しいクライアントは古い AI-Router の答えを読める。**取り込む側 (RAG-System・ai-chat) を先に v0.5.0 に替えてから、AI-Router を入れ替える**。
 
+### v0.7.1 の変更 (v0.7.0 から)
+
+曲の長さを秒で止められるようにした版です (記録 [docs/AI/prs/music-duration-cap-2026-11-22.md](docs/AI/prs/music-duration-cap-2026-11-22.md)・[docs/AI/prs/release-v0-7-1-2026-11-22.md](docs/AI/prs/release-v0-7-1-2026-11-22.md))。
+
+- `ai-contract`: `MusicLength::Capped` (`"capped"`) が増えた。歌詞と楽譜で長さが決まり、要求の `duration` (秒、任意) でそこで止める。**古い `ai-router-client` は `GET /v1/engines` の `"capped"` を読めない。取り込む側を先に v0.7.1 に替えてから、AI-Router と YuE2-V100 を入れ替える。**
+- AI-Router のサーバー: `music` のジョブが `capped` のエンジンに `duration` を任意で渡す (5〜行の上限)。
+
 ### v0.7.0 の変更 (v0.6.0 から)
 
 全二重の音声対話の版です (方針 [docs/AI/plan/open/dialogue-haru-2026-11-21.md](docs/AI/plan/open/dialogue-haru-2026-11-21.md)、記録は [docs/AI/prs/release-v0-7-0-2026-11-21.md](docs/AI/prs/release-v0-7-0-2026-11-21.md))。
