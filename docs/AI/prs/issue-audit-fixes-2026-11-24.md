@@ -85,6 +85,6 @@ dev (`ai-router-dev`) には入れていない。dev に入れるための設定
 
 ## RAG-System の側
 
-- `rag-core` の `apps/backend-rs/core/src/http.rs:364` (`probe_status`) は、今も `ProbeOutcome::Down(error.to_string())` (2026-11-24 に `~/Desktop/RAG-System-2` で見た)。向こうでも `without_url()` にするのがよい。ここからは直していない (RAG-System の側の作業)。
+- `rag-core` の `apps/backend-rs/core/src/http.rs:364` (`probe_status`) は、今も `ProbeOutcome::Down(error.to_string())` (2026-11-24 に `~/Desktop/RAG-System-2` の `efccd41b` で見た)。ただし向こうでは、`probe_status`・`StatusProbe`・`ProbeOutcome` を `http.rs` の外で使う所が無く (AI を分けた後に残ったもの)、今は漏れていない。消すか `without_url()` にするかを、sskrc/RAG-System-2#14 に出した。ここからは直していない (RAG-System の側の作業)。
 - `haru_server.rs` (`open_dialogue`) は向こうに無い。`ByteRange`・`parse_byte_range` は向こうで使っている (`src/api/serve.rs`) ので、消したのはこちらの写しだけ。
 - `llm-wire` は RAG-System へ渡す tarball に入る。この変更は `without_url` と表の掃除だけで、型は変えていない (`scripts/check-pack-crates.sh` が通った)。
