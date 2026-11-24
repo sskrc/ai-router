@@ -166,7 +166,7 @@ curl -fsS -H "Authorization: Bearer $AI_ROUTER_TOKEN" $AI_ROUTER_URL/v1/capabili
 | --- | --- |
 | `checked_at` | エンジンに最後に尋ねた時刻 (ミリ秒) |
 | `separation` | `models`: `id`・`label`・`stems` |
-| `tts` | `voices` (`id`・`name`・`lang`)・`about` (`engine`・`version`・`model`・`license`・`credits`)。`tts-wrapper` の声は `voicevox.<数>`・`coeiroink.<数>` |
+| `tts` | `voices` (`id`・`name`・`lang`)・`about` (`engine`・`version`・`model`・`license`・`credits`)・`params` (答えている行が受ける読み上げの欄と範囲。`{"speed": {"min": 0.5, "max": 2.0, "default": 1.0}, "intonation": {"min": 0, "max": 4, "default": 1}, "kana": {"default": false}, …}`。`speed` はどのエンジンも受け、`pitch`・`intonation`・`volume`・`kana` は `tts-wrapper` の行が答えているときだけ出る。出ていない欄は使えない)。`tts-wrapper` の声は `voicevox.<数>`・`coeiroink.<数>` |
 | `music` | `engines`: 系統 (`family`: `music-gen`・`yue2-turbo`) ごとに `capabilities` (`length`・`max_seconds`・`score`・`plans`・`instrumental`)・`limit_seconds` |
 | `image-gen` | `max_side` (長辺。16 の倍数)・`max_count`。エンジンが `GET /api/ai/image` で答えたときだけ、省略できる欄 `steps` (受ける steps の一覧)・`negative` (ネガティブプロンプトが効くか)・`min_side` (最小の辺)。答えない行が 1 つでもあれば、この 3 つは出ません。行の `max_image_side`・`max_images` はエンジン自身の上限以下にしてください (越えるとエンジンが断り `422 engine_rejected` になります) |
 | `clip` | `model` (画像のベクトルのモデル名) |
@@ -304,7 +304,7 @@ POST /v1/embeddings
 - `voice` は `GET /v1/engines` の `tts.voices[].id` (無ければ先頭の声。知らなければ `400 unknown_voice`)。`tts-wrapper` の行の声は `voicevox.<数>`・`coeiroink.<数>` (数は 10 桁までの整数)。
 - `speed` は 0.5〜2.0 (`invalid_speed`)。`response_format` は `wav` だけ (ほかは `unsupported_response_format`)。
 - `stream` を `true` にすると、`audio/wav` をチャンク転送で逐次返します (`tts-wrapper` の行では `/tts/stream` を中継し、最初の片の最初の音が届くまで頭は返りません。複数の片のときは WAV の長さ欄が `0xFFFFFFFF`。ほかの行は 1 片を作り終えてから 1 つのチャンクで出します。`stream` が真偽値でないときは `400 invalid_stream`)。`ai-router-client` の `speech_stream` が受けます。
-- `pitch` (−1〜1、`invalid_pitch`)・`intonation` (0〜4、`invalid_intonation`)・`volume` (0〜4、`invalid_volume`)・`kana` (真偽。`input` が AquesTalk 風かな記法のとき `true`) は、`tts-wrapper` の行だけの設定です。他のエンジンの行で頼むと `400 voice_settings_not_supported`。ラッパーが記法を読めないときは `422 invalid_kana` (問題の位置は返りません。位置はラッパーの `/kana/check` で確かめます)。
+- `pitch` (−1〜1、`invalid_pitch`)・`intonation` (0〜4、`invalid_intonation`)・`volume` (0〜4、`invalid_volume`)・`kana` (真偽。`input` が AquesTalk 風かな記法のとき `true`) は、`tts-wrapper` の行だけの設定です (範囲と既定は `GET /v1/engines` の `tts.params`)。他のエンジンの行 (Kokoro など) では読み捨て、応答の `X-AI-Ignored` に欄の名前を書きます (失敗にはしません。`kana: true` の `input` はふつうの文として読まれます)。`kana: true` の `input` は切らずに 1 回で送ります (記法の途中で切るとアクセントが壊れるため)。エンジンが 1 回に取る 1,000 字を超えると `400 input_too_long`。長い文で切るときは、全部の片に同じ設定を送ります。ラッパーが記法を読めないときは `422 invalid_kana` (問題の位置は返りません。位置はラッパーの `/kana/check` で確かめます)。
 - 応答は `audio/wav` (PCM 16 bit)。声のキャラクターごとの利用規約は AI-Router は判断しません。
 
 ### 3.10 画像の生成 POST /v1/images/generations

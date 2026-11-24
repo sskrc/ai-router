@@ -346,8 +346,6 @@ async fn a_reading_that_cannot_be_made_is_refused_with_a_code() {
         (json!({"model": "voice", "input": "a", "intonation": 4.5}), "invalid_intonation"),
         (json!({"model": "voice", "input": "a", "volume": -1}), "invalid_volume"),
         (json!({"model": "voice", "input": "a", "kana": "yes"}), "invalid_request"),
-        (json!({"model": "voice", "input": "a", "pitch": 0.2}), "voice_settings_not_supported"),
-        (json!({"model": "voice", "input": "a", "kana": true}), "voice_settings_not_supported"),
         (json!({"model": "voice", "input": "a", "response_format": "mp3"}), "unsupported_response_format"),
         (json!({"model": "other", "input": "a"}), "model_not_found"),
     ] {
@@ -360,6 +358,27 @@ async fn a_reading_that_cannot_be_made_is_refused_with_a_code() {
     assert_eq!((bad.status, bad.code().as_str()), (StatusCode::BAD_GATEWAY, "upstream_error"));
     let without = r.env.token("without", r#"{"models": ["*"], "services": ["whisper"]}"#);
     assert_eq!(r.env.post_json(&without, "/v1/audio/speech", &[], json!({"model": "voice", "input": "a"})).await.code(), "service_not_allowed");
+}
+
+/// The wrapper's settings asked of a row of another engine are left out of the reading, not
+/// refused, and the caller is told which (`X-AI-Ignored`); a text in kana notation is read plainly.
+#[tokio::test]
+async fn the_wrappers_settings_are_left_out_by_another_engine_and_said() {
+    let r = rig().await;
+    let token = r.env.token("app", WIDE_FILES);
+    let answer = r.env.post_json(&token, "/v1/audio/speech", &[], json!({"model": "voice", "input": "タロー'、コンニチワ'", "intonation": 2.0, "pitch": 0.1, "kana": true, "volume": null})).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
+    assert_eq!(answer.header("x-ai-ignored").as_deref(), Some("pitch,intonation,kana"), "the fields asked (a null is not), and kana is read as plain text");
+    let sent = r.engine.last_body("speech").unwrap();
+    for field in ["pitch", "intonation", "volume", "kana"] {
+        assert!(sent.get(field).is_none(), "{field} was sent: {sent}");
+    }
+    assert_eq!(sent["text"], "タロー'、コンニチワ'");
+    // `kana: false` asks nothing, and a reading with none of them names none.
+    let plain = r.env.post_json(&token, "/v1/audio/speech", &[], json!({"model": "voice", "input": "a", "kana": false})).await;
+    assert_eq!((plain.status, plain.header("x-ai-ignored")), (StatusCode::OK, None));
+    // Out of range is still refused, whatever the row.
+    assert_eq!(r.env.post_json(&token, "/v1/audio/speech", &[], json!({"model": "voice", "input": "a", "intonation": 4.5})).await.code(), "invalid_intonation");
 }
 
 /// The first piece of the wrapper's reading is given the time of an engine's start besides; no other piece, no other engine.

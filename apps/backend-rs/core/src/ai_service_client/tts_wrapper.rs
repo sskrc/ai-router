@@ -31,7 +31,7 @@
 
 use super::heavy::{Credit, EngineAbout, SpeechRequest, Voice, SPEECH_MAX_BYTES, SPEECH_TEXT_MAX_CHARS};
 use super::own_api::EngineState;
-use super::speech::ReadingSettings;
+use super::speech::{ReadingSettings, INTONATION, PITCH, SPEED, VOLUME};
 use crate::http::RowServer;
 use bytes::Bytes;
 use futures::StreamExt;
@@ -438,16 +438,16 @@ impl TtsWrapper {
         if chars == 0 || chars > SPEECH_TEXT_MAX_CHARS {
             return Err(format!("a speech request takes 1 to {SPEECH_TEXT_MAX_CHARS} characters, not {chars}"));
         }
-        if !(0.5..=2.0).contains(&request.speed) {
+        if !SPEED.contains(f64::from(request.speed)) {
             return Err("the speech speed is 0.5 to 2.0".to_string());
         }
-        if settings.pitch.is_some_and(|pitch| !(-1.0..=1.0).contains(&pitch)) {
+        if settings.pitch.is_some_and(|pitch| !PITCH.contains(pitch)) {
             return Err("the pitch is -1 to 1".to_string());
         }
-        if settings.intonation.is_some_and(|intonation| !(0.0..=4.0).contains(&intonation)) {
+        if settings.intonation.is_some_and(|intonation| !INTONATION.contains(intonation)) {
             return Err("the intonation is 0 to 4".to_string());
         }
-        if settings.volume.is_some_and(|volume| !(0.0..=4.0).contains(&volume)) {
+        if settings.volume.is_some_and(|volume| !VOLUME.contains(volume)) {
             return Err("the volume is 0 to 4".to_string());
         }
         let Some(voice) = wrapper_voice(request.voice) else {

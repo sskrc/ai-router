@@ -17,11 +17,11 @@
 use crate::api::AppState;
 use crate::liveness::{Probes, Reach};
 use crate::policy::{Policy, ServiceKind};
-use ai_router_client::engines::{ClipEngines, DialogueEngines, Engines, ImageEngines, MeshEngines, MusicEngine, MusicEngines, SeparationEngines, SpeechEngines, UpscaleEngines, UpscaleModel, VideoEngines};
+use ai_router_client::engines::{ClipEngines, DialogueEngines, Engines, ImageEngines, MeshEngines, MusicEngine, MusicEngines, SeparationEngines, SpeechEngines, SpeechParam, UpscaleEngines, UpscaleModel, VideoEngines};
 use ai_router_core::ai_service_client::heavy::{EngineAbout, ImageCapabilities, SeparationModel, Voice, JOB_OUTPUTS_MAX};
 use ai_router_core::ai_service_client::music::{MusicCapabilities, MusicEngine as MusicClient};
 use ai_router_core::ai_service_client::haru_server::{self, HaruServer};
-use ai_router_core::ai_service_client::speech::SpeechEngine;
+use ai_router_core::ai_service_client::speech::{SettingRange, SpeechEngine, INTONATION, PITCH, SPEED, VOLUME};
 use ai_router_core::ai_service_client::{hyperflow, triposr, tts_wrapper, AiService};
 use ai_router_core::ai_services::{family_of, Family};
 use ai_router_core::config::AiEndpoint;
@@ -109,6 +109,18 @@ impl Register {
 
 /// What a `video` job takes of an engine whose rows allow clips of up to
 /// `seconds`: the documented values of the engine (`hyperflow`).
+/// The fields of a reading an engine takes (`tts.params`): the speed, and the wrapper's settings when
+/// it is the wrapper (`speech::{SPEED, PITCH, …}`, the ranges the request is checked against).
+fn speech_params(wrapper: bool) -> Vec<(String, SpeechParam)> {
+    let number = |name: &str, range: SettingRange| (name.to_string(), SpeechParam { min: Some(range.min), max: Some(range.max), default: range.default.into() });
+    let mut params = vec![number("speed", SPEED)];
+    if wrapper {
+        params.extend([number("pitch", PITCH), number("intonation", INTONATION), number("volume", VOLUME)]);
+        params.push(("kana".to_string(), SpeechParam { min: None, max: None, default: false.into() }));
+    }
+    params
+}
+
 fn video_engines(seconds: u32) -> VideoEngines {
     let frames = hyperflow::frames_within(seconds);
     VideoEngines {
@@ -211,11 +223,13 @@ pub fn build(policy: &Policy, rows: &[AiEndpoint], register: &Register, upscale:
     }
     if policy.allows_service(ServiceKind::Tts) {
         let mut speech = SpeechEngines::default();
-        for (_, known) in known(ServiceKind::Tts) {
+        for (row, known) in known(ServiceKind::Tts) {
             if let Known::Speech { about, voices } = known {
                 if speech.about.is_none() {
                     speech.about = Some(about.clone());
                 }
+                // The fields of a reading this row takes: every engine the speed, the wrapper its own too.
+                speech.params.extend(speech_params(family_of(&row.service) == Some(Family::TtsWrapper)));
                 for voice in voices {
                     if !speech.voices.iter().any(|seen| seen.id == voice.id) {
                         speech.voices.push(voice.clone());

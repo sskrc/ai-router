@@ -16,8 +16,11 @@
 //! takes, read piece by piece, and joined into one WAV. `voice` is one of the
 //! engine's, and with none named a row whose engine has the voice is the one
 //! that reads (`engine_info`); the answer is PCM WAV (`response_format` may be `wav` only).
-//! A wrapper row also takes its settings (`pitch`, `intonation`, `volume`, `kana`);
-//! another engine refuses a reading that asks them (`voice_settings_not_supported`).
+//! A wrapper row also takes its settings (`pitch`, `intonation`, `volume`, `kana`),
+//! the same for every piece; a text in kana notation is not cut (a cut in the middle of
+//! the notation breaks its accents) and is one piece or `input_too_long`. A row of another
+//! engine leaves them out and says so in `X-AI-Ignored` (`GET /v1/engines` says which
+//! fields the answering engines take, `tts.params`).
 
 use crate::api::{ApiError, AppState, Principal};
 use crate::calls::{upstream_failed, Call, Wanted};
@@ -33,7 +36,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use ai_router_core::ai_service_client::heavy::SPEECH_TEXT_MAX_CHARS;
-use ai_router_core::ai_service_client::speech::{ReadingSettings, SpeechEngine};
+use ai_router_core::ai_service_client::speech::{ReadingSettings, SpeechEngine, INTONATION, PITCH, SPEED, VOLUME};
 use ai_router_core::ai_service_client::{
     tts_wrapper, AiService, SpeechRequest, TranscribeOptions, TranscribeStreamEvent, Voice,
 };
@@ -297,7 +300,7 @@ struct Reading {
     voice: Option<String>,
     speed: f32,
     stream: bool,
-    /// The wrapper's settings; a row of another engine refuses a reading that asks them.
+    /// The wrapper's settings; a row of another engine leaves them out (`X-AI-Ignored`).
     settings: ReadingSettings,
 }
 
@@ -310,12 +313,12 @@ fn parse_reading(body: &Bytes) -> Result<Reading, ApiError> {
     }
     let speed = match value.get("speed").filter(|speed| !speed.is_null()) {
         None => 1.0,
-        Some(speed) => speed.as_f64().filter(|speed| (0.5..=2.0).contains(speed)).ok_or_else(|| invalid("invalid_speed"))? as f32,
+        Some(speed) => speed.as_f64().filter(|speed| SPEED.contains(*speed)).ok_or_else(|| invalid("invalid_speed"))? as f32,
     };
     // The wrapper's settings, each in the range the wrapper takes; not the wrapper's row, not asked.
-    let setting = |field: &str, range: std::ops::RangeInclusive<f64>, code: &'static str| match value.get(field).filter(|setting| !setting.is_null()) {
+    let setting = |field: &str, range: ai_router_core::ai_service_client::speech::SettingRange, code: &'static str| match value.get(field).filter(|setting| !setting.is_null()) {
         None => Ok(None),
-        Some(setting) => setting.as_f64().filter(|number| range.contains(number)).map(Some).ok_or_else(|| invalid(code)),
+        Some(setting) => setting.as_f64().filter(|number| range.contains(*number)).map(Some).ok_or_else(|| invalid(code)),
     };
     let kana = match value.get("kana").filter(|kana| !kana.is_null()) {
         None => false,
@@ -325,7 +328,7 @@ fn parse_reading(body: &Bytes) -> Result<Reading, ApiError> {
         None => false,
         Some(stream) => stream.as_bool().ok_or_else(|| invalid("invalid_stream"))?,
     };
-    let settings = ReadingSettings { pitch: setting("pitch", -1.0..=1.0, "invalid_pitch")?, intonation: setting("intonation", 0.0..=4.0, "invalid_intonation")?, volume: setting("volume", 0.0..=4.0, "invalid_volume")?, kana };
+    let settings = ReadingSettings { pitch: setting("pitch", PITCH, "invalid_pitch")?, intonation: setting("intonation", INTONATION, "invalid_intonation")?, volume: setting("volume", VOLUME, "invalid_volume")?, kana };
     // The engine's own sound is WAV; the other formats OpenAI offers are not made.
     if let Some(format) = text("response_format")?.filter(|format| !format.is_empty()) {
         if format != "wav" {
@@ -385,10 +388,14 @@ pub async fn speech(State(state): State<AppState>, Extension(principal): Extensi
     // By the row's family: the protocols' engine or the VOICEVOX/COEIROINK wrapper.
     let service = SpeechEngine::for_row(state.serving.http.ai.clone(), &call.row).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?;
     // The reading's settings are the wrapper's: another engine has no pitch, intonation or
-    // volume to set, and reads no kana notation — the reading is refused, not read plainly.
-    if reading.settings.any() && !matches!(service, SpeechEngine::Wrapper(_)) {
-        return Err(invalid("voice_settings_not_supported"));
-    }
+    // volume to set and reads no kana notation, so they are left out of the reading (a text
+    // in kana notation is read as plain text) and the caller is told which (`X-AI-Ignored`),
+    // the way a field whisper cannot be asked is.
+    let wrapper = matches!(service, SpeechEngine::Wrapper(_));
+    let (settings, ignored) = match wrapper {
+        true => (reading.settings, Vec::new()),
+        false => (ReadingSettings::default(), reading.settings.asked()),
+    };
     // The wrapper's VOICEVOX list is known only while VOICEVOX runs, and asking for it starts it: a voice of the
     // form `voicevox.<number>` is taken as it is (the wrapper says if it does not know it), and no list is asked.
     // Any other voice must be of the list. With none named, the first of the list is the voice.
@@ -403,14 +410,18 @@ pub async fn speech(State(state): State<AppState>, Extension(principal): Extensi
             }
         }
     };
-    let wrapper = matches!(service, SpeechEngine::Wrapper(_));
-    let pieces = speech_text::pieces(&reading.input, SPEECH_TEXT_MAX_CHARS);
+    // A text in kana notation is one piece: a cut in the middle of the notation breaks its accents.
+    let pieces = match settings.kana {
+        true if reading.input.chars().count() > SPEECH_TEXT_MAX_CHARS => return Err(invalid("input_too_long")),
+        true => vec![reading.input.clone()],
+        false => speech_text::pieces(&reading.input, SPEECH_TEXT_MAX_CHARS),
+    };
     if reading.stream {
         let mut iter = pieces.into_iter();
         let first_piece = iter.next().ok_or_else(|| invalid("invalid_input"))?;
         let first_request = SpeechRequest { text: &first_piece, voice: &voice.id, speed: reading.speed, lang: &voice.lang };
         let mut first_rx = service
-            .speech_stream(&first_request, &reading.settings, piece_timeout(wrapper, 0))
+            .speech_stream(&first_request, &settings, piece_timeout(wrapper, 0))
             .await
             .map_err(|error| map_speech_error(&call.row, &error))?;
         let rest: Vec<String> = iter.collect();
@@ -430,7 +441,7 @@ pub async fn speech(State(state): State<AppState>, Extension(principal): Extensi
         let (tx, rx) = mpsc::channel::<Result<Bytes, Infallible>>(16);
         let row = call.row.clone();
         let response = ([(header::CONTENT_TYPE, HeaderValue::from_static("audio/wav"))], Body::from_stream(futures::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|item| (item, rx)) }))).into_response();
-        let answer = call.answer(response, &[]);
+        let answer = call.answer(response, &ignored);
         tokio::spawn(async move {
             let _turn = turn;
             if tx.send(Ok(first_chunk)).await.is_err() {
@@ -441,7 +452,7 @@ pub async fn speech(State(state): State<AppState>, Extension(principal): Extensi
             }
             for (offset, piece) in rest.into_iter().enumerate() {
                 let request = SpeechRequest { text: &piece, voice: &voice.id, speed: reading.speed, lang: &voice.lang };
-                match service.speech_stream(&request, &reading.settings, piece_timeout(wrapper, offset + 1)).await {
+                match service.speech_stream(&request, &settings, piece_timeout(wrapper, offset + 1)).await {
                     Ok(piece_rx) => {
                         if !forward_wav_piece(piece_rx, &tx, &row, true).await {
                             return;
@@ -463,12 +474,12 @@ pub async fn speech(State(state): State<AppState>, Extension(principal): Extensi
         let request = SpeechRequest { text: &piece, voice: &voice.id, speed: reading.speed, lang: &voice.lang };
         // A style the wrapper says is not there is the caller's mistake (`unknown_voice`), and a
         // kana notation it refuses is the caller's too (`422 invalid_kana`); neither is the engine's failure.
-        let sound = service.speech(&request, &reading.settings, piece_timeout(wrapper, index)).await.map_err(|error| map_speech_error(&call.row, &error))?;
+        let sound = service.speech(&request, &settings, piece_timeout(wrapper, index)).await.map_err(|error| map_speech_error(&call.row, &error))?;
         sounds.push(sound);
     }
     let sound = speech_text::join(&sounds).map_err(|error| upstream_failed(&call.row, &error))?;
     let response = ([(header::CONTENT_TYPE, HeaderValue::from_static("audio/wav"))], sound).into_response();
-    Ok(call.answer(response, &[]))
+    Ok(call.answer(response, &ignored))
 }
 
 #[cfg(test)]

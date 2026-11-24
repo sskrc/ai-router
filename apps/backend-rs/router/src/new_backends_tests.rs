@@ -190,6 +190,12 @@ async fn the_engines_list_the_wrappers_voices_without_starting_voicevox() {
     assert_eq!(voices.len(), 30, "COEIROINK's only");
     assert_eq!(voices[0], json!({"id": "coeiroink.140", "name": "Character 0 (のーまる)", "lang": "ja"}));
     assert_eq!(r.tts.voicevox_starts(), 0, "three rounds did not start VOICEVOX");
+    assert_eq!(
+        answer["tts"]["params"],
+        json!({"speed": {"min": 0.5, "max": 2.0, "default": 1.0}, "pitch": {"min": -1.0, "max": 1.0, "default": 0.0},
+               "intonation": {"min": 0.0, "max": 4.0, "default": 1.0}, "volume": {"min": 0.0, "max": 4.0, "default": 1.0}, "kana": {"default": false}}),
+        "the wrapper's settings, with its ranges"
+    );
     let credits: Vec<&str> = answer["tts"]["about"]["credits"].as_array().unwrap().iter().map(|credit| credit["text"].as_str().unwrap()).collect();
     assert_eq!(&credits[..2], ["VOICEVOX", "COEIROINK"]);
     assert!(answer["tts"]["about"]["credits"][2]["text"].as_str().unwrap().contains("terms of use"));
@@ -270,6 +276,33 @@ async fn a_reading_by_the_wrapper_takes_its_settings() {
     assert_eq!((refused.status, refused.code().as_str()), (StatusCode::UNPROCESSABLE_ENTITY, "invalid_kana"));
     let plain = say(json!({"input": "タナカタロー", "voice": "voicevox.3"})).await;
     assert_eq!(plain.status, StatusCode::OK, "{}", plain.text());
+}
+
+/// A text in kana notation is sent whole, never cut (a cut breaks its accents): one longer than
+/// the wrapper takes at once is refused before it is asked, where the same plain text is cut,
+/// and every piece of it is sent the same settings.
+#[tokio::test]
+async fn a_kana_reading_is_one_piece_and_every_piece_has_the_settings() {
+    let r = rig().await;
+    let token = r.env.token("app", &wide());
+    let say = |body: Value| r.env.post_json(&token, "/v1/audio/speech", &[], body);
+    let kana = "タロー'、コンニチワ'。".repeat(60);
+    assert!(kana.chars().count() <= 1_000);
+    let answer = say(json!({"input": kana, "voice": "voicevox.3", "kana": true})).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
+    assert_eq!(r.tts.requests("/tts"), 1, "one request");
+    assert_eq!(r.tts.last_tts().unwrap()["text"].as_str(), Some(kana.as_str()));
+    let streamed = say(json!({"input": kana, "voice": "voicevox.3", "kana": true, "stream": true})).await;
+    assert_eq!(streamed.status, StatusCode::OK, "{}", streamed.text());
+    assert_eq!(r.tts.requests("/tts/stream"), 1, "a stream is one request too");
+    let too_long = say(json!({"input": "タロー'。".repeat(201), "voice": "voicevox.3", "kana": true})).await;
+    assert_eq!((too_long.status, too_long.code().as_str()), (StatusCode::BAD_REQUEST, "input_too_long"));
+    assert_eq!(r.tts.requests("/tts"), 1, "the wrapper is not asked: a kana text is not cut");
+    // The same long text as plain text is cut, and the last piece too has the settings.
+    let plain = say(json!({"input": "これは長い文です。".repeat(300), "voice": "voicevox.3", "intonation": 2.0})).await;
+    assert_eq!((plain.status, plain.header("x-ai-ignored")), (StatusCode::OK, None));
+    assert!(r.tts.requests("/tts") >= 3, "{}", r.tts.requests("/tts"));
+    assert_eq!(r.tts.last_tts().unwrap()["intonation"], json!(2.0));
 }
 
 /// A long text is read piece by piece and joined into one WAV.

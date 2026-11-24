@@ -20,6 +20,7 @@ use crate::client::{RouterClient, CONTROL_TIMEOUT};
 use crate::error::Result;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// What the engines of a token's kinds can do, as the router last found.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -75,6 +76,22 @@ pub struct SpeechEngines {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub about: Option<EngineAbout>,
     pub voices: Vec<Voice>,
+    /// The fields of a reading (`POST /v1/audio/speech`) an answering engine takes, by name, with
+    /// their ranges: `speed` when any engine answers, the wrapper's `pitch`, `intonation`,
+    /// `volume` and `kana` when a `tts-wrapper` row does. A field not here is not taken (a row
+    /// that cannot leaves it out and says so, `X-AI-Ignored`): a screen offers only these.
+    #[serde(default)]
+    pub params: BTreeMap<String, SpeechParam>,
+}
+
+/// One field of a reading: its range (a number's) and what is read when it is not sent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpeechParam {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    pub default: serde_json::Value,
 }
 
 /// The music engines that answer, one per family: what a request for songs is cut to.

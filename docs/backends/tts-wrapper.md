@@ -186,11 +186,14 @@ AI-Router が読むのは `name`・`styles[].id`・`styles[].name`・`styles[].t
 
 | 欄 | 範囲・意味 |
 | --- | --- |
-| `text` | 1〜1,000 字 (Unicode の文字の数)。長い入力は AI-Router が文の終わり (なければ読点、なければ字数) で切って 1 片ずつ送る |
+| `text` | 1〜1,000 字 (Unicode の文字の数)。長い入力は AI-Router が文の終わり (なければ読点、なければ字数) で切って 1 片ずつ送る (`kana: true` のときは切らない) |
 | `voice` | **`voicevox:<数>`** か **`coeiroink:<数>`**。AI-Router の声の `id` (`voicevox.3`) の `.` を `:` にしたもの。`<数>` は ASCII の数字 10 桁まで・`u32` に収まる・符号なし・先頭の 0 なし |
 | `speed` | 0.5〜2.0 |
 
-ラッパー独自の `pitch`・`intonation`・`volume`・`kana`・`engine`・`speaker`・`sampling_rate` などは **送りません** (要るなら、ラッパー側の既定値で動くこと)。
+| `pitch`・`intonation`・`volume` | 呼び手が頼んだときだけ。−1〜1・0〜4・0〜4。長い入力を切ったときは、全部の片に同じ値 |
+| `kana` | 呼び手が `true` を頼んだときだけ `true`。このとき `text` は切らずに 1 片で送る (1,000 字を超えると呼び手に `input_too_long`) |
+
+ほかのラッパー独自の欄 (`engine`・`speaker`・`sampling_rate` など) は **送りません** (ラッパー側の既定値で動くこと)。
 
 応答: `200`・`Content-Type: audio/wav`・WAV の本体 (`Content-Length` つき)。WAV の条件は次のとおりで、満たさないと AI-Router は失敗にします。
 

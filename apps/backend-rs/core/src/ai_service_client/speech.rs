@@ -20,8 +20,8 @@ use tokio::sync::mpsc;
 /// The wrapper's settings for a reading: how high, how lively, how loud,
 /// and whether the text is AquesTalk-style kana notation rather than plain
 /// text. Only the wrapper takes them (its engines have the notions); a
-/// protocol engine is refused them here, as the router refuses them for a
-/// row of its family.
+/// protocol engine is refused them here. The router never sends them to one:
+/// for a row of its family it leaves them out and says so (`X-AI-Ignored`).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ReadingSettings {
     /// The pitch, −1 to 1.
@@ -37,9 +37,41 @@ pub struct ReadingSettings {
 impl ReadingSettings {
     /// Whether any of them is asked.
     pub fn any(&self) -> bool {
-        self.pitch.is_some() || self.intonation.is_some() || self.volume.is_some() || self.kana
+        !self.asked().is_empty()
+    }
+
+    /// The names of the fields asked (`kana` only when `true`): what a row of another
+    /// engine leaves out and says it did (`X-AI-Ignored`).
+    pub fn asked(&self) -> Vec<&'static str> {
+        [("pitch", self.pitch.is_some()), ("intonation", self.intonation.is_some()), ("volume", self.volume.is_some()), ("kana", self.kana)]
+            .into_iter()
+            .filter_map(|(name, asked)| asked.then_some(name))
+            .collect()
     }
 }
+
+/// The range of a number of a reading and what the engine reads when it is not sent: the
+/// wrapper's table (tts-wrapper's `docs/API.md`), the one place the request, the wrapper's
+/// client and `GET /v1/engines` read it from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SettingRange {
+    pub min: f64,
+    pub max: f64,
+    pub default: f64,
+}
+
+impl SettingRange {
+    pub fn contains(&self, value: f64) -> bool {
+        (self.min..=self.max).contains(&value)
+    }
+}
+
+/// The speed, which every engine takes.
+pub const SPEED: SettingRange = SettingRange { min: 0.5, max: 2.0, default: 1.0 };
+/// The wrapper's own.
+pub const PITCH: SettingRange = SettingRange { min: -1.0, max: 1.0, default: 0.0 };
+pub const INTONATION: SettingRange = SettingRange { min: 0.0, max: 4.0, default: 1.0 };
+pub const VOLUME: SettingRange = SettingRange { min: 0.0, max: 4.0, default: 1.0 };
 
 /// The speech engine of a row.
 #[derive(Debug, Clone)]

@@ -64,6 +64,7 @@ async fn the_engines_say_what_they_can_do() {
     assert_eq!(answer["separation"]["models"][1]["stems"], json!(["vocals", "drums", "bass", "other"]));
     assert_eq!(answer["tts"]["about"]["engine"], "mock");
     assert_eq!(answer["tts"]["voices"], json!([{"id": "jf_alpha", "name": "Alpha", "lang": "ja"}, {"id": "af_heart", "name": "Heart", "lang": "en"}]), "a voice outside the protocol is not offered");
+    assert_eq!(answer["tts"]["params"], json!({"speed": {"min": 0.5, "max": 2.0, "default": 1.0}}), "a protocol engine takes the speed, none of the wrapper's settings");
     let music = answer["music"]["engines"].as_array().unwrap();
     assert_eq!(music.iter().map(|engine| engine["family"].as_str().unwrap()).collect::<Vec<_>>(), ["music-gen", "yue2-turbo"]);
     assert_eq!((music[0]["limit_seconds"].as_u64(), music[0]["capabilities"]["length"].as_str()), (Some(120), Some("lyrics")), "the row's bound cuts the engine's 360");
@@ -135,6 +136,7 @@ async fn an_engine_that_is_not_asked_or_does_not_answer_offers_nothing() {
     let before = engines(&r, &token).await;
     assert!(before.get("checked_at").is_none(), "nothing was asked yet");
     assert_eq!((before["separation"]["models"].as_array().unwrap().len(), before["tts"]["voices"].as_array().unwrap().len()), (0, 0));
+    assert_eq!(before["tts"]["params"], json!({}), "no engine answers, no field is offered");
     assert_eq!(before["music"]["engines"], json!([]));
     assert_eq!(before["image-gen"], json!({"max_side": 0, "max_count": 0}));
 
@@ -149,7 +151,7 @@ async fn an_engine_that_is_not_asked_or_does_not_answer_offers_nothing() {
     env.learn().await;
     let after = env.get(&token, "/v1/engines").await.json();
     assert_eq!(after["separation"]["models"], json!([]));
-    assert_eq!(after["tts"], json!({"voices": []}));
+    assert_eq!(after["tts"], json!({"voices": [], "params": {}}), "no voice and no field of a reading");
     assert_eq!(after["music"]["engines"], json!([]), "an engine that does not answer is not there");
     assert!(after["checked_at"].as_i64().unwrap() > 0, "the round did ask");
 }
