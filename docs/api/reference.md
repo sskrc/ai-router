@@ -131,7 +131,7 @@ GPU と行の枠は、要求のクラスの順に割り当てます。
 | `GET /admin/arbiter` ほか `/admin/*` | 管理トークン (`admin`) | — | 管理の API | [admin-api.md](admin-api.md) |
 | `GET /ui/`・`/ui/*` (`/` は `/ui/` へ移す) | 不要 | — | 管理画面のビルド (`admin_ui_dir` があるときだけ) | — |
 
-`v1/turns`・`/v1/session-tokens` (ターン API・短いトークン) は AI-Router にありません (`404 not_found`)。チャットのハーネスは別のプロダクト `sskrc/ai-chat` です。
+`v1/turns`・`/v1/session-tokens` (ターン API・短いトークン) は AI-Router にありません (`404 not_found`)。チャットのハーネスは RAG-System (`sskrc/RAG-System-2`) のものです。
 
 ## 3. ルートごとの詳細
 

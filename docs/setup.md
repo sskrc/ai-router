@@ -52,7 +52,7 @@ DEV_PUBLIC_BIND_ADDRESS=127.0.0.1 ./ai-router-setup.sh --dev   # 設定は ai-ro
 | rustup | 入る | 入る | `RUSTUP_INIT_SHA256` |
 | Web 検索の SearXNG | Docker (Docker の apt のリポジトリ) の compose。イメージは各アーキテクチャの像を束ねた索引のダイジェストで固定 | 同じ | `setup/container/93-searxng.sh` (`SEARXNG_IMAGE`)・`setup/container/10-packages.sh` (`DOCKER_REPO_KEY_FINGERPRINT`) |
 
-入れない・動かないものがあります。**`run_code` (コードの実行環境) と yt-dlp は入れません。** どちらもチャットのもので、チャットサーバー (`sskrc/ai-chat`) のインストーラが入れます。Docker は Web 検索の SearXNG のためだけに入ります (`INSTALL_SEARXNG`)。Office の文書を PDF にする LibreOffice も入れません。
+入れない・動かないものがあります。**`run_code` (コードの実行環境) と yt-dlp は入れません。** どちらもチャットのもので、RAG-System (`sskrc/RAG-System-2`) のインストーラが入れます。Docker は Web 検索の SearXNG のためだけに入ります (`INSTALL_SEARXNG`)。Office の文書を PDF にする LibreOffice も入れません。
 
 ## セットアップの流れ
 
@@ -93,7 +93,7 @@ AI サービスの一覧 (名前・系統・ユニット・ポート・入れる
 ### 利用者とデータ
 
 - `ai-service`: AI サービスと埋め込みのサービスと Whisper が動く利用者 (ファイルを読むので root では動かさない。ユニットごとに PID 名前空間とシステムコールの絞りがあり、データディレクトリは空に見える)
-- `ai-convert`: AI-Router が root から変換の子 (ffmpeg・画像の子・高解像度化など) を動かすときの利用者 (名前は [setup/constants.json](../setup/constants.json)。サーバーも同じファイルを読む)。実際の子は、作業場所ごとに uid の束 3,000,000〜3,004,095 の 1 つで動く。MCP サーバーの利用者 `ai-mcp` とその家 `/var/lib/ai-mcp` は A3 で無くなった (MCP はチャットサーバー `sskrc/ai-chat` のもの)。前の版が作ったものは、運用者が消す (`userdel ai-mcp`・`rm -r /var/lib/ai-mcp`)
+- `ai-convert`: AI-Router が root から変換の子 (ffmpeg・画像の子・高解像度化など) を動かすときの利用者 (名前は [setup/constants.json](../setup/constants.json)。サーバーも同じファイルを読む)。実際の子は、作業場所ごとに uid の束 3,000,000〜3,004,095 の 1 つで動く。MCP サーバーの利用者 `ai-mcp` とその家 `/var/lib/ai-mcp` は A3 で無くなった (MCP はチャットのもので、チャットは RAG-System (`sskrc/RAG-System-2`) のもの)。前の版が作ったものは、運用者が消す (`userdel ai-mcp`・`rm -r /var/lib/ai-mcp`)
 - `ai-searxng`: Web 検索の SearXNG のコンテナが動く利用者 (`INSTALL_SEARXNG`。ログインもホームも無い。SearXNG の設定の持ち主)
 - データ: `AI_CONTAINER_DATA_DIR` (既定 `/srv/ai-data`) に、AI-Router のデータベース (`router/`)・Ollama のモデル・ログが入る。中の `router`・`system`・`logs`・`tmp` は root の 0700。トップは、ホストのマウント (`AI_DATA_DIR`) があるときは root だけが入れるようにし (`claim_data_mount_root`)、マウントの無い dev では 0755 のまま。ビルドの成果物とモデルは `/var/lib/ai-router-state/` (木を入れ替えても残る)。**`AI_DATA_DIR` にホストのディレクトリを書くと、コンテナを作り直してもデータが残る**。外す・差し替えるのは `ALLOW_DATA_MOUNT_CHANGE = true` のときだけ
 

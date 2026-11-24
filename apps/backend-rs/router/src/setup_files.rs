@@ -91,7 +91,7 @@ fn an_extra_text_with_a_table_of_the_chats_host_stops_the_setup() {
     for (name, table) in [("turns", "[turns]\nhttp_request = true"), ("harness", "[harness]\nweb_search = false"), ("mcp", "[harness.mcp_servers.docs]\ncommand = \"/usr/local/bin/docs-mcp\""), ("turns-yt", "[turns]\nyt_dlp = true")] {
         let said = render_refusal(&format!("chat-{name}"), &format!("AI_ROUTER_EXTRA_TOML = \"\"\"\n{table}\n\"\"\"")).unwrap_or_else(|| panic!("{table} was taken"));
         let wanted = if table.starts_with("[turns]") { "[turns]" } else { "[harness]" };
-        assert!(said.contains(&format!("AI_ROUTER_EXTRA_TOML の {wanted} は、AI-Router にはもうありません")) && said.contains("sskrc/ai-chat"), "{table}: {said}");
+        assert!(said.contains(&format!("AI_ROUTER_EXTRA_TOML の {wanted} は、AI-Router にはもうありません")) && said.contains("AI-Router を呼ぶアプリ") && !said.contains("ai-chat"), "{table}: {said}");
     }
     // The tables the router has are still taken.
     assert!(render_refusal("chat-ok", "AI_ROUTER_EXTRA_TOML = \"\"\"\n[arbiter]\nmargin_mb = 256\n\"\"\"").is_none());

@@ -1,9 +1,9 @@
 //! CORS: AI-Router serves no page of another origin (docs/ai-router.md, "CORS").
 //!
 //! No token lists an origin: a page that called AI-Router directly with a short token
-//! was the chat's way in (`cors_origins` of a token's policy), and the chat server
-//! has its own, in front of the apps (`sskrc/ai-chat`, chat-product-split-2026-11-07.md
-//! A1). The only page of a browser that calls AI-Router is its own admin screen, which
+//! was the chat's way in (`cors_origins` of a token's policy, gone with A1 of
+//! chat-product-split-2026-11-07.md); the chat is the app's own now, and the app's
+//! server calls AI-Router, not a page. The only page of a browser that calls AI-Router is its own admin screen, which
 //! it serves under `/ui/` from its own origin.
 //!
 //! - A request that carries an `Origin` other than the router's own is refused (403

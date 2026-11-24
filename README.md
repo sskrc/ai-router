@@ -1,10 +1,10 @@
 # AI-Router
 
-AI の土台のサーバーです。LLM と AI サービスの振り分け・GPU の割り振りとモデルの載せ下ろし (埋め込みも、ほかのモデルと同じ規則)・ジョブ・Web 検索を、アプリケーションから分けて出します。持つのは互換 API (`/v1/chat/completions`・`/v1/messages`) と、GPU の順番待ち・窓・ファイルの仮置き・AI サービスの API で、**エージェント (チャットのハーネス) は持ちません**。別の機械のエンジン (VOICEVOX・COEIROINK・TripoSR・HyperFlow) の行も指せます (下)。チャットは別のプロダクト [ai-chat](https://github.com/sskrc/ai-chat) で、AI-Router を LLM の行き先の 1 つとして呼びます。
+AI の土台のサーバーです。LLM と AI サービスの振り分け・GPU の割り振りとモデルの載せ下ろし (埋め込みも、ほかのモデルと同じ規則)・ジョブ・Web 検索を、アプリケーションから分けて出します。持つのは互換 API (`/v1/chat/completions`・`/v1/messages`) と、GPU の順番待ち・窓・ファイルの仮置き・AI サービスの API で、**エージェント (チャットのハーネス) は持ちません**。別の機械のエンジン (VOICEVOX・COEIROINK・TripoSR・HyperFlow) の行も指せます (下)。チャットは [RAG-System](https://github.com/sskrc/RAG-System-2) のもので、AI-Router を LLM の行き先の 1 つとして呼びます。
 もとは [RAG-System](https://github.com/sskrc/RAG-System-2) の一部で、2026-11-02 にこのリポジトリへ分けました (経緯は [docs/AI/prs/repo-split-2026-11-02.md](docs/AI/prs/repo-split-2026-11-02.md))。
 呼ぶ側は URL とアクセストークンだけを持ち、ほかのアプリケーションも同じ仕組みで使えます。
 
-何が動くかと API は [docs/ai-router.md](docs/ai-router.md) に、AI の機能の一覧は [docs/ai-features.md](docs/ai-features.md) にあります。チャットの道具・ハーネス・ターン API は、ai-chat のリポジトリ (`README.md`・`docs/chat-harness.md`・`docs/chat-protocol.md`) にあります。
+何が動くかと API は [docs/ai-router.md](docs/ai-router.md) に、AI の機能の一覧は [docs/ai-features.md](docs/ai-features.md) にあります。チャットの道具とハーネスは、RAG-System のリポジトリ (`docs/AI_Chat.md`・`docs/chat-harness.md`) にあります。
 
 ## 中身
 
@@ -80,7 +80,7 @@ AI-Router を呼ぶアプリ (つなぎ方と例は [docs/connect-apps.md](docs/
 
 - Rust: `ai-router-client`・`ai-contract` を、Release の `ai-router-crates-vX.Y.Z.tar.gz` (展開すると `ai-router/apps/backend-rs/…`。独自の workspace の根を持つ) の path 依存で。`scripts/pack-crates.sh` が作る。同じ tarball に LLM の API の口 `llm-wire` も入る (チャットサーバーが取る。[docs/ai-router.md の「Release の crate」](docs/ai-router.md#release-の-crate))。
 - 画面: AI-Router の型 `@sskrc/ai-router-types` を、Release の資産の tarball (`sskrc-ai-router-types-<版>.tgz`) で (sha256 を固定し、`pnpm.overrides` の `file:` で向ける)。`scripts/pack-packages.sh` が作る。
-- チャット (`ai-host-contract`・`@sskrc/chat-ui`・`@sskrc/chat-types`・`@sskrc/chat-sdk`) は、`v0.3.0` からこのリポジトリの Release に入りません。チャットのリポジトリ `sskrc/ai-chat` の Release が配ります (`v0.2.0` までは、ここに入っていた)。チャットのターン API・短いトークン・`[turns]`・`[harness]` は、A1 でこのサーバーから消えました。ターン API を呼んでいたアプリは、`sskrc/ai-chat` のチャットサーバーを呼びます。
+- チャット (`ai-host-contract`・`@sskrc/chat-ui`・`@sskrc/chat-types`・`@sskrc/chat-sdk`) は、`v0.3.0` からこのリポジトリの Release に入りません。(`v0.2.0` までは、ここに入っていた)。チャットのターン API・短いトークン・`[turns]`・`[harness]` は、A1 でこのサーバーから消えました。チャットは当時 `sskrc/ai-chat` へ分けましたが、2026-11-20 に ai-chat を廃止して RAG-System (`sskrc/RAG-System-2`) へ戻しました。いまチャットは RAG-System のアプリの中にあり、パッケージとしては配りません。
 
 ### v0.4.0 の破壊的変更 (v0.3.0 から)
 
@@ -91,7 +91,7 @@ A1 で AI-Router からチャットの機能を外した版です (記録 [docs/
 - `llm-wire`: 組を渡さない口が既定で下書きにしていたハーネスの 3 つの道具 (`Drafted::harness_files`) が無い。下書きにする道具は呼び手が `with_drafted` で渡す。
 - `@sskrc/ai-router-types`: `exports` から `./turn`・`./chatTools`・`./hostTools` が消えた。
 - AI-Router のサーバー: ターン API (`/v1/turns` ほか)・短いトークン (`airs_`・`POST /v1/session-tokens`)・トークンの方針の `tools`・`mcp_servers`・`skip_confirmation`・`session_tokens_per_user`・`cors_origins`・設定 `[turns]`・`[harness]`・`ai_tool_policy` が無い。`GET /v1/capabilities` に `tools`・`mcp_servers` が無い。前の `router.db` は開くときに止まる (消して作り直す)。
-- **順番**: v0.3.0 の `ai-router-client` は `Capabilities.tools` を必須の欄として読むので、新しい AI-Router の `capabilities` を読めない。新しいクライアントは古い AI-Router の答えを読める。取り込む側 (RAG-System・ai-chat) を先に v0.4.0 に替えてから、AI-Router を入れ替える。
+- **順番**: v0.3.0 の `ai-router-client` は `Capabilities.tools` を必須の欄として読むので、新しい AI-Router の `capabilities` を読めない。新しいクライアントは古い AI-Router の答えを読める。取り込む側 (RAG-System。当時は ai-chat も) を先に v0.4.0 に替えてから、AI-Router を入れ替える。
 
 ### v0.5.0 の変更 (v0.4.0 から)
 
@@ -101,7 +101,7 @@ A1 で AI-Router からチャットの機能を外した版です (記録 [docs/
 - `ai-router-client`: `JobKind` に `Video`・`Mesh`、`Engines` に `video_gen`・`mesh_gen` (`GET /v1/engines` では `video-gen`・`mesh-gen`) が増えた。`Capabilities` の `services`・`rows` に、新しい `kind` (`video-gen`・`mesh-gen`) が出る。
 - `@sskrc/ai-router-types`: `Family`・`AiEndpoint` (`router_mode`)・`AI_ENDPOINT_SERVICES`・`AI_SERVICE_TRAITS` に新しい行が増えた。
 - AI-Router のサーバー: `app` の型のトークンの方針が `video-gen`・`mesh-gen` を許す (`index` は許さない。**すでに作ったトークンの方針は、`apply-config` で当て直すまで変わらない**)。`kind: "video"`・`"mesh"` のジョブは、方針が許さないトークンには `403 service_not_allowed` です。行に `router_mode` (`openai` の行だけ) が増えた。
-- **順番 (破壊的)**: v0.4.0 以前の `ai-router-client` は、`ServiceKind` の知らない値 (`video-gen`・`mesh-gen`) を含む `capabilities` を読めない (知らない値を読み飛ばさない)。新しいクライアントは古い AI-Router の答えを読める。**取り込む側 (RAG-System・ai-chat) を先に v0.5.0 に替えてから、AI-Router を入れ替える**。
+- **順番 (破壊的)**: v0.4.0 以前の `ai-router-client` は、`ServiceKind` の知らない値 (`video-gen`・`mesh-gen`) を含む `capabilities` を読めない (知らない値を読み飛ばさない)。新しいクライアントは古い AI-Router の答えを読める。**取り込む側 (RAG-System。当時は ai-chat も) を先に v0.5.0 に替えてから、AI-Router を入れ替える**。
 
 ### v0.7.1 の変更 (v0.7.0 から)
 
@@ -133,7 +133,7 @@ A1 で AI-Router からチャットの機能を外した版です (記録 [docs/
 - **管理画面の作り直しと管理 API**: ダッシュボード・サーバーとモデルのチェック選択・3 手のウィザード・トークンのプリセットと記録・困っていることの表示・ベンチマーク・文書の画面。モデル一覧の取得・アンロード・ベンチマーク・活動・GPU・問題の判定の管理 API。
 - **Demucs ほか**: separator に Demucs の複数ステムのモデルが増えた。
 - `@sskrc/ai-router-types`: `aiSettings`・`arbiter` が今の形に変わった (`files_bytes` ほかが消える)。`exports` は v0.5.0 と同じ 4 行。
-- **順番**: 取り込む側 (RAG-System・ai-chat) を先に v0.6.0 に替えてから、AI-Router を入れ替える。入れ替えでは `router.db` を作り直す (トークンは作り直し)・`router.toml` の `[files]` の `total_mb`・`files_per_owner` を消す。**実エンジンでの確認は v0.5.0 のときと同じく未**。
+- **順番**: 取り込む側 (RAG-System) を先に v0.6.0 に替えてから、AI-Router を入れ替える。入れ替えでは `router.db` を作り直す (トークンは作り直し)・`router.toml` の `[files]` の `total_mb`・`files_per_owner` を消す。**実エンジンでの確認は v0.5.0 のときと同じく未**。
 
 #### 埋め込みを常駐から外した (v0.6.0 に入った)
 

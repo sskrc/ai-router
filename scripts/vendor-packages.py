@@ -7,8 +7,8 @@ the manifests at the root whose asset is a package's tarball
 An app of a workspace that uses one names it by its version
 (`"@sskrc/<name>": "0.2.0"`), which is also what a package of this repository
 says of it in the tarball `pnpm pack` writes. The package.json at the root of
-each workspace (this one's: the chat's, which had a workspace of its own here, went to
-sskrc/ai-chat, chat-product-split-2026-11-07.md A1) has a `pnpm.overrides` that points
+each workspace (this one's: the chat's, which had a workspace of its own here, left with
+A1 of chat-product-split-2026-11-07.md and is the app's own now) has a `pnpm.overrides` that points
 the name at the tarball scripts/assets-dist.py puts under vendor/ (`file:vendor/...`).
 A version raised in the manifest (its row's `path` and `asset`, then `assets-dist.py pin`) moves both by
 

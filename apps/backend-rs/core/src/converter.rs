@@ -1515,8 +1515,8 @@ mod tests {
     /// workspace kills everything of its uid when it ends, and each product
     /// claims its uids in a place of its own, so one pool on one machine would
     /// let either kill the other's converters. The chat's numbers are written
-    /// here (its repository, sskrc/ai-chat, writes them too: nothing here can
-    /// read it).
+    /// here (the chat is the app's own now, and the app writes them too:
+    /// nothing here can read it).
     #[test]
     fn the_pool_is_not_the_chats() {
         const CHATS: std::ops::Range<u32> = 3_100_000..3_100_000 + 4096;

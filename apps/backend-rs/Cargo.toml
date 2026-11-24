@@ -10,8 +10,9 @@
 #   first app's foundations, kept apart from it (ai-router-split-2026-11-02.md).
 #
 # The chat's loop (ai-harness) and what an app that hosts a turn reads and writes
-# (ai-host-contract) are not here: they are the chat server's, in the repository
-# `sskrc/ai-chat` (chat-product-split-2026-11-07.md A1). Nothing in this
+# (ai-host-contract) are not here (chat-product-split-2026-11-07.md A1): they are
+# the app's own since 2026-11-20, when the chat server that first took them was
+# retired. Nothing in this
 # workspace depends on them (`the_chat_is_not_in_ai_router` of the router's guards).
 [workspace]
 members = ["core", "contract", "llm-wire", "router", "router/client"]

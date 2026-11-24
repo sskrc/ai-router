@@ -74,8 +74,8 @@ fn the_router_does_not_decode_pictures_itself() {
 }
 
 /// The chat is not in this repository: its host (the turn API, the harness it runs,
-/// the host contract) went to the chat server's repository, `sskrc/ai-chat`
-/// (chat-product-split-2026-11-07.md A1). What stood for it here is gone, and none
+/// the host contract) left with A1 of chat-product-split-2026-11-07.md, and is the
+/// app's own since 2026-11-20 (the chat server that first took it is retired). What stood for it here is gone, and none
 /// of it comes back by a path dependency: the router builds on `ai-router-core`,
 /// `ai-router-client`, `llm-wire` and what they build on.
 #[test]
@@ -95,7 +95,7 @@ fn the_chat_is_not_in_ai_router() {
         "apps/ai-types/src/chatTools.generated.ts",
         "apps/ai-types/src/hostTools.generated.ts",
     ] {
-        assert!(!root.join(gone).exists(), "{gone} is back: the chat's host is the chat server's (sskrc/ai-chat), not AI-Router's");
+        assert!(!root.join(gone).exists(), "{gone} is back: the chat's host is the app's, not AI-Router's");
     }
     // The workspace's own lock names no crate of the chat, and the router has no
     // dependency on one.

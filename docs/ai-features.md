@@ -1,7 +1,7 @@
 # AI 機能
 
 AI-Router を呼ぶアプリが、保存されたファイルに自動でかける AI 処理 (インデックス・OCR・文字起こし・写真解析など) があります。使うモデルは画像キャプションの LLM・OCR・顔検出・画像埋め込み・文字起こし・テキスト埋め込みと種類が多く、それぞれを別の GPU に置けるとは限りません。そのうえファイルは処理の途中でも届き続けます。チャットのように利用者が画面の前で待つ呼び出しが同じ GPU を使う構成では、インデックスのバッチが終わるまでその応答を待たせるわけにもいきません。そこで、アプリの AI 処理は、モデルごとのキューとステージ単位のバッチを、AI-Router の窓 (「今この分だけ送ってよい」という許可。[ai-router.md](ai-router.md#窓)) の下で動かし、急ぎの呼び出し (`interactive`・`user_job`) が同じグループの別のモデルを待つと、AI-Router が窓を引き取って GPU を空けます。
-チャットは AI-Router のものではありません。別のプロダクト `sskrc/ai-chat` (チャットサーバー) のもので、AI-Router を LLM の行き先の 1 つとして互換 API で呼びます (A1 で、AI-Router からターン API・ハーネスの設定 `[turns]`・`[harness]` を外しました。[chat-product-split-a1-2026-11-14.md](AI/prs/chat-product-split-a1-2026-11-14.md))。チャットの道具・ハーネスの動き・ターン API は、ai-chat のリポジトリの `README.md`・`docs/chat-harness.md`・`docs/chat-protocol.md` にあります。ファイルのツールは、チャットを組み込むアプリ (RAG-System) のものです。
+チャットは AI-Router のものではありません。RAG-System (`sskrc/RAG-System-2`) のもので、AI-Router を LLM の行き先の 1 つとして互換 API で呼びます (A1 で、AI-Router からターン API・ハーネスの設定 `[turns]`・`[harness]` を外しました。[chat-product-split-a1-2026-11-14.md](AI/prs/chat-product-split-a1-2026-11-14.md))。チャットの道具とハーネスの動きは、RAG-System のリポジトリの `docs/AI_Chat.md`・`docs/chat-harness.md` にあります (A1 で分けた先の `sskrc/ai-chat` は、2026-11-20 に廃止して RAG-System へ戻りました)。
 
 この文書の「インデックスのパイプライン」から「画像の高解像度化・要約・Web 検索」まで・「動画・音声・画像のそのほかの機能」・「AI バックエンドの設定画面」は、AI-Router を呼ぶアプリ (ファイルを保存してインデックスを作るアプリ) の側の実装の説明で、AI-Router のコードではありません。呼ぶ側の文書が正です (つなぐ側の文書は、つなぐ側のリポジトリが持ちます。[connect-apps.md](connect-apps.md))。AI-Router の側 (行の表・用途の割り当ての値・束・ai-worker・重い AI サービスの約束・デバイスの選び方) は、それぞれの節に書きます。
 
@@ -228,14 +228,14 @@ OCR・顔検出・類似判定・意味検索の有効/無効はバックエン�
 
 ## AI チャット
 
-チャットは AI-Router のものではなく、別のプロダクト `sskrc/ai-chat` (チャットサーバー) のものです。ここにあったチャットの記述 (モデルの選び方・思考の深さ・確認のカード・ファイルのツール・生成の道具・声とカメラ・MCP・`http_request`・`create_simulation` ほか) は、チャットのリポジトリと、チャットを組み込むアプリ (RAG-System) の文書へ移しました (記録 [docs-cleanup-v2-2026-11-15.md](AI/prs/docs-cleanup-v2-2026-11-15.md))。AI-Router の側から見えるのは次だけです。
+チャットは AI-Router のものではなく、RAG-System (`sskrc/RAG-System-2`) のものです。ここにあったチャットの記述 (モデルの選び方・思考の深さ・確認のカード・ファイルのツール・生成の道具・声とカメラ・MCP・`http_request`・`create_simulation` ほか) は、RAG-System の文書へ移しました (記録 [docs-cleanup-v2-2026-11-15.md](AI/prs/docs-cleanup-v2-2026-11-15.md))。AI-Router の側から見えるのは次だけです。
 
 - 互換 API: チャットサーバーは `POST /v1/messages` (Anthropic の形) で LLM の行を呼びます。拡張の見出し (要求の `X-AI-End-User`・`X-AI-Wait-Events`) と、クラスの見出し `X-AI-Priority` が使えます ([ai-router.md の「POST /v1/chat/completions・POST /v1/messages」](ai-router.md#post-v1chatcompletionspost-v1messages))。
 - 道具が頼む API: 文字起こし・読み上げ・画像と音楽と動画とメッシュの生成・高解像度化・音の分離・Web 検索は、AI-Router のジョブと API です (`POST /v1/jobs`・`/v1/audio/*`・`/v1/images/generations`・`/v1/search`)。AI-Router は呼び手のファイルを預からないので、入力は要求の本文で送り、出力は応答の流れで受けます。
 - 使えるもの: `GET /v1/capabilities` が答えます (モデル・サービスの死活・上限)。チャットのツールの一覧はチャットサーバーの `/v1/capabilities` が出します。
 - 行の欄: 思考の深さ (`thinking`・`thinking_level`・`thinking_levels`・`thinking_wire`)・画像 (`images`)・窓 (`context_length`) は、LLM の行の欄です (上の「エンドポイントとグループ」)。
 
-チャットの道具の一覧は `sskrc/ai-chat` の `README.md` の「サーバー自身の道具」、ハーネスの動きは `docs/chat-harness.md`、ターン API は `docs/chat-protocol.md` です。
+チャットの道具の一覧は RAG-System の `docs/AI_Chat.md` の「ツール一覧」、ハーネスの動きは `docs/chat-harness.md` です。
 
 ## 読み上げ・音源の分離・画像と音楽の生成 (重い AI サービス)
 

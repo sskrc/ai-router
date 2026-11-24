@@ -1,24 +1,27 @@
 //! What this crate shares, word for word, with the copies of its foundations
-//! in the chat's (`ai-chat-base`, `apps/backend-rs/base/src` of the repository
-//! `sskrc/ai-chat`, B1 of chat-product-split-2026-11-07.md): the tests that hold the capped read, the
+//! in the chat's (`ai-chat-base`, B1 of chat-product-split-2026-11-07.md; since
+//! 2026-11-20 the chat is the app's own, and those copies are the app's
+//! foundations crate's, the one this crate was copied from): the tests that hold the capped read, the
 //! scratch path and the converters, and the declarations of
 //! ffmpeg's input guard and the converters' seccomp filter
 //! (repo-split-2026-11-02.md, "ずれの恐れがある写し";
 //! ai-router-copies-guard-2026-11-08.md).
 //!
-//! The chat's `base/src/guards.rs` holds its copies to a table of
+//! The chat's `base/src/guards.rs` held its copies to a table of
 //! fingerprints, and this file holds this crate's to the same table, read the
-//! same way: `test_body`, `declaration` and `fingerprint` are the chat's, line
-//! for line. A change on this side fails here; it is carried to the chat's
-//! copy, then both tables take the new fingerprint. The chat's tree is a
-//! repository of its own (D1; it left this one at A1), so neither side can read
-//! the other's files, and the tables are what both keep.
+//! same way: `test_body`, `declaration` and `fingerprint` were the chat's, line
+//! for line. When the chat went back into the app, `ai-chat-base`'s copies were
+//! folded into the app's foundations crate and that table went with them: the
+//! app keeps none. This one still holds this crate's copies, so a change on
+//! this side fails here; it is carried by hand to the app's copy (the row of
+//! repo-split-2026-11-02.md says where), then the table here takes the new
+//! fingerprint. The two are repositories of their own, so neither side can read
+//! the other's files.
 //!
 //! No longer shared (chat-product-split-a3-2026-11-15.md): the egress proxy,
 //! which went with yt-dlp (the chat's copy stays, for yt-dlp and its MCP
 //! servers), and `a_converter_has_no_network`, whose second half is the
-//! chat's one converter that keeps the network. The chat's table keeps their
-//! rows; this one has none.
+//! chat's one converter that keeps the network. This table has no rows of them.
 //!
 //! A fingerprint reads a test from its `fn` on, so it does not see the test
 //! kept from running by an attribute (`#[ignore]`, a `#[cfg]`, no `#[test]`)
@@ -108,8 +111,8 @@ const SHARED_DECLARATIONS: &[(&str, &str, &str)] = &[
 ];
 
 /// What a failure here asks for.
-const CARRY: &str = "see the copy's row in repo-split-2026-11-02.md (\"ずれの恐れがある写し\"), make the same change in the chat's repository \
-     (sskrc/ai-chat, apps/backend-rs/base/src/<file>: the code and the test), then replace the fingerprint here and in the chat's base/src/guards.rs";
+const CARRY: &str = "see the copy's row in repo-split-2026-11-02.md (\"ずれの恐れがある写し\"), make the same change in the app's copy \
+     (the code and the test; the chat's copies were folded into it), then replace the fingerprint here";
 
 /// The text of `file` in this crate's `src/`.
 fn core_source(file: &str) -> String {
@@ -234,8 +237,8 @@ fn declaration_findings(file: &str, text: &str, name: &str, expected: &str) -> V
 
 /// This crate's copies of the tests it shares with the chat's foundations
 /// keep the bodies of the table, and run. When this fails, a test changed
-/// here (carry the change to the chat's copy, then the fingerprint to both
-/// tables: [`CARRY`]), or it no longer runs (let it run: the chat's copy
+/// here (carry the change to the app's copy, then the fingerprint to the
+/// table: [`CARRY`]), or it no longer runs (let it run: the app's copy
 /// still holds what it holds).
 #[test]
 fn the_tests_shared_with_the_chats_copies_keep_their_bodies() {
@@ -257,8 +260,8 @@ fn the_tests_shared_with_the_chats_copies_keep_their_bodies() {
 
 /// This crate's declarations of ffmpeg's input guard and the converters'
 /// seccomp filter keep the text of the table: a demuxer allowed on one side
-/// and not the other, or a call refused on one side only, fails here or in the
-/// chat's. When this fails, carry the change ([`CARRY`]).
+/// and not the other, or a call refused on one side only, fails here. When this
+/// fails, carry the change ([`CARRY`]).
 #[test]
 fn the_declarations_shared_with_the_chats_copies_keep_their_text() {
     let mut found = Vec::new();

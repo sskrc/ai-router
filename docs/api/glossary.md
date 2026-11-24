@@ -66,7 +66,7 @@ AI-Router の API・設定・ログに出てくる語と、その意味の対応
 | 語 | 意味 |
 | --- | --- |
 | 用途の割り当て (`ai_assignments`) | 呼び手のアプリが持つ設定。用途 (チャット・キャプション・字幕の翻訳) ごとに、AI-Router の `/v1/models` の `id` を書く |
-| ai-chat | AI-Router とは別のプロダクト (`sskrc/ai-chat`)。チャットのハーネス・ツール・ターン API を持ち、AI-Router を LLM の行き先の 1 つとして互換 API で呼ぶ |
+| ai-chat | 廃止したチャットサーバー (`sskrc/ai-chat`)。2026-11-14 に AI-Router からチャットを分けた先で、2026-11-20 に廃止し、チャットは RAG-System (`sskrc/RAG-System-2`) へ戻った。いまチャットのハーネス・ツールは RAG-System のもので、AI-Router を LLM の行き先の 1 つとして互換 API で呼ぶ |
 | RAG-System | AI-Router を呼ぶアプリの 1 つ (ファイル共有と検索)。インデックスの裏方に `index` の型のトークンを使う |
 
 ## 4. 画面の用語の対応

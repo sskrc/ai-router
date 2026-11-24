@@ -1,7 +1,8 @@
 //! What AI-Router no longer is: the chat's host (chat-product-split-2026-11-07.md
 //! A1). The turn API, the short tokens, the chat's `[turns]` and `[harness]`, the
-//! chat's fields of a token's policy and the `tools` of the capabilities went to the
-//! chat server (`sskrc/ai-chat`); AI-Router is the compatible API, the windows, the
+//! chat's fields of a token's policy and the `tools` of the capabilities left with the
+//! chat, which is the app's own since 2026-11-20 (the chat server that first took
+//! them is retired); AI-Router is the compatible API, the windows, the
 //! jobs, the embeddings, the AI services and the GPU's order.
 //!
 //! Each test says that one of them is gone, and that its absence is an answer and
@@ -84,10 +85,10 @@ fn the_configuration_refuses_the_chats_tables() {
     ] {
         let error = Config::parse(&format!("{head}{table}")).expect_err(table).to_string();
         assert!(error.contains(&format!("unknown field `{key}`")), "{table}: {error}");
-        assert!(error.contains("sskrc/ai-chat"), "the file is told where the chat's tables went: {error}");
+        assert!(error.contains("the chat is the app's own") && !error.contains("ai-chat"), "the file is told where the chat is: {error}");
     }
     let typo = Config::parse("listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[tunrs]\n").expect_err("a typo").to_string();
-    assert!(typo.contains("unknown field") && !typo.contains("sskrc/ai-chat"), "a misspelt table is not said to have moved: {typo}");
+    assert!(typo.contains("unknown field") && !typo.contains("the chat is"), "a misspelt table is not said to have moved: {typo}");
     // The web search the router answers (`POST /v1/search`) is its own table, as it was.
     assert!(Config::parse(&format!("{head}[search]\nsearxng_url = \"http://127.0.0.1:8080\"\n")).is_ok());
 }
@@ -106,10 +107,10 @@ fn the_policy_refuses_the_chats_fields() {
     ] {
         let error = Policy::parse(&format!(r#"{{"models": ["*"], "services": ["llm"], "{field}": {value}}}"#)).expect_err(field).to_string();
         assert!(error.contains(&format!("unknown field `{field}`")), "{field}: {error}");
-        assert!(error.contains("sskrc/ai-chat"), "the policy is told where the field went: {field}: {error}");
+        assert!(error.contains("the chat is the app's own") && !error.contains("ai-chat"), "the policy is told where the chat is: {field}: {error}");
     }
     let typo = Policy::parse(r#"{"modles": []}"#).expect_err("a typo").to_string();
-    assert!(typo.contains("unknown field") && !typo.contains("sskrc/ai-chat"), "a misspelt field is not said to have moved: {typo}");
+    assert!(typo.contains("unknown field") && !typo.contains("the chat is"), "a misspelt field is not said to have moved: {typo}");
     // What stays is what a token of the router is: the models, the services, the classes, the numbers.
     assert!(Policy::parse(r#"{"models": ["*"], "services": ["llm"], "external_providers": true, "max_class": "batch", "jobs": true, "rate_per_minute": 5, "admin": false}"#).is_ok());
 }

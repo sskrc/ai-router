@@ -1,7 +1,7 @@
 # AI-Router
 
 AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の割り振り・ジョブ・Web 検索) を、アプリケーションから分けて出すサーバーです。
-もとは別のアプリケーションの一部で、2026-11-02 にこのリポジトリへ分けました (経緯は [repo-split-2026-11-02.md](AI/prs/repo-split-2026-11-02.md))。呼ぶ側は URL とアクセストークンだけを持ち、どのアプリケーションも同じトークンの仕組みで使えます。**エージェント (チャットのハーネス・ターン API・短いトークン・組み込みツール・MCP) は持ちません**。チャットは別のプロダクト `sskrc/ai-chat` (チャットサーバー) で、AI-Router を LLM の行き先の 1 つとして互換 API で呼びます (A1 でこのサーバーから外した: [chat-product-split-a1-2026-11-14.md](AI/prs/chat-product-split-a1-2026-11-14.md))。
+もとは別のアプリケーションの一部で、2026-11-02 にこのリポジトリへ分けました (経緯は [repo-split-2026-11-02.md](AI/prs/repo-split-2026-11-02.md))。呼ぶ側は URL とアクセストークンだけを持ち、どのアプリケーションも同じトークンの仕組みで使えます。**エージェント (チャットのハーネス・ターン API・短いトークン・組み込みツール・MCP) は持ちません**。チャットは RAG-System (`sskrc/RAG-System-2`) のもので、AI-Router を LLM の行き先の 1 つとして互換 API で呼びます (A1 でこのサーバーから外した: [chat-product-split-a1-2026-11-14.md](AI/prs/chat-product-split-a1-2026-11-14.md))。
 全体の設計と段は [方針](AI/plan/done/ai-router-2026-11-01.md) にあります。
 呼び手 (アプリ・チャットサーバー・AI エージェント) 向けの API 文書は [api/README.md](api/README.md) (クイックスタート・リファレンス・用語集・管理 API) にあります。この文書は実装の決めを書きます。
 
@@ -14,7 +14,7 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 - 管理画面: `/ui/` (トークン・エンドポイントの表・束・順番待ち。ビルドしたファイルを AI-Router が配る)
 - 表の死活の巡回 (15 秒ごと)
 - `GET /healthz` と `GET /v1/capabilities`・`GET /v1/engines` (エンジンが何をできるか、R8)
-- 互換のチャット API: `GET /v1/models`・`POST /v1/chat/completions` (OpenAI)・`POST /v1/messages` (Anthropic)。束と行の選び方・トークンの間で、その中では利用者の間で順に回る行の枠・クラスとトークンごとの同時実行数・429。これが、チャットサーバー (`sskrc/ai-chat`) を含む、LLM の呼び手の入口
+- 互換のチャット API: `GET /v1/models`・`POST /v1/chat/completions` (OpenAI)・`POST /v1/messages` (Anthropic)。束と行の選び方・トークンの間で、その中では利用者の間で順に回る行の枠・クラスとトークンごとの同時実行数・429。これが、チャット (RAG-System) を含む、LLM の呼び手の入口
 - サーバー側の `web_search` (W2): Anthropic の形の要求が標準の形で宣言した Web 検索を、AI-Router が動かす。エージェントの CLI を向けたときの WebSearch も受ける。Claude Code 2.1.319 を向けて、WebSearch まで通ることを確かめた (W7。最初の要求の途中の `role: "system"` を受ける) ([サーバー側の `web_search`](#サーバー側の-web_search)・[エージェントの CLI を向ける](#エージェントの-cli-を向ける))
 - GPU の順番待ち: グループごとのモデルの表 (載せる・下ろす・同じグループに予算に入るだけ一緒に載せる)。LLM の呼び出しはその間だけモデルの使用を取る
 - 窓 (`POST /v1/windows`・`/renew`・`DELETE`): 裏の処理 (`batch`) を受ける許可。`batch` の要求は窓の外では 429
@@ -31,7 +31,7 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 
 ## 組む・動かす
 
-`apps/backend-rs` の Cargo の workspace のクレート `ai-router` (`apps/backend-rs/router/`) で、バイナリは `ai_router` です。頼るのは `ai-router-core` と LLM の API の口 `llm-wire` (ほかに、クライアント) です。ハーネスとターン API は、A1 でここから外しました (チャットサーバーは `sskrc/ai-chat`)。
+`apps/backend-rs` の Cargo の workspace のクレート `ai-router` (`apps/backend-rs/router/`) で、バイナリは `ai_router` です。頼るのは `ai-router-core` と LLM の API の口 `llm-wire` (ほかに、クライアント) です。ハーネスとターン API は、A1 でここから外しました (チャットはいま RAG-System (`sskrc/RAG-System-2`) のもの)。
 
 ```bash
 cd apps/backend-rs
@@ -49,7 +49,7 @@ ai_router --config /etc/ai-router/ai-router.toml serve
 | `ai-router-client` | `router/client/` | AI-Router の API の型つきのクライアント ([下](#アプリからつなぐ-ai-router-client)) |
 | `llm-wire` | `llm-wire/` | LLM の API の口。行を 1 つ呼ぶ `LlmClient` (Ollama・OpenAI 互換・Anthropic の 3 系統はこの中だけで見分ける)・呼び出しの欄 `CallOptions`・返事と流れの読み方・AI-Router の互換 API (`POST /v1/messages`) を 1 回呼んで読む `anthropic_compat::send_message` (見出しを足す口・答えの頭を返す口・知らない出来事を渡す口。見出しの綴りは持たず、呼び手が `ai_router_client::extensions` から渡す)・行ができること (`LlmClient::abilities`: 窓・画像・思考・ツールを、サーバーの答えと行から欄ごとの決まりで)。順番待ち (行の枠・束・GPU のグループ) を知らない。HTTP のクライアント (`LlmHttp`)・行 (`LlmRow`)・Ollama に頼む窓の範囲 (`OllamaWindow`) は呼び手が渡し、環境変数は読まない |
 
-チャットの `ai-host-contract` (ターンを呼ぶアプリが読み書くもの) は、`v0.3.0` からこの tarball に入りません。チャットのリポジトリ `sskrc/ai-chat` の Release が配ります (`v0.2.0` までは `host-contract/` に入っていた)。A1 で、`ai-contract` の `tool_policy` (`ToolProvider`・`ToolPolicy`・`mcp_provider`) と、`ai-router-client` の `turns`・`session_tokens`・`Capabilities` の `tools`・`mcp_servers` を消しました。`scripts/check-pack-crates.sh` は、tarball に上の 3 つのほかの crate が無いことも見ます。
+チャットの `ai-host-contract` (ターンを呼ぶアプリが読み書くもの) は、`v0.3.0` からこの tarball に入りません。(`v0.2.0` までは `host-contract/` に入っていた)。いまは RAG-System の `apps/backend-rs/chat/contract` にあり、Release では配りません。A1 で、`ai-contract` の `tool_policy` (`ToolProvider`・`ToolPolicy`・`mcp_provider`) と、`ai-router-client` の `turns`・`session_tokens`・`Capabilities` の `tools`・`mcp_servers` を消しました。`scripts/check-pack-crates.sh` は、tarball に上の 3 つのほかの crate が無いことも見ます。
 
 `llm-wire` が頼るのは、この workspace では `ai-contract` だけです (`llm-wire/src/guards.rs`)。AI-Router は、表の行 (`LlmModel`) のうち呼び出しが読む分を `LlmModel::wire` で渡し、行の枠と GPU のグループのモデルの使用は、その手前で取ります。
 
@@ -57,7 +57,7 @@ ai_router --config /etc/ai-router/ai-router.toml serve
 
 ## 設定ファイル (TOML)
 
-機械に属するものだけを書きます。`--config` で指さなければ `/etc/ai-router/ai-router.toml` を読みます。知らないキーはエラーです。セットアップは、このファイルを設定 (`AI_ROUTER_*`・`AI_IMAGE_UPSCALE_*`、`[search]` は `INSTALL_SEARXNG`・`SEARXNG_PORT`・`AI_ROUTER_SEARXNG_URL`) から書きます。書かない表 (`[arbiter]`・`[groups.*]`・`[files]`・`[upscale]` の細かい値など) は、設定 `AI_ROUTER_EXTRA_TOML` にそのまま書きます。`[turns]`・`[harness]` は、A1 で無くなりました (チャットサーバーの設定です)。書いてあるファイルは、`unknown field` で起動 (と管理の CLI) を断ります。読み飛ばしません。`AI_ROUTER_EXTRA_TOML` に書いてあれば、セットアップが ai-router.toml を作る段で断ります (どの表か・チャットサーバーへ移ったことを言います)。断るときの誤りには、廃止した欄 (`turns`・`harness`・`tools`・`mcp_servers`・`skip_confirmation`・`session_tokens_per_user`・`cors_origins`) なら「チャットの欄は `sskrc/ai-chat` へ移った」と添えます (ただの綴りの誤りには添えません)。
+機械に属するものだけを書きます。`--config` で指さなければ `/etc/ai-router/ai-router.toml` を読みます。知らないキーはエラーです。セットアップは、このファイルを設定 (`AI_ROUTER_*`・`AI_IMAGE_UPSCALE_*`、`[search]` は `INSTALL_SEARXNG`・`SEARXNG_PORT`・`AI_ROUTER_SEARXNG_URL`) から書きます。書かない表 (`[arbiter]`・`[groups.*]`・`[files]`・`[upscale]` の細かい値など) は、設定 `AI_ROUTER_EXTRA_TOML` にそのまま書きます。`[turns]`・`[harness]` は、A1 で無くなりました (チャットサーバーの設定です)。書いてあるファイルは、`unknown field` で起動 (と管理の CLI) を断ります。読み飛ばしません。`AI_ROUTER_EXTRA_TOML` に書いてあれば、セットアップが ai-router.toml を作る段で断ります (どの表か・チャットサーバーへ移ったことを言います)。断るときの誤りには、廃止した欄 (`turns`・`harness`・`tools`・`mcp_servers`・`skip_confirmation`・`session_tokens_per_user`・`cors_origins`) なら「チャットの欄は AI-Router から外れ、チャットは RAG-System (`sskrc/RAG-System-2`) のもの」と添えます (ただの綴りの誤りには添えません)。
 
 ```toml
 listen     = "127.0.0.1:8700"          # 必須。待ち受けのアドレス (既定は置かない)
@@ -466,7 +466,7 @@ claude
 
 Anthropic の WebSearch と違うところは、前の節の「Anthropic と違うところ」のとおりです: どの版も直に呼ぶ (`allowed_callers` は `direct` として扱う)・`response_inclusion` は読んで捨てる・引用 (`citations`) は付けない・`encrypted_content` は AI-Router の鍵で封じたもので Anthropic と持ち運べない。
 
-**Open Design** は、手元のコーディングエージェントの CLI (Claude Code・Codex・Cursor Agent・Gemini CLI・OpenCode・Qwen Code・GitHub Copilot CLI) を見つけて、生成のエンジンとして動かします。CLI が無ければ、利用者の鍵で Anthropic の API に落ちます ([調査](AI/research/done/web-search-for-callers-2026-11-07.md)の §1)。自前のエージェントを持つので、AI-Router のチャットの組み込み先 (チャットサーバー `sskrc/ai-chat` の側の話) ではありません。AI-Router を使うなら、Open Design が動かす CLI を、上の形で AI-Router に向けます。Claude Code なら `ANTHROPIC_BASE_URL` と `ANTHROPIC_AUTH_TOKEN` です。**Open Design の側で、その環境変数をどう渡すかは確かめていません** (Open Design を動かしていないため。設定の名前は書きません)。Codex など OpenAI の Responses API を使う CLI は、AI-Router がその API を持たないので、つなげません ([方針](AI/plan/done/ai-router-web-search-2026-11-07.md)の §2 の「OpenAI 互換」)。
+**Open Design** は、手元のコーディングエージェントの CLI (Claude Code・Codex・Cursor Agent・Gemini CLI・OpenCode・Qwen Code・GitHub Copilot CLI) を見つけて、生成のエンジンとして動かします。CLI が無ければ、利用者の鍵で Anthropic の API に落ちます ([調査](AI/research/done/web-search-for-callers-2026-11-07.md)の §1)。自前のエージェントを持つので、AI-Router のチャットの組み込み先 (RAG-System のチャットの側の話) ではありません。AI-Router を使うなら、Open Design が動かす CLI を、上の形で AI-Router に向けます。Claude Code なら `ANTHROPIC_BASE_URL` と `ANTHROPIC_AUTH_TOKEN` です。**Open Design の側で、その環境変数をどう渡すかは確かめていません** (Open Design を動かしていないため。設定の名前は書きません)。Codex など OpenAI の Responses API を使う CLI は、AI-Router がその API を持たないので、つなげません ([方針](AI/plan/done/ai-router-web-search-2026-11-07.md)の §2 の「OpenAI 互換」)。
 
 ### POST /v1/embeddings
 
@@ -506,7 +506,7 @@ POST /v1/embeddings
 
 ### 埋め込みを常駐から外したこと (呼び手への影響)
 
-埋め込みのモデルは、2026-11-15 まで、順番待ちに常駐として載り (下ろされず、予算から先に引かれ)、`llama-server` はユニットの起動から動いていました。今は、ほかのモデルと同じ規則です ([埋め込み](#post-v1embeddings))。呼び手 (RAG-System・チャットサーバー `sskrc/ai-chat` など) が知っておくことは次のとおりです。**Release は要りません**。
+埋め込みのモデルは、2026-11-15 まで、順番待ちに常駐として載り (下ろされず、予算から先に引かれ)、`llama-server` はユニットの起動から動いていました。今は、ほかのモデルと同じ規則です ([埋め込み](#post-v1embeddings))。呼び手 (RAG-System など) が知っておくことは次のとおりです。**Release は要りません**。
 
 - **呼び方は変わりません**: URL・トークン・`POST /v1/embeddings` の形・`X-AI-Window`・`GET /v1/capabilities` の形 (`ai-router-client`・`ai-contract` の型も同じ) は、そのままです。
 - **アイドルのあとの最初の 1 件が遅れます**: 最後の要求から 600 秒たつか、別のモデルに部屋を譲ったあとの最初の `/v1/embeddings` は、子の起動とモデルの読み込みの分 (数秒の見込み) だけ遅れます。検索の問い合わせ (`interactive`) なら、アイドルのあとの最初の 1 件だけです。呼び手の時間切れは、数秒より長く取ってください。先読みの API はありません (遅れを減らすなら `AI_EMBEDDING_MODEL_IDLE_TIMEOUT` を長くします)。
@@ -857,7 +857,7 @@ AI-Router は、死活の巡回 (15 秒ごと) で、**答えた行の実エン�
 
 ## アプリからつなぐ (ai-router-client)
 
-アプリ (AI-Router の API を呼ぶサーバー) は、AI-Router の URL とトークンだけを持ち、AI-Router の答えで動作を変えます (段 C1)。ここには、ファイルやデータを持つアプリのサーバーが AI サービスを呼ぶ側の使い方を、Rust のクライアント `ai-router-client` を中心に書きます。チャットを置く手順は、チャットのリポジトリ (`sskrc/ai-chat`) にあります。トークンの作り方と、つなぐアプリの例は [connect-apps.md](connect-apps.md) です。
+アプリ (AI-Router の API を呼ぶサーバー) は、AI-Router の URL とトークンだけを持ち、AI-Router の答えで動作を変えます (段 C1)。ここには、ファイルやデータを持つアプリのサーバーが AI サービスを呼ぶ側の使い方を、Rust のクライアント `ai-router-client` を中心に書きます。チャットは RAG-System (`sskrc/RAG-System-2`) のものです。トークンの作り方と、つなぐアプリの例は [connect-apps.md](connect-apps.md) です。
 
 ### クライアント
 
@@ -954,11 +954,11 @@ AI-Router のセットアップは、`AI_ROUTER_APP_TOKENS` に書いた名前�
 - 選択肢は、呼び手が `capabilities` (巡回で持っている答え) から作ります (行・束の順。落ちている行も載せ、用途を受けられるかを言うとよい)。
 - AI-Router に無い `id` (外れた行) を飛ばして既定に戻す、AI-Router に届かない間は保存した値を見せる、といった扱いは、呼び手が決めます。書き換える移行はしません。
 
-## チャットは ai-chat に分けた
+## チャットは RAG-System のもの
 
-チャット (ハーネス・ターン API・短いトークン・組み込みツール・MCP・`run_code`・chat-ui・SDK) は、別のプロダクト `sskrc/ai-chat` (チャットサーバー) のものです。A1 (2026-11-14) で、AI-Router からターン API (`/v1/turns`)・短いトークン (`airs_`・`POST /v1/session-tokens`)・設定 `[turns]`・`[harness]`・トークンの方針の `tools`・`mcp_servers` を外しました ([chat-product-split-a1-2026-11-14.md](AI/prs/chat-product-split-a1-2026-11-14.md))。チャットの組み込み手順・ターン API の取り決め・ハーネスの動きは、ai-chat のリポジトリの `README.md`・`docs/chat-protocol.md`・`docs/chat-harness.md` にあります。
+チャット (ハーネス・組み込みツール・MCP・`run_code`・chat-ui) は、RAG-System (`sskrc/RAG-System-2`) のものです。A1 (2026-11-14) で、AI-Router からターン API (`/v1/turns`)・短いトークン (`airs_`・`POST /v1/session-tokens`)・設定 `[turns]`・`[harness]`・トークンの方針の `tools`・`mcp_servers` を外し ([chat-product-split-a1-2026-11-14.md](AI/prs/chat-product-split-a1-2026-11-14.md))、別のプロダクト `sskrc/ai-chat` (チャットサーバー) に分けました。2026-11-20 に ai-chat を廃止し、チャットは RAG-System へ戻りました (RAG-System の `ai-chat-move-back-2026-11-20.md`)。ターンのループは RAG-System のバックエンドのプロセスの中で動き、ターン API・短いトークン・SDK はありません。道具とハーネスの動きは、RAG-System のリポジトリの `docs/AI_Chat.md`・`docs/chat-harness.md` にあります。
 
-AI-Router がチャットに出すのは、次の互換 API だけです。アプリは、チャットのことを AI-Router に頼まず、チャットサーバーの URL とトークンを持ちます。チャットサーバーが、結び付けた AI-Router のトークンで次を呼びます。
+AI-Router がチャットに出すのは、次の互換 API だけです。RAG-System のサーバーが、自分の AI-Router のトークンで次を呼びます。
 
 - LLM: `POST /v1/messages` (Anthropic の形) と `POST /v1/chat/completions` (OpenAI の形)。拡張の見出し (要求の `X-AI-End-User`・`X-AI-Wait-Events`、クラスの `X-AI-Priority`。`X-AI-Row` は埋め込みと AI サービスの応答だけ)。[POST /v1/chat/completions・POST /v1/messages](#post-v1chatcompletionspost-v1messages)
 - 裏の処理の許可: 窓 (`POST /v1/windows`・`/renew`・`DELETE`)。[窓](#窓)
@@ -967,4 +967,4 @@ AI-Router がチャットに出すのは、次の互換 API だけです。ア�
 
 ## 予定
 
-方針の段 ([ai-router-2026-11-01.md](AI/plan/done/ai-router-2026-11-01.md) の §11) のとおりに足します。R7 のあとは、呼び手のつなぎ (段 C。C1・C2・C4 は済み)・リポジトリの分離 (D2)・公開の前のセキュリティの見直し (D3) です。チャットの組み込み (SDK・chat-ui) は、チャットのリポジトリ `sskrc/ai-chat` が持ちます。
+方針の段 ([ai-router-2026-11-01.md](AI/plan/done/ai-router-2026-11-01.md) の §11) のとおりに足します。R7 のあとは、呼び手のつなぎ (段 C。C1・C2・C4 は済み)・リポジトリの分離 (D2)・公開の前のセキュリティの見直し (D3) です。チャット (chat-ui を含む) は RAG-System (`sskrc/RAG-System-2`) が持ちます。

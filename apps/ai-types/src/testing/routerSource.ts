@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
  * A Rust source of the AI-Router, for the tests that hold a number or a list
  * of a screen to the one the router has: `path` is under `apps/backend-rs`
  * (`router/src/policy.rs`, `contract/src/ai_services.rs`). The chat's own Rust (the
- * harness) is in the repository `sskrc/ai-chat`, which reads it by its own `chatSource`.
+ * harness) is the app's, whose tests read it by their own `chatSource`.
  * The router is several crates, and a file moves between them (the answers'
  * types moved from `core/` to `contract/`); a test that reads one fails by
  * naming the path, not by finding nothing to compare and passing.

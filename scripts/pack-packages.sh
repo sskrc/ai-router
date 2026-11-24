@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Packs what other repositories take from a Release of this one: AI-Router's
 # types (@sskrc/ai-router-types, apps/ai-types) as a tarball, and the crates
-# (scripts/pack-crates.sh), and writes SHA256SUMS over all of them. Nor are the chat's packages (chat-ui, chat-types, the SDK): the chat's
-# repository, sskrc/ai-chat, releases them (D1 of chat-product-split-2026-11-07.md).
+# (scripts/pack-crates.sh), and writes SHA256SUMS over all of them. Nor are the chat's packages (chat-ui, chat-types, the SDK): the chat is
+# the app's own since 2026-11-20, inside the app, and no Release carries them.
 # v0.2.0 was the last Release of this one with chat-ui and the SDK
 # (ai-router-release-v0.3.0-2026-11-09.md).
 #
