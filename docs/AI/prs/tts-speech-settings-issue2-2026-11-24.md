@@ -22,4 +22,4 @@
 
 ## 実機
 
-dev (`ai-router-dev`) の表には `tts-wrapper` の行が無い (読み上げは Kokoro の行だけ) ため、本物の VOICEVOX・COEIROINK での確認 (受け入れ条件の「`intonation: 2.0` で音が変わる」「`kana: true` でアクセントを指定して読める」) はしていない。試験は模擬のラッパー (`mock_tts_wrapper`) と模擬の約束側エンジンが相手。
+本物の VOICEVOX・COEIROINK での確認 (受け入れ条件の「`intonation: 2.0` で音が変わる」「`kana: true` でアクセントを指定して読める」) は、まだしていない。dev (`ai-router-dev`) の表には `tts-wrapper` の行があり、エンジンも答える (`/health` は `{"ok":true}`) が、この変更を dev に入れていない。入れるための設定ファイル `ai-router-dev.toml` (追跡しないファイル) が 2026-11-24 の作業ツリーの消失で無くなり、作り直しは利用者に確かめてからにした。試験は模擬のラッパー (`mock_tts_wrapper`) と模擬の約束側エンジンが相手。

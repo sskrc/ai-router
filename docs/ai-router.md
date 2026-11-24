@@ -57,7 +57,7 @@ ai_router --config /etc/ai-router/ai-router.toml serve
 
 ## 設定ファイル (TOML)
 
-機械に属するものだけを書きます。`--config` で指さなければ `/etc/ai-router/ai-router.toml` を読みます。知らないキーはエラーです。セットアップは、このファイルを設定 (`AI_ROUTER_*`・`AI_IMAGE_UPSCALE_*`、`[search]` は `INSTALL_SEARXNG`・`SEARXNG_PORT`・`AI_ROUTER_SEARXNG_URL`) から書きます。書かない表 (`[arbiter]`・`[groups.*]`・`[files]`・`[upscale]` の細かい値など) は、設定 `AI_ROUTER_EXTRA_TOML` にそのまま書きます。`[turns]`・`[harness]` は、A1 で無くなりました (チャットサーバーの設定です)。書いてあるファイルは、`unknown field` で起動 (と管理の CLI) を断ります。読み飛ばしません。`AI_ROUTER_EXTRA_TOML` に書いてあれば、セットアップが ai-router.toml を作る段で断ります (どの表か・チャットサーバーへ移ったことを言います)。断るときの誤りには、廃止した欄 (`turns`・`harness`・`tools`・`mcp_servers`・`skip_confirmation`・`session_tokens_per_user`・`cors_origins`) なら「チャットの欄は AI-Router から外れ、チャットは RAG-System (`sskrc/RAG-System-2`) のもの」と添えます (ただの綴りの誤りには添えません)。
+機械に属するものだけを書きます。`--config` で指さなければ `/etc/ai-router/ai-router.toml` を読みます。知らないキーはエラーです。セットアップは、このファイルを設定 (`AI_ROUTER_*`・`AI_IMAGE_UPSCALE_*`、`[search]` は `INSTALL_SEARXNG`・`SEARXNG_PORT`・`AI_ROUTER_SEARXNG_URL`) から書きます。書かない表 (`[arbiter]`・`[groups.*]`・`[files]`・`[upscale]` の細かい値など) は、設定 `AI_ROUTER_EXTRA_TOML` にそのまま書きます。`[turns]`・`[harness]` は、A1 で無くなりました (チャットサーバーの設定です)。書いてあるファイルは、`unknown field` で起動 (と管理の CLI) を断ります。読み飛ばしません。`AI_ROUTER_EXTRA_TOML` に書いてあれば、セットアップが ai-router.toml を作る段で断ります (どの表か・「チャットは、AI-Router を呼ぶアプリのものです」と言います)。断るときの誤りには、廃止した欄 (`turns`・`harness`・`tools`・`mcp_servers`・`skip_confirmation`・`session_tokens_per_user`・`cors_origins`) なら「チャットの欄は A1 で AI-Router から外れ、チャットは AI-Router を呼ぶアプリのもの」(`the chat is the app's own, the app that calls AI-Router`) と添えます (コードはアプリの名前を書かない決まり。いまのアプリは RAG-System) (ただの綴りの誤りには添えません)。
 
 ```toml
 listen     = "127.0.0.1:8700"          # 必須。待ち受けのアドレス (既定は置かない)
