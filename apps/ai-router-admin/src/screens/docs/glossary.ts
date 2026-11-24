@@ -12,4 +12,3 @@ export type GlossaryId = (typeof GLOSSARY)[number]
 
 /** The pages the screen makes itself, apart from the documents of the router: one, the table of words (`screen-words` in the address). */
 export const DOC_PAGES = ['screenWords'] as const
-export type DocPageId = (typeof DOC_PAGES)[number]

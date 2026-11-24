@@ -120,6 +120,7 @@ const StatusScreen: React.FC = () => {
   const failed = [
     { name: 'endpoints', source: endpoints as Source<unknown> },
     { name: 'arbiter', source: arbiter as Source<unknown> },
+    { name: 'gpus', source: gpus as Source<unknown> },
   ].filter(({ source }) => source.error)
   const loadingFirst = !endpoints.data && failed.length === 0
   const now = updatedAt ?? 0

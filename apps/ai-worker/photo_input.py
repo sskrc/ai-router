@@ -6,7 +6,7 @@ from io import BytesIO
 
 from PIL import Image
 
-from ai_worker_common import pick_cuda_device, settings
+from ai_worker_common import log_error, pick_cuda_device, settings
 
 # HEIF/HEIC decoding is registered once per process.
 try:
@@ -62,6 +62,41 @@ def resolve_photo_device() -> str:
     return "cpu"
 
 
+# The most pixels a picture may decode to (issue-audit-fixes-2026-11-24.md).
+# Pillow's own guard warns at ~89.5 MP and refuses only at ~179 MP, and a batch
+# decodes up to `max_inference_batch` pictures at once: 16 of 179 MP as RGB is
+# over 8 GB, from files of a few KB each (a flat PNG compresses ~10000:1). The
+# cap is checked against the header's size (after a JPEG's reduced-scale
+# `draft`, which is what is decoded), before any pixel is. 64 MP passes what
+# cameras and phones make in formats decoded at full size (a 48 MP HEIC is
+# 8064x6048) and a 16-picture batch of it stays near 3 GB of RGB.
+MAX_DECODED_PIXELS = 64_000_000
+
+
+class ImageTooLarge(ValueError):
+    """A picture past MAX_DECODED_PIXELS. Its message is fixed text and
+    numbers only: it goes to the caller as is."""
+
+    def __init__(self, width: int, height: int, limit: int):
+        super().__init__(f"too large ({width}x{height} pixels; the limit is {limit})")
+
+
+def check_pixel_count(size: tuple[int, int], limit: int) -> None:
+    width, height = size
+    if int(width) * int(height) > limit:
+        raise ImageTooLarge(int(width), int(height), limit)
+
+
+def unreadable_image_error(error: Exception) -> str:
+    """The batch element's error for a picture that could not be read. The
+    router hands it to the API caller unchanged, so it is fixed text; what
+    the decoder said goes to the log (issue-audit-fixes-2026-11-24.md)."""
+    if isinstance(error, ImageTooLarge):
+        return f"failed to read image: {error}"
+    log_error(f"Failed to read image: {error}")
+    return "failed to read image"
+
+
 # Longest edge the models need: insightface detects at det_size 640 and CLIP
 # sees 224 px. JPEGs larger than this are decoded at a reduced DCT scale
 # (`Image.draft`), which skips most of the decode and the full-size RGB
@@ -85,6 +120,8 @@ def prepare_image(image: Image.Image) -> Image.Image:
                 image.draft("RGB", requested)
             except Exception:
                 pass
+    # Nothing is decoded yet: the header's size, reduced by the draft above.
+    check_pixel_count(image.size, MAX_DECODED_PIXELS)
     # `exif_transpose` returns a full copy even when nothing needs rotating;
     # only call it when the tag says otherwise.
     try:

@@ -12,7 +12,7 @@ import numpy as np
 from PIL import Image
 
 from ai_worker_common import log_error, log_info, provider_signature, release_torch_memory, settings
-from photo_input import load_image_bytes, resolve_photo_gpu_index
+from photo_input import load_image_bytes, resolve_photo_gpu_index, unreadable_image_error
 
 
 def _normalized_bbox(
@@ -293,15 +293,31 @@ class FaceRuntime:
             self.unload_face()
 
     def detect_faces(self, image: Image.Image, frame_ms: Optional[int] = None) -> List[dict]:
-        self._load_face_app()
-        self.face_last_used = time.monotonic()
-        if self.face_app is not None:
-            rgb = np.asarray(image if image.mode == "RGB" else image.convert("RGB"))
-            # A negative-stride view makes OpenCV/insightface copy internally;
-            # make the BGR buffer contiguous once here instead.
-            bgr = np.ascontiguousarray(rgb[:, :, ::-1])
+        bgr = None
+        reloaded = False
+        while True:
+            self._load_face_app()
+            self.face_last_used = time.monotonic()
+            if bgr is None:
+                rgb = np.asarray(image if image.mode == "RGB" else image.convert("RGB"))
+                # A negative-stride view makes OpenCV/insightface copy internally;
+                # make the BGR buffer contiguous once here instead.
+                bgr = np.ascontiguousarray(rgb[:, :, ::-1])
             with self.lock:
-                faces = self.face_app.get(bgr)
+                # The idle reaper may unload between the load above and this
+                # lock. A detector that is gone is told apart from one that
+                # failed to load by the device: a failed load sets the Haar
+                # fallback's, an unload leaves it (issue-audit-fixes-2026-11-24.md).
+                face_app = self.face_app
+                fallback = face_app is None and self.face_device == "opencv_cpu_fallback"
+                faces = face_app.get(bgr) if face_app is not None else None
+            if faces is not None or fallback:
+                break
+            # `_load_face_app` takes `self.lock`: reload with it released.
+            if reloaded:
+                raise RuntimeError("the face detector was unloaded while in use")
+            reloaded = True
+        if faces is not None:
             results = []
             for index, face in enumerate(faces):
                 bbox = getattr(face, "bbox", None)
@@ -370,9 +386,6 @@ class FaceRuntime:
         if self.face_app is not None:
             backend = "insightface"
             state = "loaded"
-        elif self.face_device == "disabled":
-            backend = "disabled"
-            state = "disabled"
         elif self.face_device == "opencv_cpu_fallback":
             backend = "opencv_cpu_fallback"
             state = "fallback"
@@ -434,10 +447,13 @@ def detect_faces_bytes(items: Sequence[tuple[bytes, Optional[int]]]) -> List[dic
         try:
             image = load_image_bytes(data)
         except Exception as error:
-            results.append({"error": f"failed to read image: {error}"})
+            results.append({"error": unreadable_image_error(error)})
             continue
         try:
             results.append({"faces": face_runtime.detect_faces(image, frame_ms=frame_ms)})
         except Exception as error:
-            results.append({"error": str(error)})
+            # Fixed text for the caller; the details to the log
+            # (issue-audit-fixes-2026-11-24.md).
+            log_error(f"Face detection failed: {error}")
+            results.append({"error": "face detection failed"})
     return results

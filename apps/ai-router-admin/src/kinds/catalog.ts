@@ -27,7 +27,6 @@ import {
   Speech,
   Volume2,
 } from 'lucide-react'
-import { AI_ENDPOINT_SERVICES } from '@sskrc/ai-router-types/aiSettings'
 import type { AiServiceName } from '@sskrc/ai-router-types/aiSettings'
 
 /**
@@ -100,9 +99,6 @@ export const KINDS: readonly KindInfo[] = [
   { service: 'hyperflow', category: 'video3d', icon: Film, places: ['other_node'] },
   { service: 'triposr', category: 'video3d', icon: Box, places: ['other_node'] },
 ]
-
-/** The kinds the table names: what a row's `service` may be (`AI_ENDPOINT_SERVICES`). */
-export const KNOWN_SERVICES: readonly string[] = AI_ENDPOINT_SERVICES
 
 export const kindInfo = (service: string): KindInfo | undefined => KINDS.find((kind) => kind.service === service)
 

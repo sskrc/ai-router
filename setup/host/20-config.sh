@@ -7,6 +7,14 @@ validate_port() {
   (( value >= 1 && value <= 65535 )) || die "$name must be between 1 and 65535: $value"
 }
 
+# 案内に書くセットアップのコマンドの --dev (dev のときだけ)。DEV_MODE は
+# true / false のどちらかで空にならないので、${DEV_MODE:+ --dev} ではいつも付いた
+# (issue-audit-fixes-2026-11-24.md)。
+dev_flag() {
+  [[ "$DEV_MODE" == "true" ]] && printf ' --dev'
+  return 0
+}
+
 validate_public_url() {
   local name="$1" value="$2"
   [[ "$value" == http://* || "$value" == https://* ]] || die "$name must start with http:// or https://: $value"
@@ -153,6 +161,13 @@ source_config() {
     INSTALL_AI_KOKORO INSTALL_AI_SEPARATOR INSTALL_AI_WHISPER INSTALL_SEARXNG; do
     validate_bool "$install"
   done
+  # Ollama のポートは、コンテナの中のループバックの番が読む (読めないとコンテナの中で止まる)。
+  # ホストで先に確かめる。
+  if [[ "$INSTALL_OLLAMA" == "true" ]]; then
+    local ollama_hostport="${OLLAMA_HOST#http://}"
+    ollama_hostport="${ollama_hostport#https://}"
+    validate_port "The port of OLLAMA_HOST ($OLLAMA_HOST)" "${ollama_hostport##*:}"
+  fi
   validate_searxng_settings
   validate_port AI_ROUTER_PORT "$AI_ROUTER_PORT"
   validate_port AI_ROUTER_LISTEN_PORT "$AI_ROUTER_LISTEN_PORT"

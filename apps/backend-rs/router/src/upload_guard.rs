@@ -214,13 +214,9 @@ impl Part<'_> {
         Ok(chunk)
     }
 
-    /// A part that is text, read as it comes up to `MAX_TEXT_FIELD`: longer is
-    /// `field_too_large` (and no more of it is read), not UTF-8 `invalid_field`.
-    pub async fn text(self) -> Result<String, ApiError> {
-        self.text_up_to(None).await
-    }
-
-    /// [`Self::text`] with a limit of its own (`max`, in bytes) for a field that is allowed to be long.
+    /// A part that is text, read as it comes up to `max` bytes (`MAX_TEXT_FIELD` when `None`; a field
+    /// that is allowed to be long says its own): longer is `field_too_large` (and no more of it is
+    /// read), not UTF-8 `invalid_field`.
     pub async fn text_up_to(mut self, max: Option<usize>) -> Result<String, ApiError> {
         let max = max.unwrap_or(MAX_TEXT_FIELD);
         let mut text = Vec::new();

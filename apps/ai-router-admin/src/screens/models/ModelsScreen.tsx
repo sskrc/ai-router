@@ -64,6 +64,9 @@ const ModelsScreen: React.FC = () => {
   const [review, setReview] = useState<Review>()
   const [unloading, setUnloading] = useState<AiEndpoint>()
   const [toast, setToast] = useState<ToastMessage>()
+  // The same function on every render: the toast's timer restarts when it changes, and the screen renders again
+  // at every refresh (5 s), so a new one each time kept the toast up for good (issue-audit-fixes-2026-11-24.md).
+  const closeToast = useCallback(() => setToast(undefined), [])
   const [error, setError] = useState<AdminApiError>()
   const [busy, setBusy] = useState(false)
 
@@ -203,7 +206,7 @@ const ModelsScreen: React.FC = () => {
     if (current?.kind === 'bundles') {
       return bundleList
         ? <BundlesSection bundles={bundleList} rows={saved} save={saveBundles} onOpen={(id) => setSelection({ kind: 'bundle', id })} />
-        : <p className="ui-loading-note">{t('admin.common.loading')}</p>
+        : bundles.error ? <ErrorNote error={bundles.error} /> : <p className="ui-loading-note">{t('admin.common.loading')}</p>
     }
     if (!place) return <p className={styles.placeholder}>{t('admin.tree.select')}</p>
     if (place.model && place.server) {
@@ -370,7 +373,7 @@ const ModelsScreen: React.FC = () => {
         <UnloadDialog api={api} rowId={unloading.id} name={modelName(unloading) || rowName(unloading, kindLabel(unloading.service))} onClose={() => { setUnloading(undefined); reload() }} />
       )}
 
-      <Toast toast={toast} onClose={() => setToast(undefined)} />
+      <Toast toast={toast} onClose={closeToast} />
     </section>
   )
 }

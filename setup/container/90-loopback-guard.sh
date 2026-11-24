@@ -8,7 +8,7 @@
 # cannot, it goes by address, and the ai service user reaches other services
 # on the loopback. The uids are the ones there when the setup runs.
 #
-# - Ollama (SC-24, SD-91): root (AI-Router), Caddy and Ollama itself. Not only
+# - Ollama (SC-24, SD-91): root (AI-Router) and Ollama itself. Not only
 #   the API's port: a model's runner listens on a port of its own that nothing
 #   fixes, so every port of a socket in ollama.service's cgroup is covered.
 # - whisper-server (SD-17): the ai service user (the Whisper service that
@@ -302,6 +302,10 @@ write_loopback_guard() {
 "
   fi
   write_owner_guards "$dir"
+  # The units that need the guard (Requires=), each started after it: the AI
+  # worker's modes are the list's.
+  local before="ollama.service ai-whisper.service ai-embedding.service ai-router.service ai-searxng.service caddy.service"
+  before+="$(ai_services | awk '$7 == "ai-worker" { printf " %s.service", $3 }')"
   emit_file "$dir/static.nft" 0644 <<EOT
 add table inet ai_loopback_guard
 delete table inet ai_loopback_guard
@@ -323,7 +327,7 @@ EOT
   emit_file /etc/systemd/system/ai-loopback-guard.service 0644 <<EOT
 [Unit]
 Description=AI-Router: who may connect to the services on the loopback
-Before=ollama.service ai-whisper.service ai-embedding.service ai-router.service ai-searxng.service caddy.service
+Before=${before}
 
 [Service]
 Type=oneshot

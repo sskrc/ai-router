@@ -191,6 +191,21 @@ async fn of_one_tokens_demands_the_heavier_goes_first() {
     assert!(rig.windows.open("a", &work("old"), Ask { pending: 3, oldest_age_seconds: 6 * 3600 }, 4, SHORT).await.is_some());
 }
 
+/// The caller says how many and how old, as large as a u64 holds: the weight does not wrap
+/// (in a debug build it would panic) and the largest still weighs the most (issue-audit-fixes-2026-11-24.md).
+#[tokio::test(start_paused = true)]
+async fn the_largest_numbers_a_caller_can_say_do_not_wrap() {
+    let rig = new_rig();
+    rig.windows.post("a", &work("small"), ask(3));
+    rig.windows.post("a", &work("huge"), Ask { pending: u64::MAX, oldest_age_seconds: u64::MAX });
+    tokio::time::advance(Duration::from_secs(5)).await;
+    let snapshot = rig.windows.snapshot();
+    let huge = snapshot.demands.iter().find(|demand| demand.pending == u64::MAX).unwrap();
+    assert!(huge.score.is_finite() && huge.score > 80.0, "{}", huge.score);
+    assert!(rig.open("a", "small", 3).await.is_none(), "the huge one is before it");
+    assert!(rig.windows.open("a", &work("huge"), Ask { pending: u64::MAX, oldest_age_seconds: u64::MAX }, 4, SHORT).await.is_some());
+}
+
 /// A chat that waits for another model makes the window yield, and is given
 /// the group when the window is back; a request cannot be started under a
 /// window that was told to yield.

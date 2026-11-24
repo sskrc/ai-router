@@ -1,4 +1,3 @@
-import { randomUUID } from '../../../utils/randomId';
 import { hasField, kindOf } from './kinds';
 import type { AiServiceKind, BackendRow, RowField } from './kinds';
 
@@ -6,11 +5,15 @@ import type { AiServiceKind, BackendRow, RowField } from './kinds';
  * The edits the AI backends screen makes to the rows, kept out of the components so each can be tested as a plain function.
  */
 
-/** Fields a row may carry besides service/url/group/key/id (every row has those). */
-const OPTIONAL_FIELDS: readonly RowField[] = [
-    'model', 'label', 'temperature', 'context_length', 'images', 'thinking', 'thinking_level',
-    'thinking_levels', 'thinking_wire', 'max_parallel',
-];
+/**
+ * Fields a row may carry besides service/url/group/key/id (every row has those): every `RowField`, written as the
+ * keys of a record so that a field added to `RowField` cannot be left out here (issue-audit-fixes-2026-11-24.md).
+ */
+const OPTIONAL_FIELDS = Object.keys({
+    model: true, label: true, temperature: true, context_length: true, images: true, thinking: true, thinking_level: true,
+    thinking_levels: true, thinking_wire: true, max_parallel: true, max_images: true, max_image_side: true,
+    max_duration: true, max_session_seconds: true, license_note: true, allowed_models: true, router_mode: true,
+} satisfies Record<RowField, true>) as RowField[];
 
 /** What changing a row's service did besides the service itself: the screen shows each one. */
 export type ServiceChangeNotice =
@@ -43,12 +46,6 @@ export function changeService(
     for (const field of dropped) delete next[field];
     if (dropped.length) notices.push({ kind: 'fields_dropped', fields: dropped });
     return { row: next, notices };
-}
-
-/** A new row of the service, in the group its kind suggests. */
-export function newRow(service: string, kinds: readonly AiServiceKind[]): BackendRow {
-    const kind = kindOf(kinds, service);
-    return { service, url: kind?.url_example ?? '', group: kind?.default_group ?? 'gpu1', id: randomUUID() };
 }
 
 /** The groups in the order their first row appears, each with its rows' indexes. */

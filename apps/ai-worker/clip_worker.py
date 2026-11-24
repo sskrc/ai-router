@@ -20,7 +20,13 @@ from ai_worker_common import (
     release_torch_memory,
     settings,
 )
-from photo_input import cuda_index, load_image_bytes, normalize_device, resolve_photo_device
+from photo_input import (
+    cuda_index,
+    load_image_bytes,
+    normalize_device,
+    resolve_photo_device,
+    unreadable_image_error,
+)
 
 
 def select_torch_dtype(device: str, *, force_fp32: bool = False):
@@ -497,7 +503,7 @@ def embed_images_bytes(
         try:
             images.append(load_image_bytes(data))
         except Exception as error:
-            results[index] = {"error": f"failed to read image: {error}"}
+            results[index] = {"error": unreadable_image_error(error)}
             continue
         positions.append(index)
         errors.append(None)
@@ -519,7 +525,11 @@ def embed_images_bytes(
                     model_id = one_model or model_id
                     vectors.append(vector)
                 except Exception as error:
-                    errors[offset] = f"image embedding failed: {error}"
+                    # Fixed text for the caller (the router passes it on
+                    # unchanged); the details to the log
+                    # (issue-audit-fixes-2026-11-24.md).
+                    log_error(f"Image embedding failed: {error}")
+                    errors[offset] = "image embedding failed"
                     vectors.append(None)
 
     for offset, index in enumerate(positions):
@@ -529,7 +539,8 @@ def embed_images_bytes(
         try:
             perceptual_hash = image_perceptual_hash(images[offset]) if include_perceptual_hash else None
         except Exception as error:
-            results[index] = {"error": str(error)}
+            log_error(f"Perceptual hash failed: {error}")
+            results[index] = {"error": "perceptual hash failed"}
             continue
         results[index] = {
             "image_embedding_model": model_id,

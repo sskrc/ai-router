@@ -16,6 +16,34 @@ from ai_worker_common import (
     resolve_yomitoku_device,
 )
 
+# The most pixels a scan may have (issue-audit-fixes-2026-11-24.md). A page
+# at 600 dpi is ~35 MP for A4 and ~70 MP for A3; OpenCV's own limit is 2^30
+# pixels (3 GB as BGR, from a PNG of a few KB). The size is read from the
+# header with Pillow before cv2 decodes anything, and OpenCV is given the same
+# limit for the formats Pillow cannot read (cv2 reads the variable once, when
+# it is imported; nothing imports it before this module).
+MAX_OCR_PIXELS = 100_000_000
+os.environ.setdefault("OPENCV_IO_MAX_IMAGE_PIXELS", str(MAX_OCR_PIXELS))
+
+
+def _too_large_warning(image_path: str) -> Optional[str]:
+    """The warning for a scan past MAX_OCR_PIXELS, judged from its header;
+    None when it is within the limit or Pillow cannot read the header (cv2
+    then tries, under its own limit)."""
+    from PIL import Image
+
+    try:
+        with Image.open(image_path) as image:
+            width, height = image.size
+    except Image.DecompressionBombError:
+        # Pillow refuses past twice its own limit, from the header too.
+        return f"image too large (the limit is {MAX_OCR_PIXELS} pixels)"
+    except Exception:
+        return None
+    if int(width) * int(height) > MAX_OCR_PIXELS:
+        return f"image too large ({width}x{height} pixels; the limit is {MAX_OCR_PIXELS})"
+    return None
+
 
 def normalize_whitespace(text: str) -> str:
     return " ".join(str(text or "").split()).strip()
@@ -397,7 +425,6 @@ class YomitokuOcrProvider:
         self.device = resolve_yomitoku_device(device_policy)
         self.lock = threading.Lock()
         self.loaded = False
-        self.DocumentAnalyzer = None
         self.analyzer = None
         self.load_error: Optional[str] = None
         self.last_used = 0.0
@@ -405,7 +432,6 @@ class YomitokuOcrProvider:
     def _load_on_device(self, device: str) -> None:
         from yomitoku import DocumentAnalyzer
 
-        self.DocumentAnalyzer = DocumentAnalyzer
         # Yomitoku 0.4.x requires an explicit config mapping even when
         # all default detector settings are desired.
         self.analyzer = DocumentAnalyzer(configs={}, visualize=False, device=device)
@@ -439,18 +465,48 @@ class YomitokuOcrProvider:
                     raise
             self.loaded = True
 
+    def load(self) -> None:
+        """Load the model, raising what stopped it (POST /api/ai/load answers
+        an error then, not "ok": issue-audit-fixes-2026-11-24.md)."""
+        self._load()
+        self.last_used = time.monotonic()
+
     def analyze(self, image_path: str) -> OcrResult:
         try:
-            self._load()
-            self.last_used = time.monotonic()
+            # Like an image cv2 cannot decode, a scan past the limit is a
+            # warning: it will not get smaller by trying again.
+            too_large = _too_large_warning(image_path)
+            if too_large is not None:
+                return OcrResult(provider=self.provider_id, warnings=[too_large])
+            self.load()
             import cv2
 
-            img_cv2 = cv2.imread(image_path)
+            try:
+                img_cv2 = cv2.imread(image_path)
+            except cv2.error as error:
+                # OpenCV raises, not answers None, for a header past its
+                # limit (a format Pillow could not size above).
+                log_info(f"cv2 refused {image_path}: {error}")
+                img_cv2 = None
             if img_cv2 is None:
                 return OcrResult(provider=self.provider_id, warnings=["cv2 failed to load image"])
             image_height, image_width = img_cv2.shape[:2]
-            with self.lock:
-                results, _, _ = self.analyzer(img_cv2)
+            reloaded = False
+            while True:
+                with self.lock:
+                    # The idle reaper (or a call for another device) may
+                    # unload between the load above and this lock
+                    # (issue-audit-fixes-2026-11-24.md).
+                    analyzer = self.analyzer
+                    if analyzer is not None:
+                        results, _, _ = analyzer(img_cv2)
+                if analyzer is not None:
+                    break
+                # `_load` takes `self.lock`: reload with it released, once.
+                if reloaded:
+                    raise RuntimeError("the Yomitoku OCR model was unloaded while in use")
+                reloaded = True
+                self.load()
             with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as json_tmp:
                 json_path = json_tmp.name
             try:
@@ -485,7 +541,6 @@ class YomitokuOcrProvider:
         with self.lock:
             was_loaded = self.loaded
             self.analyzer = None
-            self.DocumentAnalyzer = None
             self.loaded = False
             self.load_error = None
         if was_loaded:
@@ -497,8 +552,7 @@ class YomitokuOcrProvider:
     def status(self, ensure_loaded: bool = False) -> dict:
         if ensure_loaded and not self.loaded:
             try:
-                self._load()
-                self.last_used = time.monotonic()
+                self.load()
             except Exception as error:
                 return {
                     "provider": self.provider_id,
@@ -585,7 +639,8 @@ class RuntimeManager:
         return {"ocr": self.ocr_status(ensure_loaded=ensure_loaded, device=device)}
 
     def load(self, device: Optional[str] = None) -> None:
-        self.ocr_status(ensure_loaded=True, device=device)
+        # Not through `status`, which answers a failed load as a state.
+        self.provider_for(device).load()
 
     def unload(self) -> None:
         with self.lock:

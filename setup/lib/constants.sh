@@ -1,9 +1,9 @@
 # shellcheck shell=bash
 # What the setup and the backend both hold, from setup/constants.json: the
 # converter broker's user, workspaces, socket and its clients' group, the
-# tool that hides the storage from the AI units,
-# and the Caddy ports the LXD proxy devices connect to. The backend reads the
-# same file (common::setup_constants); the container's installer gets the
+# Caddy port the LXD proxy device connects to (CADDY_PROXY_PORT_AI) and the
+# file of the GPUs the setup found. The backend reads the same file
+# (`ai-router-core`'s setup_constants); the container's installer gets the
 # values written into it (setup/bundle-container.sh)
 # (architecture-review-setup-render-2026-10-18.md).
 

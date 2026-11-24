@@ -268,7 +268,9 @@ pub async fn probe_status(request: reqwest::RequestBuilder) -> StatusProbe {
             let status = response.status();
             ProbeOutcome::Refused(status, read_error_body(response).await)
         }
-        Err(error) => ProbeOutcome::Down(error.to_string()),
+        // Without the URL: what the row's address carries (a user, a query) is not repeated in
+        // the status and the log (issue-audit-fixes-2026-11-24.md).
+        Err(error) => ProbeOutcome::Down(error.without_url().to_string()),
     };
     StatusProbe { latency_ms: started.elapsed().as_millis() as u64, outcome }
 }
@@ -282,59 +284,6 @@ pub async fn read_status_json(response: reqwest::Response) -> Option<serde_json:
 
 pub fn body_too_large(max_bytes: usize) -> String {
     format!("the response is larger than {max_bytes} bytes")
-}
-
-/// What a `Range` header asks of a body of `size` bytes: one byte range
-/// (RFC 9110 14.1.2). Every range handler goes through this; five copies
-/// disagreed on the suffix form and on reversed ranges (PA-110, PA-120).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ByteRange {
-    /// No usable range: send the whole body with 200. Also the answer to
-    /// what the RFC lets a server ignore — another unit, several ranges, a
-    /// malformed or reversed range.
-    Full,
-    /// Bytes `start..=end`, for 206.
-    Partial { start: u64, end: u64 },
-    /// A range that selects nothing in this body, for 416.
-    NotSatisfiable,
-}
-
-pub fn parse_byte_range(header: Option<&str>, size: u64) -> ByteRange {
-    let Some(spec) = header.and_then(|value| value.trim().strip_prefix("bytes=")) else {
-        return ByteRange::Full;
-    };
-    if spec.contains(',') {
-        return ByteRange::Full;
-    }
-    let Some((first, last)) = spec.trim().split_once('-') else {
-        return ByteRange::Full;
-    };
-    let (first, last) = (first.trim(), last.trim());
-    if first.is_empty() {
-        // `bytes=-N`: the last N bytes, all of them if N is larger.
-        let Ok(suffix) = last.parse::<u64>() else {
-            return ByteRange::Full;
-        };
-        if suffix == 0 || size == 0 {
-            return ByteRange::NotSatisfiable;
-        }
-        return ByteRange::Partial { start: size.saturating_sub(suffix), end: size - 1 };
-    }
-    let Ok(start) = first.parse::<u64>() else {
-        return ByteRange::Full;
-    };
-    let end = if last.is_empty() {
-        u64::MAX
-    } else {
-        match last.parse::<u64>() {
-            Ok(end) if end >= start => end,
-            _ => return ByteRange::Full,
-        }
-    };
-    if start >= size {
-        return ByteRange::NotSatisfiable;
-    }
-    ByteRange::Partial { start, end: end.min(size - 1) }
 }
 
 /// A local server that answers with `head` and then an endless body, for the
@@ -478,25 +427,13 @@ pub mod endless_server {
 mod tests {
     use super::*;
 
-    /// PA-110 / PA-120: the forms RFC 9110 gives, including the suffix and
-    /// the cases a server answers with the whole body or 416.
-    #[test]
-    fn byte_ranges_follow_the_rfc() {
-        use ByteRange::*;
-        let range = |header: &str| parse_byte_range(Some(header), 10);
-        assert_eq!(parse_byte_range(None, 10), Full);
-        assert_eq!(range("bytes=2-5"), Partial { start: 2, end: 5 });
-        assert_eq!(range("bytes=2-"), Partial { start: 2, end: 9 });
-        assert_eq!(range("bytes=2-50"), Partial { start: 2, end: 9 });
-        assert_eq!(range("bytes=-3"), Partial { start: 7, end: 9 }, "the last 3 bytes");
-        assert_eq!(range("bytes=-30"), Partial { start: 0, end: 9 });
-        assert_eq!(range("bytes=5-2"), Full, "reversed is invalid, so ignored");
-        assert_eq!(range("bytes=0-1,4-5"), Full);
-        assert_eq!(range("items=0-1"), Full);
-        assert_eq!(range("bytes=x-1"), Full);
-        assert_eq!(range("bytes=10-"), NotSatisfiable);
-        assert_eq!(range("bytes=-0"), NotSatisfiable);
-        assert_eq!(parse_byte_range(Some("bytes=-3"), 0), NotSatisfiable);
+    /// A row that cannot be reached is down with a reason that does not repeat its address,
+    /// which may carry a user and a password (issue-audit-fixes-2026-11-24.md).
+    #[tokio::test]
+    async fn a_probe_that_reaches_nothing_does_not_say_the_address() {
+        let probe = probe_status(reqwest::Client::new().get("http://user:password@127.0.0.1:9/api/ai/status?k=v")).await;
+        let ProbeOutcome::Down(reason) = probe.outcome else { panic!("not down: {:?}", probe.outcome) };
+        assert!(!reason.contains("password") && !reason.contains("127.0.0.1") && !reason.contains("k=v"), "{reason}");
     }
 
     /// The capped read is written three times: here, in the AI-Router

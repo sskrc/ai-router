@@ -100,10 +100,14 @@ push_payload_support_files() {
   tmpdir="$(mktemp -d)"
   envfile="$tmpdir/ai-router-settings.env"
   install_script="$tmpdir/ai-router-install.sh"
+  # The settings hold what the operator wrote ([env] too, keys among them): read
+  # by their owner alone, here and in the container, where the owner is root
+  # (issue-audit-fixes-2026-11-24.md).
+  install -m 0600 /dev/null "$envfile"
   write_settings_env "$envfile"
   write_container_install_script "$install_script"
 
-  lxc file push "$envfile" "$LXD_CONTAINER_NAME/root/ai-router-settings.env"
+  lxc file push --mode 0600 "$envfile" "$LXD_CONTAINER_NAME/root/ai-router-settings.env"
   lxc file push "$install_script" "$LXD_CONTAINER_NAME/root/ai-router-install.sh"
   lxc exec "$LXD_CONTAINER_NAME" -- rm -f /root/ai-router-tree.tar.gz /root/ai-router-tree.tar.gz.uploading
   rm -rf "$tmpdir"

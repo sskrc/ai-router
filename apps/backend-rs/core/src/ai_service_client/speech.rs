@@ -51,7 +51,7 @@ impl ReadingSettings {
 }
 
 /// The range of a number of a reading and what the engine reads when it is not sent: the
-/// wrapper's table (tts-wrapper's `docs/API.md`), the one place the request, the wrapper's
+/// wrapper's table (the `API.md` of tts-wrapper's repository), the one place the request, the wrapper's
 /// client and `GET /v1/engines` read it from.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SettingRange {

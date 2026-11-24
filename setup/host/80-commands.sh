@@ -42,16 +42,21 @@ cmd_apply_config() {
   require_tools
   run_timed_step "Loading configuration" source_config || exit 1
   lxc info "$LXD_CONTAINER_NAME" >/dev/null 2>&1 ||
-    die "コンテナ $LXD_CONTAINER_NAME がありません。先に ./ai-router-setup.sh${DEV_MODE:+ --dev} で入れてください"
+    die "コンテナ $LXD_CONTAINER_NAME がありません。先に ./ai-router-setup.sh$(dev_flag) で入れてください"
   new="$(mktemp)"
   old="$(mktemp)"
   write_settings_env "$new"
-  lxc exec "$LXD_CONTAINER_NAME" -- cat /root/ai-router-settings.env >"$old" 2>/dev/null ||
+  if ! lxc exec "$LXD_CONTAINER_NAME" -- cat /root/ai-router-settings.env >"$old" 2>/dev/null; then
+    rm -f "$new" "$old"
     die "コンテナに前の設定 (/root/ai-router-settings.env) がありません。./ai-router-setup.sh で入れてください"
-  changed="$(diff <(install_setting_lines "$old") <(install_setting_lines "$new") | sed -n 's/^> \([A-Z0-9_]*\)=.*/\1/p' | tr '\n' ' ')"
+  fi
+  # diff answers 1 when the lists differ, which is the case to tell: under
+  # errexit and pipefail it ended the command here, with no message and the
+  # files left behind (issue-audit-fixes-2026-11-24.md).
+  changed="$({ diff <(install_setting_lines "$old") <(install_setting_lines "$new") || true; } | sed -n 's/^> \([A-Z0-9_]*\)=.*/\1/p' | tr '\n' ' ')"
   rm -f "$new" "$old"
   [[ -z "$changed" ]] ||
-    die "入れるものが変わっています (${changed% })。apply-config は設定を当て直すだけなので、./ai-router-setup.sh${DEV_MODE:+ --dev} で入れ直してください"
+    die "入れるものが変わっています (${changed% })。apply-config は設定を当て直すだけなので、./ai-router-setup.sh$(dev_flag) で入れ直してください"
   run_timed_step "Pushing the settings and the installer" push_payload_support_files
   run_timed_step "Applying the configuration in the container" \
     lxc exec -t "$LXD_CONTAINER_NAME" -- bash /root/ai-router-install.sh --phase config

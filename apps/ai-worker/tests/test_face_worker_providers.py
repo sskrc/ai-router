@@ -1,6 +1,10 @@
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -9,6 +13,7 @@ import table_env  # noqa: E402
 
 table_env.install()  # the worker's settings: the table's defaults
 
+import face_worker  # noqa: E402
 from face_worker import (  # noqa: E402
     active_session_providers,
     effective_provider_name,
@@ -106,6 +111,70 @@ class FaceAnalysisProviderFallbackTests(unittest.TestCase):
             effective_provider_name(active_session_providers(app)),
             "CPUExecutionProvider",
         )
+
+
+
+class _DetectingApp:
+    """insightface's FaceAnalysis, reduced to `get`: one face with an embedding."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def get(self, _bgr):
+        self.calls += 1
+        return [SimpleNamespace(bbox=[1.0, 1.0, 5.0, 5.0], det_score=0.9, normed_embedding=[1.0, 0.0])]
+
+
+class FaceUnloadRaceTests(unittest.TestCase):
+    """The idle reaper unloads without the service's inference lock. An
+    unload between the load and the detector's use reloads once; it must not
+    fall to the Haar cascade, whose faces have no embedding
+    (issue-audit-fixes-2026-11-24.md)."""
+
+    def setUp(self):
+        self.runtime = face_worker.FaceRuntime()
+        self.apps: list = []
+        self.unload_after_load = [True]
+
+        def load():
+            if self.runtime.face_app is None:
+                app = _DetectingApp()
+                self.apps.append(app)
+                self.runtime.face_app, self.runtime.face_device = app, "cuda"
+            if self.unload_after_load and self.unload_after_load.pop(0):
+                # The reaper, right after the load returned.
+                self.runtime.unload_face()
+
+        for item in (
+            patch.object(self.runtime, "_load_face_app", load),
+            patch.object(face_worker, "release_torch_memory", lambda: None),
+            patch.object(face_worker, "log_info"),
+            patch.object(self.runtime, "_detect_faces_opencv_fallback", lambda *_: self.fail("not the Haar cascade")),
+        ):
+            item.start()
+            self.addCleanup(item.stop)
+
+    def test_an_unload_between_the_load_and_the_lock_reloads_once(self):
+        faces = self.runtime.detect_faces(Image.new("RGB", (8, 8)), frame_ms=7)
+        self.assertEqual(len(self.apps), 2, "loaded again")
+        self.assertEqual([app.calls for app in self.apps], [0, 1])
+        self.assertEqual(len(faces), 1)
+        self.assertEqual(faces[0]["embedding"], [1.0, 0.0])
+
+    def test_a_detector_unloaded_again_is_an_error(self):
+        self.unload_after_load = [True, True]
+        with self.assertRaises(RuntimeError):
+            self.runtime.detect_faces(Image.new("RGB", (8, 8)))
+
+    def test_a_detector_that_failed_to_load_still_falls_to_the_haar_cascade(self):
+        def failed_load():
+            self.runtime.face_app, self.runtime.face_device = None, "opencv_cpu_fallback"
+
+        haar = [{"detector_face_id": "opencv-haar:0:0", "embedding": None}]
+        with patch.object(self.runtime, "_load_face_app", failed_load), patch.object(
+            self.runtime, "_detect_faces_opencv_fallback", lambda *_: haar
+        ):
+            self.assertEqual(self.runtime.detect_faces(Image.new("RGB", (8, 8))), haar)
 
 
 if __name__ == "__main__":

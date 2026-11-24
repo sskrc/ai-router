@@ -701,6 +701,9 @@ impl<P: PullModel> ModelCatalog<P> {
         }
         let found = fetch.await?;
         if let Ok(mut cache) = self.props.lock() {
+            if cache.len() > 64 {
+                cache.retain(|_, (at, _)| at.elapsed() < FACTS_TTL);
+            }
             cache.insert(key, (Instant::now(), Some(found.clone())));
         }
         Some(found)

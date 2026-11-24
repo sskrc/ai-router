@@ -42,7 +42,7 @@ const PolicyFields: React.FC<{ draft: PolicyDraft; onChange: (draft: PolicyDraft
       <section className={styles.section} aria-labelledby={id('access')}>
         <h3 id={id('access')} className={styles.heading}>{t('admin.policy.sections.access')}</h3>
         <div className={styles.grid}>
-          <RowField wide label={t('admin.policy.models.label')} htmlFor={id('models')} hint={t('admin.policy.models.hint')}>
+          <RowField wide label={t('admin.policy.models.label')} htmlFor={choices ? undefined : id('models')} hint={t('admin.policy.models.hint')}>
             {choices ? (
               <ModelChoice value={listOf(draft.models)} choices={choices} onChange={(value) => set({ models: value.join('\n') })} />
             ) : (

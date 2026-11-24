@@ -62,12 +62,7 @@
       "nameHint": "The list and the activity screen show this name. Two tokens that are not revoked cannot share one.",
       "create": "Create",
       "savePolicy": "Save the permissions",
-      "created": "Made {{when}}",
       "live": "Live",
-      "revokedAt": "Revoked {{when}}",
-      "adminChip": "Admin",
-      "externalChip": "May use outside services",
-      "classChip": "Highest priority: {{class}}",
       "edit": "Edit the permissions of {{name}}",
       "revoke": "Revoke {{name}}",
       "revokeTitle": "Revoke {{name}}?",
@@ -123,11 +118,7 @@
         "custom": "Custom"
       },
       "detail": "Settings in detail",
-      "modelsAll": "Models: all",
-      "modelsSome": "Models: {{count}}",
-      "lastUsed": "Last used: {{when}}",
-      "neverUsed": "Never used",
-      "lastUsedUnknown": "Last use not known"
+      "neverUsed": "Never used"
     },
     "policy": {
       "sections": {
@@ -221,18 +212,6 @@
         "hint": "So that the same input asked again is answered without doing it over. It is the text of the result, not a file."
       }
     },
-    "endpoints": {
-      "title": "Servers",
-      "lead": "The servers that run your AI. A chat server can hold several models: fetch them from the server and check the ones you want. Each shows whether it answers and whether its model is on the GPU. API keys are never shown: a server whose key is set keeps it when saved as shown.",
-      "empty": "There are no servers. Add one with \"Add a server\" below.",
-      "saveBar": "Saving the servers",
-      "changed": "There are changes that are not saved.",
-      "unchanged": "No changes.",
-      "revert": "Revert",
-      "save": "Save",
-      "saved": "Saved ({{servers}} servers, {{count}} registrations).",
-      "bundlesLosing": "Model sets still name models or servers that were removed: {{bundles}}. Fix the model sets."
-    },
     "bundles": {
       "title": "Model sets",
       "lead": "Give one name to several servers that run the same model. A caller asks for that name, and AI-Router sends the request to a server that is up and has room. To the caller it is one model: a server in a set can no longer be called by its own name, and is not in the model list.",
@@ -255,14 +234,12 @@
         "no_members": "Pick at least one server."
       },
       "newTitle": "Add a model set",
-      "editTitle": "Change the set \"{{name}}\"",
       "save": "Save",
       "edit": "Change the set \"{{name}}\"",
       "removed": "Removed the set \"{{name}}\"."
     },
     "kinds": {
       "picker": {
-        "addTitle": "Choose the kind of server",
         "changeTitle": "Change the kind",
         "change": "Change the kind"
       },
@@ -500,7 +477,6 @@
         "benchmarks": "Benchmark results"
       },
       "refreshNow": "Refresh now",
-      "refreshing": "Refreshing…",
       "every": "Refreshes by itself every {{seconds}} seconds",
       "results": "Results",
       "selectShown": "Select all shown lines",
@@ -529,7 +505,6 @@
       "filter": {
         "all": "All",
         "category": "Kind",
-        "grade": "Step",
         "showLabel": "Show",
         "show": {
           "all": "All",
@@ -537,9 +512,6 @@
           "unmeasured": "Not measured only"
         },
         "clear": "Clear the filter"
-      },
-      "tally": {
-        "label": "Count by step"
       },
       "badge": {
         "A": "Very fast",
@@ -554,7 +526,6 @@
       },
       "badgeTitle": "Condition of this step: {{rule}}",
       "columns": {
-        "pick": "Pick",
         "model": "Model",
         "kind": "Kind",
         "server": "Server",
@@ -571,13 +542,6 @@
         "measureBusy": "A new run cannot start while one is running",
         "neverMeasured": "Not measured yet",
         "stale": "The model or such changed, so the old result is not used."
-      },
-      "server": {
-        "models": "{{count}} models",
-        "slow": "{{count}} slow",
-        "failed": "{{count}} could not be measured",
-        "unmeasured": "{{count}} not measured",
-        "select": "Pick all the models of {{name}}"
       },
       "metrics": {
         "tokens_per_second": "Speed of generating",
@@ -708,7 +672,6 @@
         "clearSelection": "Clear the ticks",
         "includeCostly": "Also measure billed outside services and heavy generations",
         "costlyWarning": "An outside service is billed on every call and its time includes the line. Making images, music, video or 3D takes up to 15 minutes a row and uses the GPU all that time.",
-        "selectHint": "Tick rows in the table to measure only those, or use \"Measure only this\" on a row. A measurement waits its turn for the GPU and does not take a model other work is using.",
         "runningTitle": "Measuring",
         "alreadyRunning": "A measurement is already running. Its progress is shown.",
         "progress": "{{done}} / {{total}} rows",
@@ -737,7 +700,6 @@
       "keyNeeded": "The saved key does not carry over to a model you added or to a changed URL. Type the key again.",
       "keyNeededPlaceholder": "Type the key again",
       "keyNeededBar": "Before saving, a server needs its key typed again.",
-      "remove": "Remove this server and all its models",
       "models": {
         "title": "Models",
         "total": "Models registered: {{count}}",
@@ -778,8 +740,6 @@
       },
       "discover": {
         "loading": "Asking the server (up to 30 seconds)…",
-        "fetch": "Fetch the models",
-        "fetchHint": "Asks the server for its list of models, with the URL and key above.",
         "empty": "The server did not list any model. Type the names in.",
         "manualWay": "Even if the list cannot be fetched, you can type a model name in the field below and add it.",
         "errors": {
@@ -795,9 +755,7 @@
       },
       "routerMode": {
         "found": "This server is a llama.cpp in model-switching (router) mode. Unload is available.",
-        "enable": "Turn on \"Model switching\"",
-        "startedOn": "\"Model switching\" starts turned on. You can change it below.",
-        "leftOff": "\"Model switching\" stays off. Turn it on to use unload."
+        "enable": "Turn on \"Model switching\""
       },
       "unload": {
         "button": "Unload",
@@ -837,7 +795,8 @@
       "failedNone": "There is nothing to show.",
       "sources": {
         "endpoints": "State of the servers",
-        "arbiter": "State of the GPUs"
+        "arbiter": "State of the GPUs",
+        "gpus": "GPU memory readings"
       },
       "troubles": {
         "title": "What is wrong",
@@ -1023,9 +982,6 @@
     }
   },
   "rowEditor": {
-    "row": {
-      "add": "Add a server"
-    },
     "group": {
       "new": "New GPU name…",
       "newPlaceholder": "remote1",

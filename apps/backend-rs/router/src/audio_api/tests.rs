@@ -303,6 +303,43 @@ async fn running_calls_of_a_token_are_counted() {
     assert_eq!(third.status, StatusCode::OK, "the count came down when the first ended");
 }
 
+/// A streamed transcription holds its place among the token's running calls until the stream
+/// ends, not only until the answer starts (issue-audit-fixes-2026-11-24.md).
+#[tokio::test]
+async fn a_streamed_transcription_is_counted_until_it_ends() {
+    let r = rig().await;
+    let token = r.env.token("one", r#"{"models": ["*"], "services": ["whisper"], "concurrency": {"interactive": 1, "user_job": 1, "batch": 1}, "rate_per_minute": 1000}"#);
+    let gate = r.worker.gate();
+    let sound = recording();
+    let env = std::sync::Arc::new(r.env);
+    let first = {
+        let (env, token, sound) = (env.clone(), token.clone(), sound.clone());
+        tokio::spawn(async move { env.post_form(&token, "/v1/audio/transcriptions", &[], &[Part::Text("stream", "true"), Part::File("file", "a.wav", &sound)]).await })
+    };
+    for _ in 0..200 {
+        if r.worker.count("transcribe") == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(r.worker.count("transcribe"), 1, "the first reached the service");
+    // The service has answered the head of its stream, and the router its own.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let second = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        env.post_form(&token, "/v1/audio/transcriptions", &[], &[Part::Text("stream", "true"), Part::File("file", "b.wav", &wav_bytes(8000))]),
+    )
+    .await
+    .expect("the second was let in and waits for the row");
+    assert_eq!((second.status, second.code().as_str()), (StatusCode::TOO_MANY_REQUESTS, "too_many_running"));
+    gate.add_permits(10);
+    let first = first.await.unwrap();
+    assert_eq!(first.status, StatusCode::OK);
+    assert!(first.text().contains("transcript.text.done"), "{}", first.text());
+    let third = env.post_form(&token, "/v1/audio/transcriptions", &[], &[Part::Text("stream", "true"), Part::File("file", "b.wav", &wav_bytes(8000))]).await;
+    assert_eq!(third.status, StatusCode::OK, "the count came down when the stream ended");
+}
+
 // ------------------------------------------------------------- speech
 
 #[tokio::test]

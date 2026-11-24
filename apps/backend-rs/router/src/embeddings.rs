@@ -180,12 +180,13 @@ fn failed(row: &AiEndpoint, error: &EmbedError) -> ApiError {
 pub async fn embeddings(State(state): State<AppState>, Extension(principal): Extension<Principal>, headers: axum::http::HeaderMap, body: Bytes) -> Result<Response, ApiError> {
     let token = principal.0;
     let policy = &token.policy;
-    let value: Value = serde_json::from_slice(&body).map_err(|_| invalid("invalid_json"))?;
-    let asked = parse(&value)?;
-    drop(value);
+    // A token without the service is told so before its body is read (issue-audit-fixes-2026-11-24.md).
     if !policy.allows_service(ServiceKind::Embedding) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "service_not_allowed"));
     }
+    let value: Value = serde_json::from_slice(&body).map_err(|_| invalid("invalid_json"))?;
+    let asked = parse(&value)?;
+    drop(value);
     let requested = requested_class(&headers)?;
     let window = headers.get(extensions::WINDOW).and_then(|value| value.to_str().ok()).map(str::trim).filter(|id| !id.is_empty()).map(str::to_string);
     // Background work (`batch`) is taken under a window only (section 4).

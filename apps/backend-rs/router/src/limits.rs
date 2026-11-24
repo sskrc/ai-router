@@ -37,6 +37,10 @@ pub struct Limits {
 /// How many requests with a token the router refuses an address may make in a minute before the
 /// router stops looking at what that address sends, for the rest of the minute.
 pub const AUTH_FAILURES_PER_MINUTE: u32 = 30;
+/// How many addresses the refusals are kept for. Past it, the older half goes, so a flood of
+/// addresses within a minute neither grows the table nor makes every refusal go through all of it
+/// (issue-audit-fixes-2026-11-24.md).
+const AUTH_FAILURES_KEPT: usize = 4096;
 
 /// A running request of a token's class, given back when dropped (the
 /// request ends, is cancelled, or fails).
@@ -114,8 +118,14 @@ impl Limits {
     pub fn auth_failed(&self, address: std::net::IpAddr) -> u32 {
         let now = Instant::now();
         let mut failures = self.auth_failures.lock();
-        if failures.len() > 4096 {
+        if failures.len() >= AUTH_FAILURES_KEPT && !failures.contains_key(&address) {
             failures.retain(|_, (started, _)| now.duration_since(*started) < MINUTE);
+            if failures.len() >= AUTH_FAILURES_KEPT / 2 {
+                let mut starts: Vec<Instant> = failures.values().map(|(started, _)| *started).collect();
+                let middle = starts.len() / 2;
+                let cut = *starts.select_nth_unstable(middle).1;
+                failures.retain(|_, (started, _)| *started > cut);
+            }
         }
         let (started, count) = failures.entry(address).or_insert((now, 0));
         if now.duration_since(*started) >= MINUTE {
@@ -178,5 +188,23 @@ mod tests {
         assert!(limits.admit("t2", &policy, LeaseClass::Interactive).is_ok());
         tokio::time::advance(Duration::from_secs(41)).await;
         assert!(limits.admit("t1", &policy, LeaseClass::Interactive).is_ok(), "a new minute");
+    }
+
+    /// Refusals from more addresses than are kept, within a minute: the table stays at most
+    /// its size and the latest addresses are still counted (issue-audit-fixes-2026-11-24.md).
+    #[tokio::test(start_paused = true)]
+    async fn a_flood_of_addresses_does_not_grow_the_refusals_kept() {
+        let limits = Limits::default();
+        for n in 0..20_000u32 {
+            limits.auth_failed(std::net::IpAddr::V4(std::net::Ipv4Addr::from(0x0a00_0000 + n)));
+            tokio::time::advance(Duration::from_micros(1)).await;
+        }
+        assert!(limits.auth_failures.lock().len() <= AUTH_FAILURES_KEPT, "{}", limits.auth_failures.lock().len());
+        let last = std::net::IpAddr::V4(std::net::Ipv4Addr::from(0x0a00_0000 + 19_999));
+        assert_eq!(limits.auth_failed(last), 2, "the latest address is still counted");
+        for _ in 0..AUTH_FAILURES_PER_MINUTE {
+            limits.auth_failed(last);
+        }
+        assert!(limits.auth_blocked(last).is_some());
     }
 }

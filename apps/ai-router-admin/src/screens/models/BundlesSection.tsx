@@ -63,7 +63,19 @@ const BundlesSection: React.FC<{
   const { t } = useTranslation()
   const [editing, setEditing] = useState<{ draft: BundleDraft }>()
   const [error, setError] = useState<AdminApiError>()
-  const drafts = draftsOf(bundles)
+  const [busy, setBusy] = useState(false)
+  // What this pane saved last, until the screen's reload brings the list again (`from` is then not `bundles`): a
+  // second remove before the reload starts from it, so it does not put back the one removed first (issue-audit-fixes-2026-11-24.md).
+  const [saved, setSaved] = useState<{ from: readonly Bundle[]; list: Bundle[] }>()
+  const current = saved?.from === bundles ? saved.list : bundles
+  const drafts = draftsOf(current)
+  const saveList = async (next: Bundle[], message: string): Promise<AdminApiError | undefined> => {
+    setBusy(true)
+    const failed = await save(next, message, [...current])
+    if (!failed) setSaved({ from: bundles, list: next })
+    setBusy(false)
+    return failed
+  }
   const nameOfRow = (id: string) => {
     const row = rows.find((one) => one.id === id)
     return row ? rowName(row, t(`admin.kinds.services.${row.service}.label`, row.service)) : id
@@ -90,7 +102,8 @@ const BundlesSection: React.FC<{
               <Pencil size={16} aria-hidden="true" />
             </button>
             <button type="button" className="ui-icon-button ui-icon-button--danger" aria-label={t('admin.bundles.remove', { name: draft.id })} title={t('admin.bundles.remove', { name: draft.id })}
-              onClick={async () => setError(await save(listOf(drafts.filter((one) => one.key !== draft.key)), t('admin.bundles.removed', { name: draft.id }), [...bundles]))}>
+              disabled={busy} aria-busy={busy}
+              onClick={async () => setError(await saveList(listOf(drafts.filter((one) => one.key !== draft.key)), t('admin.bundles.removed', { name: draft.id })))}>
               <Trash2 size={16} aria-hidden="true" />
             </button>
           </li>
@@ -104,7 +117,7 @@ const BundlesSection: React.FC<{
           rows={rows}
           onClose={() => setEditing(undefined)}
           onSave={async (draft) => {
-            const failed = await save(listOf([...drafts, draft]), t('admin.bundles.saved', { name: draft.id.trim() }), [...bundles])
+            const failed = await saveList(listOf([...drafts, draft]), t('admin.bundles.saved', { name: draft.id.trim() }))
             if (!failed) {
               setEditing(undefined)
               onOpen(draft.id.trim())

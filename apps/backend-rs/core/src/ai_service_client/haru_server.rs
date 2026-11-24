@@ -141,13 +141,12 @@ impl HaruServer {
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
         let base = self.server.base_url();
         let rest = base.strip_prefix("http://").ok_or_else(|| "haru-server is reached over http only".to_string())?;
-        let authority = rest.split('/').next().unwrap_or_default();
         let target = format!("ws://{}/v1/dialogue", rest.trim_end_matches('/'));
         let mut request = target.into_client_request().map_err(|error| format!("the address of haru-server is not usable: {error}"))?;
         if let Some(key) = &self.api_key {
             request.headers_mut().insert(crate::http::ENGINE_KEY_HEADER, key.parse().map_err(|_| "the key of the row is not a header value".to_string())?);
         }
-        let address = if authority.contains(':') { authority.to_string() } else { format!("{authority}:80") };
+        let address = dialogue_address(base)?;
         let config = WebSocketConfig { max_message_size: Some(MESSAGE_MAX_BYTES), max_frame_size: Some(MESSAGE_MAX_BYTES), ..Default::default() };
         let connecting = async {
             let stream = TcpStream::connect(&address).await.map_err(|error| format!("haru-server did not answer: {error}"))?;
@@ -156,6 +155,17 @@ impl HaruServer {
         };
         tokio::time::timeout(CONNECT_TIMEOUT, connecting).await.map_err(|_| "haru-server did not answer in time".to_string())?
     }
+}
+
+/// Where the socket of the dialogue connects: the host and port of the row's address, the port
+/// 80 when it does not say one. A bracketed IPv6 address keeps its brackets (`[::1]:80`), and
+/// what is before an `@` is not taken for the host (issue-audit-fixes-2026-11-24.md).
+fn dialogue_address(base: &str) -> Result<String, String> {
+    let unusable = || "the address of haru-server is not usable".to_string();
+    let url = url::Url::parse(base).map_err(|_| unusable())?;
+    let host = url.host_str().ok_or_else(unusable)?;
+    let port = url.port_or_known_default().ok_or_else(unusable)?;
+    Ok(format!("{host}:{port}"))
 }
 
 /// What a failed handshake says, as a line: the status of an answer that was not `101`.

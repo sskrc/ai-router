@@ -32,6 +32,14 @@ class ForbidInspectionTests(unittest.TestCase):
         for later in ("import face_worker", "import clip_worker", "import ocr_worker", "app = FastAPI("):
             self.assertLess(call, source.index(later), later)
 
+    def test_the_separator_engine_makes_itself_undumpable_before_it_serves(self):
+        # A program of its own: execve sets the flag back, so the service's
+        # does not carry over (issue-audit-fixes-2026-11-24.md).
+        source = (WORKER_DIR / "separator_engine.py").read_text(encoding="utf-8")
+        main_block = source[source.index('if __name__ == "__main__":') :]
+        call = main_block.index("forbid_inspection()")
+        self.assertLess(call, main_block.index("serve("))
+
 
 if __name__ == "__main__":
     unittest.main()

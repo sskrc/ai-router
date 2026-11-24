@@ -265,6 +265,33 @@ class DeviceStatusApiTests(unittest.TestCase):
         self.assertEqual((fakes["face"].loads, fakes["face"].unloads), (["cpu"], 1))
         self.assertEqual((fakes["clip"].loads, fakes["clip"].unloads, fakes["yomitoku"].unloads), ([], 0, 0))
 
+    def test_an_ocr_load_that_fails_is_an_error_not_ok(self):
+        # The status call answers a failed load as a state; POST /api/ai/load
+        # must not, or the caller warms nothing and is told "ok"
+        # (issue-audit-fixes-2026-11-24.md).
+        def broken(_provider, _device):
+            raise RuntimeError("CUDA out of memory")
+
+        with patch.object(ocr_worker, "runtime", ocr_worker.RuntimeManager()), patch.object(
+            ocr_worker.YomitokuOcrProvider, "_load_on_device", broken
+        ), patch.object(ocr_worker, "log_info"), patch.object(main, "log_error"):
+            client = TestClient(main.create_app("yomitoku"))
+            response = client.post("/api/ai/load?device=cpu")
+            self.assertEqual(response.status_code, 500, response.text)
+            self.assertIn("CUDA out of memory", response.json()["detail"])
+            status = client.get("/api/ai/status?ensure_loaded=true&device=cpu").json()
+            self.assertEqual((status["ocr"]["status"], status["loaded"]), ("error", False))
+
+    def test_an_ocr_load_marks_the_model_used(self):
+        def fine(provider, device):
+            provider.analyzer = object()
+
+        manager = ocr_worker.RuntimeManager()
+        with patch.object(ocr_worker.YomitokuOcrProvider, "_load_on_device", fine):
+            manager.load("cpu")
+        self.assertTrue(manager.loaded())
+        self.assertTrue(manager.loaded_once(), "the idle reaper counts from this load")
+
     def test_each_family_keeps_the_lifecycle_the_shared_example_gives(self):
         # docs/ai-service-lifecycle.json: the Rust whisper service
         # (core/src/whisper_service) is tested against the same example. The

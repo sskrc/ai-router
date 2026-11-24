@@ -379,7 +379,9 @@ fn check_discover_url(url: &str) -> Result<(), ApiError> {
     let link_local = match parsed.host() {
         None => return Err(invalid_url("URL にホスト名がありません")),
         Some(url::Host::Ipv4(ip)) => ip.is_link_local(),
-        Some(url::Host::Ipv6(ip)) => (ip.segments()[0] & 0xffc0) == 0xfe80,
+        // An IPv4 address written as IPv6 (`[::ffff:169.254.169.254]`) goes out as that IPv4
+        // address, so it is looked at as one (issue-audit-fixes-2026-11-24.md).
+        Some(url::Host::Ipv6(ip)) => (ip.segments()[0] & 0xffc0) == 0xfe80 || ip.to_ipv4_mapped().is_some_and(|v4| v4.is_link_local()),
         Some(url::Host::Domain(_)) => false,
     };
     if link_local {
@@ -919,7 +921,7 @@ mod tests {
     async fn a_discovery_refuses_a_url_the_router_should_not_get() {
         let env = Env::new(table());
         let admin = env.token("admin", ADMIN);
-        for url in ["file:///etc/passwd", "ftp://127.0.0.1/", "http://user:pass@127.0.0.1:8080/v1", "http://127.0.0.1:8080/v1?x=1", "http://169.254.169.254/latest/meta-data", "http://[fe80::1]/", "http://", "gopher://x", "", "not a url"] {
+        for url in ["file:///etc/passwd", "ftp://127.0.0.1/", "http://user:pass@127.0.0.1:8080/v1", "http://127.0.0.1:8080/v1?x=1", "http://169.254.169.254/latest/meta-data", "http://[fe80::1]/", "http://[::ffff:169.254.169.254]/", "http://", "gopher://x", "", "not a url"] {
             let refused = discover(&env, &admin, json!({"service": "openai", "url": url})).await;
             assert_eq!((refused.status, refused.code().as_str()), (StatusCode::BAD_REQUEST, "invalid_url"), "{url}: {}", refused.text());
         }

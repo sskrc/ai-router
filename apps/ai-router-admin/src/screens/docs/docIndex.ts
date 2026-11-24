@@ -61,9 +61,6 @@ export const buildToc = (pages: readonly DocPage[], screenWordsTitle: string): T
 /** A page by its id. */
 export const pageById = (pages: readonly DocPage[], id: string | undefined): DocPage | undefined => (id === undefined ? undefined : pages.find((page) => page.id === id))
 
-/** The page of a kind of backend (`service`), for the links to a kind's specification. */
-export const pageOfService = (pages: readonly DocPage[], service: string): DocPage | undefined => pages.find((page) => page.group === 'backend-spec' && page.service === service)
-
 /** Where the screen opens when the address names no page: the first of the guides the router sent, else the screen's own page. */
 export const defaultPageId = (pages: readonly DocPage[]): string => pages.find((page) => page.group === 'guide')?.id ?? SCREEN_WORDS_ID
 

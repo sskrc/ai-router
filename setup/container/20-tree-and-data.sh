@@ -42,9 +42,18 @@ as_build_user() {
     env -i HOME="$BUILD_HOME" TMPDIR="$BUILD_HOME/tmp" PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 "$@"
 }
 
+# The host packs and pushes the tree while this phase runs. A host that failed
+# to push it left this waiting for ever: an hour is far longer than a pack and a
+# push take (issue-audit-fixes-2026-11-24.md).
+REPO_ARCHIVE_WAIT_SECONDS=3600
+
 wait_for_repo_archive() {
+  local waited=0
   while [[ ! -s /root/ai-router-tree.tar.gz ]]; do
+    (( waited < REPO_ARCHIVE_WAIT_SECONDS )) ||
+      die "リポジトリのアーカイブ (/root/ai-router-tree.tar.gz) が $((REPO_ARCHIVE_WAIT_SECONDS / 60)) 分待っても届きません。ホストのアーカイブの仕事 (payload-archive) の失敗を見て、./ai-router-setup.sh を流し直してください"
     sleep 1
+    waited=$((waited + 1))
   done
 }
 

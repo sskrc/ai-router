@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { isImeComposing } from '../../../components/ime';
 import { CheckCheck, Info, Plus, Search, SquareX, TriangleAlert } from 'lucide-react';
 import { AdminApiError } from '../../../api/client';
 import { discoverErrorKey, filterModels, typedModels, withAll } from './serverModel';
@@ -96,7 +97,7 @@ const ModelChecklist: React.FC<{
                     <input id={`${idPrefix}-typed`} type="text" className="ui-input" disabled={disabled} value={typed}
                         placeholder={t('admin.servers.list.typePlaceholder')}
                         onChange={(e) => setTyped(e.target.value)}
-                        onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); add(); } }} />
+                        onKeyDown={(e) => { if (e.key === 'Enter' && !isImeComposing(e)) { e.preventDefault(); add(); } }} />
                     <button type="button" className="ui-outline-action" disabled={disabled || typedModels(typed, known).length === 0} onClick={add}>
                         <Plus size={14} aria-hidden="true" /> {t('admin.servers.list.typeAdd')}
                     </button>

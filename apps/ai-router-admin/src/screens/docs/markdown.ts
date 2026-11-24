@@ -291,10 +291,6 @@ export const parseInline = (src: string, inLink = false): Inline[] => {
   return out
 }
 
-/** The plain text of inline parts (for a search excerpt, a label). */
-export const plainText = (inlines: Inline[]): string =>
-  inlines.map((part) => (part.t === 'text' || part.t === 'code' ? part.text : part.t === 'br' ? ' ' : plainText(part.children))).join('')
-
 // ---------------------------------------------------------------- blocks
 
 const FENCE = /^( {0,3})(`{3,}|~{3,})\s*([^\s`]*)[^`]*$/

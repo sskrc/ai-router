@@ -206,9 +206,8 @@ impl Upscaler {
         let fd = child.input(source);
         child.args(["copy", "--fd", &fd.to_string(), "--max-edge", &max_edge.to_string()]).args(extra.iter().copied()).limit_address_space(PREPARE_ADDRESS_SPACE);
         self.ask(child, PICTURE_LIMIT).await?;
-        let copied = ai_router_core::converter::create_output(dest).and_then(|mut file| workspace.copy_out(made, &mut file, max_bytes));
+        let copied = copy_out(&workspace, made, dest, max_bytes).await;
         copied.map(|_| ()).map_err(|error| {
-            let _ = std::fs::remove_file(dest);
             tracing::warn!(%error, "a picture's copy could not be copied out");
             ImageError::Failed
         })
@@ -401,11 +400,10 @@ impl Upscaler {
             return Err(Failure::Cancelled);
         }
         report(0.98, "saving");
-        let copied = ai_router_core::converter::create_output(dest).and_then(|mut file| workspace.copy_out(made, &mut file, max_bytes));
+        let copied = copy_out(&workspace, made, dest, max_bytes).await;
         match copied {
             Ok(_) => Ok(()),
             Err(error) => {
-                let _ = std::fs::remove_file(dest);
                 if error.kind() == std::io::ErrorKind::InvalidData && error.to_string().contains("past the") {
                     Err(Failure::Code("file_too_large"))
                 } else {
@@ -440,6 +438,22 @@ fn parse_progress_percent(line: &str) -> Option<f32> {
 fn retry_with_smaller_tile(error: &str) -> bool {
     let lowered = error.to_ascii_lowercase();
     ["out of memory", "cannot allocate", "memory", "vk", "tile"].iter().any(|word| lowered.contains(word))
+}
+
+/// Copy `made` out of the workspace into a new file `dest` (at most `max_bytes`), on a
+/// blocking thread: an upscaled picture can be hundreds of MB, and the async workers are
+/// not held while it is written (issue-audit-fixes-2026-11-24.md). On a failure `dest` is removed.
+async fn copy_out(workspace: &Arc<Workspace>, made: &str, dest: &Path, max_bytes: u64) -> std::io::Result<u64> {
+    let (workspace, made, dest) = (Arc::clone(workspace), made.to_string(), dest.to_path_buf());
+    tokio::task::spawn_blocking(move || {
+        let copied = ai_router_core::converter::create_output(&dest).and_then(|mut file| workspace.copy_out(&made, &mut file, max_bytes));
+        if copied.is_err() {
+            let _ = std::fs::remove_file(&dest);
+        }
+        copied
+    })
+    .await
+    .unwrap_or_else(|error| Err(std::io::Error::other(error)))
 }
 
 /// The sides of the PNG `name` in the workspace, from its header (the 8-byte

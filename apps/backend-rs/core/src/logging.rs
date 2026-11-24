@@ -45,7 +45,9 @@ use tracing_subscriber::EnvFilter;
 static INIT: Once = Once::new();
 
 /// Env var selecting the output format: `json`, or anything else for the
-/// human-readable formatter. Registered in `async-setup.sh`'s `settings_table`.
+/// human-readable formatter. Not a row of the setup's `settings_table`
+/// (setup/host/10-settings.sh): the setup's `[env]` carries it to the Whisper
+/// and embedding services' env files.
 const LOG_FORMAT_ENV: &str = "FS_LOG_FORMAT";
 
 fn json_requested() -> bool {

@@ -78,5 +78,14 @@ def serve(connection: Connection, model_dir: str, work_dir: str) -> None:
 
 
 if __name__ == "__main__":
+    # A program of its own, so the service's PR_SET_DUMPABLE does not carry
+    # over (execve sets it back): undumpable before the first request, as
+    # main.py is, or a program of the same user reads the user's audio from
+    # /proc/<pid>/mem (issue-audit-fixes-2026-11-24.md). The service watches
+    # this process by its pipe and its exit only, and the VRAM meter asks the
+    # driver: neither reads its /proc entries.
+    from ai_worker_common import forbid_inspection
+
+    forbid_inspection()
     descriptor, model_directory, work_directory = sys.argv[1:4]
     serve(Connection(int(descriptor)), model_directory, work_directory)

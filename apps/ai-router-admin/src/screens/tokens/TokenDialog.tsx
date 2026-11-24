@@ -5,6 +5,7 @@ import { AdminApiError } from '../../api/client'
 import type { MadeToken, TokenRow } from '../../api/types'
 import Dialog from '../../components/Dialog'
 import ErrorNote from '../../components/ErrorNote'
+import { isImeComposing } from '../../components/ime'
 import { useLoad } from '../../components/useLoad'
 import { useSession } from '../../SessionContext'
 import { rowName } from '../endpoints/editor/endpointRows'
@@ -105,7 +106,7 @@ const TokenDialog: React.FC<{
           <div>
             <label className="ui-field-label" htmlFor="token-name">{t('admin.tokens.name')}</label>
             <input id="token-name" type="text" className="ui-input" value={name} maxLength={64} autoComplete="off" placeholder={t('admin.tokens.namePlaceholder')} onChange={(event) => setName(event.target.value)}
-              onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && name.trim() && !busy) { event.preventDefault(); void save() } }} />
+              onKeyDown={(event) => { if (event.key === 'Enter' && !isImeComposing(event) && name.trim() && !busy) { event.preventDefault(); void save() } }} />
             <div className="ui-field-hint">{t('admin.tokens.nameHint')}</div>
           </div>
           <button type="button" className={styles.more} aria-expanded={detail} onClick={() => setDetail((open) => !open)}>

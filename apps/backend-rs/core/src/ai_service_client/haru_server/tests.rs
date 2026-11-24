@@ -66,3 +66,12 @@ async fn a_row_that_is_not_http_is_not_opened() {
     let engine = HaruServer::new(reqwest::Client::new(), "https://10.0.0.5:8200", None);
     assert!(engine.open_dialogue().await.is_err_and(|error| error.contains("http only")));
 }
+
+#[test]
+fn the_dialogue_connects_to_the_host_and_port_of_the_address() {
+    assert_eq!(dialogue_address("http://127.0.0.1:8000").unwrap(), "127.0.0.1:8000");
+    assert_eq!(dialogue_address("http://haru.local/base").unwrap(), "haru.local:80");
+    assert_eq!(dialogue_address("http://[::1]").unwrap(), "[::1]:80", "an IPv6 address without a port");
+    assert_eq!(dialogue_address("http://[::1]:8000/").unwrap(), "[::1]:8000");
+    assert_eq!(dialogue_address("http://user:pass@haru.local").unwrap(), "haru.local:80", "the user is not the host");
+}

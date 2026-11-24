@@ -104,14 +104,17 @@ EOF
   # One unit per mode of the AI worker (the list's entries it runs: runtime
   # `ai-worker`, whatever protocol each speaks). The worker reads its port
   # from the list by its mode.
-  local ai_service ai_unit ai_install ai_runtime
-  while read -r ai_service _ ai_unit ai_install _ _ ai_runtime; do
+  # Not started before the guard, nor without it, as the other services of the
+  # loopback (issue-audit-fixes-2026-11-24.md).
+  local ai_service ai_unit ai_runtime
+  while read -r ai_service _ ai_unit _ _ _ ai_runtime; do
     [[ "$ai_runtime" == "ai-worker" ]] || continue
     emit_file "/etc/systemd/system/${ai_unit}.service" 0644 <<EOF
 [Unit]
 Description=AI-Router AI service (${ai_service})
-After=${ai_after}
+After=${ai_after} ai-loopback-guard.service
 Wants=${ai_wants}
+Requires=ai-loopback-guard.service
 
 [Service]
 Type=simple

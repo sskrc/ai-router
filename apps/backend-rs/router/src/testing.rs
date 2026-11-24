@@ -472,7 +472,9 @@ async fn transcribe(AxumState(seen): AxumState<Arc<Seen>>, mut form: Multipart) 
     let is_stream = fields.get("stream").map(String::as_str) == Some("true");
     seen.transcribe_fields.lock().push(fields);
     let gate = seen.gate.lock().clone();
-    if let Some(gate) = gate {
+    // A stream answers its head at once and waits at the gate before its events, so a test can
+    // hold a call that the router has already answered.
+    if let (Some(gate), false) = (&gate, is_stream) {
         gate.acquire().await.unwrap().forget();
     }
     let probs = *seen.transcribe_probs.lock();
@@ -497,7 +499,13 @@ async fn transcribe(AxumState(seen): AxumState<Arc<Seen>>, mut form: Multipart) 
         }
         let done = json!({"type": "done", "result": result});
         body.push_str(&format!("event: done\ndata: {done}\n\n"));
-        return ([(axum::http::header::CONTENT_TYPE, "text/event-stream")], body).into_response();
+        let events = futures::stream::once(async move {
+            if let Some(gate) = gate {
+                gate.acquire().await.unwrap().forget();
+            }
+            Ok::<_, std::convert::Infallible>(body)
+        });
+        return ([(axum::http::header::CONTENT_TYPE, "text/event-stream")], axum::body::Body::from_stream(events)).into_response();
     }
     Json(result).into_response()
 }

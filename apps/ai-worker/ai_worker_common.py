@@ -13,8 +13,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, List, Mapping, Optional
 
-import requests
-
 
 def forbid_inspection() -> None:
     """Make this process undumpable, as the index worker and the Whisper

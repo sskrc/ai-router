@@ -20,7 +20,14 @@ AI エージェントとの作業記録。運用規約はリポジトリ直下�
 
 ## いま `open/` にあるもの (2026-11-24)
 
-**無い。** 2026-11-24 に、残っていた方針 9 つと調査 3 つを全部 `done/` へ移した (利用者の指示: 今の状態を正とし、要らないもの・前の決めに反するものは閉じてよい)。各文書の冒頭に、済んだこと・行わないと決めたことと理由を書いた。項目ごとの今の事実と、記録と食い違っていたことは [research/done/open-docs-review-2026-11-24.md](research/done/open-docs-review-2026-11-24.md)、閉じた記録は [prs/open-docs-close-out-2026-11-24.md](prs/open-docs-close-out-2026-11-24.md)。
+| 文書 | 中身 |
+| --- | --- |
+| [plan/open/issue-audit-fixes-remaining-2026-11-24.md](plan/open/issue-audit-fixes-remaining-2026-11-24.md) | 自動の監査の Issue (#12・#13) のうち、GPU のホスト・LXD の実機・利用者の構成を見てから入れる 4 項目 (R1〜R4) |
+| [research/open/issue-audit-2026-11-24.md](research/open/issue-audit-2026-11-24.md) | #7〜#15 の項目ごとの事実。上の R1〜R4 が入ったら `done/` へ。済んだ分の記録は [prs/issue-audit-fixes-2026-11-24.md](prs/issue-audit-fixes-2026-11-24.md) |
+
+### 2026-11-24 の見直し (履歴)
+
+この日の前半に、残っていた方針 9 つと調査 3 つを全部 `done/` へ移した (利用者の指示: 今の状態を正とし、要らないもの・前の決めに反するものは閉じてよい)。各文書の冒頭に、済んだこと・行わないと決めたことと理由を書いた。項目ごとの今の事実と、記録と食い違っていたことは [research/done/open-docs-review-2026-11-24.md](research/done/open-docs-review-2026-11-24.md)、閉じた記録は [prs/open-docs-close-out-2026-11-24.md](prs/open-docs-close-out-2026-11-24.md)。
 
 | 文書 (いまは `done/`) | 閉じ方 |
 | --- | --- |

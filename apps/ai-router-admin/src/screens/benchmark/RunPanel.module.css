@@ -17,20 +17,6 @@
   color: var(--accent-primary);
 }
 
-.heading {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  margin: 0;
-  font-size: var(--text-4);
-  font-weight: var(--weight-semibold);
-}
-
-.heading svg {
-  color: var(--accent-primary);
-}
-
-.lead,
 .hint {
   margin: 0;
   max-width: 76ch;

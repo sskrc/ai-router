@@ -121,7 +121,7 @@ AI-Router は **root** で動き (変換の子を専用の uid・空のネット
 
 ## 設定ファイル (ai-router-deploy.toml / ai-router-dev.toml)
 
-TOML のキー名がそのまま設定名で、セクションは整理用です (どこに書いてもよい)。ひな形は [ai-router-deploy.toml.example](../ai-router-deploy.toml.example)、全部の設定は `./ai-router-setup.sh settings` で出ます。表に無い環境変数は `[env]` に書くと、コンテナと各サービスの env ファイルへそのまま渡ります。
+TOML のキー名がそのまま設定名で、セクションは整理用です (どこに書いてもよい)。ひな形は [ai-router-deploy.toml.example](../ai-router-deploy.toml.example)、全部の設定は `./ai-router-setup.sh settings` で出ます。表に無い環境変数は `[env]` に書くと、コンテナと各サービスの env ファイルへそのまま渡ります。`[env]` の名前は環境変数の名前の形 (英字か `_` で始まり、英数字と `_`) に限り、表の設定・自動生成の値・セットアップやシェル自身の変数と同じ名前は断られます (表の設定は `[env]` の外に書く)。
 
 主な設定:
 

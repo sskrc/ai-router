@@ -2,15 +2,6 @@
 # Packages and toolchains: apt and its keys (Docker's among them), ImageMagick's
 # policy, uv, Rust, pnpm.
 
-url_hostport() {
-  python3 - "$1" <<'PY'
-from urllib.parse import urlparse
-import sys
-parsed = urlparse(sys.argv[1])
-print(parsed.netloc or "")
-PY
-}
-
 url_scheme() {
   python3 - "$1" <<'PY'
 from urllib.parse import urlparse
@@ -398,7 +389,8 @@ install_pinned_pnpm() {
     rm -rf "$dir"
     die "pnpm ${version} の tarball の sha512 が package.json の packageManager と合いません"
   fi
-  npm install -g "$tarball"
+  # Its scripts are not run (pnpm has none it needs; issue-audit-fixes-2026-11-24.md).
+  npm install -g --ignore-scripts "$tarball"
   rm -rf "$dir"
 }
 

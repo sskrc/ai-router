@@ -33,6 +33,19 @@ describe('changeService', () => {
         expect(notices).not.toContainEqual(expect.objectContaining({ kind: 'fields_dropped', fields: expect.arrayContaining(['api_key']) }));
     });
 
+    // Every field a row may carry is looked at, the limits and the router's mode too (issue-audit-fixes-2026-11-24.md).
+    it('drops the limits and the router mode the new service does not take', () => {
+        const openai: BackendRow = { service: 'openai', url: 'http://127.0.0.1:8080', group: 'gpu1', id: 'b', router_mode: true };
+        const toOllama = changeService(openai, 'ollama', SERVICE_KINDS);
+        expect(toOllama.row.router_mode).toBeUndefined();
+        expect(toOllama.notices).toContainEqual({ kind: 'fields_dropped', fields: ['router_mode'] });
+        const image: BackendRow = { service: 'image-gen', url: 'http://127.0.0.1:7860', group: 'gpu1', id: 'c', max_images: 4, license_note: 'x' };
+        const toWhisper = changeService(image, 'whisper', SERVICE_KINDS);
+        expect(toWhisper.row.max_images).toBeUndefined();
+        expect(toWhisper.row.license_note).toBeUndefined();
+        expect(toWhisper.notices).toContainEqual({ kind: 'fields_dropped', fields: ['max_images', 'license_note'] });
+    });
+
     it('leaves a group other than gpu1 alone', () => {
         const { row, notices } = changeService({ ...ollama, group: 'remote1' }, 'openai', SERVICE_KINDS);
         expect(row.group).toBe('remote1');

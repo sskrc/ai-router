@@ -47,7 +47,7 @@ install_caddy_config() {
 # Every configuration file the setup writes from the settings, and nothing
 # else: no package, no build, no service touched. The install writes the same
 # files, step by step; this is what apply_config writes again and what
-# `./async-setup.sh render` writes under a directory of its own.
+# `./ai-router-setup.sh render` writes under a directory of its own.
 render_config() {
   write_imagemagick_policy
   write_ai_env
@@ -77,8 +77,8 @@ config_checksums() {
 }
 
 # What reads <file>, as the action that makes it read the file again:
-# "unit <name>", "caddy", "tmpfiles", or nothing (read at every use).
-# Argument: <file>.
+# "unit <name>" (restarted), "reload <name>" (reloaded), "caddy", "tmpfiles",
+# or nothing (read at every use). Argument: <file>.
 config_reader() {
   local file="$1" unit
   case "$file" in
@@ -90,7 +90,10 @@ config_reader() {
     /etc/ai-router/ai-worker.env)
       while read -r unit; do printf 'unit %s\n' "$unit"; done < <(ai_services | awk '$7 == "ai-worker" { print $3 }')
       ;;
-    /etc/ai-router/loopback-guard/static.nft) printf 'unit ai-loopback-guard\n' ;;
+    # The guard is reloaded, not restarted: the services Require= it, and a
+    # restart stopped them all; its ExecReload loads the file again, a table
+    # replaced in one transaction (issue-audit-fixes-2026-11-24.md).
+    /etc/ai-router/loopback-guard/static.nft | /etc/systemd/system/ai-loopback-guard.service) printf 'reload ai-loopback-guard\n' ;;
     /etc/ai-router/loopback-guard/ollama.nft) printf 'unit ollama\n' ;;
     /etc/ai-router/loopback-guard/whisper.nft) printf 'unit ai-whisper\n' ;;
     /etc/ai-router/loopback-guard/embedding.nft) printf 'unit ai-embedding\n' ;;
@@ -142,7 +145,7 @@ keep_pending() {
 # changed).
 apply_config() {
   local changed file action unit units_changed=false
-  local -a actions=() units=()
+  local -a actions=() units=() reloads=()
   config_checksums >"$APPLY_BEFORE"
   trap keep_pending EXIT
   render_config
@@ -165,17 +168,25 @@ apply_config() {
   [[ "$units_changed" == "true" ]] && systemctl daemon-reload
   for action in "${actions[@]}"; do
     case "$action" in
-      unit\ *)
-        unit="${action#unit }"
+      unit\ * | reload\ *)
+        unit="${action#* }"
         # Only what runs here: a unit the settings leave out stays stopped.
         if systemctl is-enabled --quiet "$unit" 2>/dev/null || systemctl is-active --quiet "$unit" 2>/dev/null; then
-          units+=("$unit")
+          if [[ "$action" == reload\ * ]]; then
+            reloads+=("$unit")
+          else
+            units+=("$unit")
+          fi
         fi
         ;;
       caddy) reload_caddy ;;
       tmpfiles) systemd-tmpfiles --create /etc/tmpfiles.d/ai-router.conf ;;
     esac
   done
+  if (( ${#reloads[@]} > 0 )); then
+    log "Reloading: ${reloads[*]}"
+    systemctl reload-or-restart "${reloads[@]}"
+  fi
   if (( ${#units[@]} > 0 )); then
     log "Restarting: ${units[*]}"
     systemctl restart "${units[@]}"

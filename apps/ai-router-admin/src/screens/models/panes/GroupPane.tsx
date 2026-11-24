@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Cpu, Plus } from 'lucide-react'
+import { isImeComposing } from '../../../components/ime'
 import RowField from '../../../components/RowField'
 import { KindMark } from '../../../kinds/KindMark'
 import RowBlock from '../../endpoints/editor/RowBlock'
@@ -82,7 +83,7 @@ const GroupPane: React.FC<{
           <div className={styles.rename}>
             <input id="group-name" type="text" className="ui-input" value={name} disabled={disabled} autoComplete="off"
               onChange={(event) => setName(event.target.value)}
-              onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && canRename) onRename(trimmed) }} />
+              onKeyDown={(event) => { if (event.key === 'Enter' && !isImeComposing(event) && canRename) onRename(trimmed) }} />
             <button type="button" className="ui-secondary-action" disabled={!canRename} onClick={() => onRename(trimmed)}>{t('admin.tree.group.apply')}</button>
           </div>
         </RowField>

@@ -408,7 +408,7 @@ APPLY_PENDING={d}/apply-config.pending
 STATE=before
 render_config() {{ STATE=after; [ "${{DIE_WRITING:-}}" != 1 ] || exit 1; }}
 config_checksums() {{ cat "{d}/$STATE"; }}
-config_reader() {{ [ "$1" = /etc/ai-router/whisper.env ] && echo "unit ai-whisper"; return 0; }}
+config_reader() {{ [ "$1" = /etc/ai-router/whisper.env ] && echo "unit ai-whisper"; [ "$1" = /etc/ai-router/loopback-guard/static.nft ] && echo "reload ai-loopback-guard"; return 0; }}
 systemctl() {{ echo "systemctl $*" >>"{d}/calls"; [ "${{FAIL_RESTART:-}}" != 1 ] || [ "$1" != restart ]; }}
 log() {{ :; }}"#
         );
@@ -444,6 +444,18 @@ log() {{ :; }}"#
         let (ok, _, error) = run("apply_config");
         assert!(ok, "{error}");
         assert!(calls().contains("systemctl restart ai-whisper"), "{}", calls());
+        // The guard's table changed: it is reloaded, never restarted (the
+        // services Require= it, and its restart stopped them all), and before
+        // the units are restarted.
+        write("before", &format!("{a}  /etc/ai-router/loopback-guard/static.nft\n{a}  /etc/ai-router/whisper.env\n"));
+        write("after", &format!("{b}  /etc/ai-router/loopback-guard/static.nft\n{b}  /etc/ai-router/whisper.env\n"));
+        std::fs::remove_file(dir.path().join("calls")).unwrap();
+        let (ok, _, error) = run("apply_config");
+        assert!(ok, "{error}");
+        let made = calls();
+        let reload = made.find("systemctl reload-or-restart ai-loopback-guard\n").unwrap_or_else(|| panic!("{made}"));
+        assert!(reload < made.find("systemctl restart ai-whisper").unwrap(), "{made}");
+        assert!(!made.lines().any(|line| line.starts_with("systemctl restart ") && line.contains("ai-loopback-guard")), "{made}");
     }
 
     #[test]
@@ -470,7 +482,10 @@ log() {{ :; }}"#
         assert!(!ai.contains("ai-whisper"), "{ai}");
         assert_eq!(reader("/etc/caddy/Caddyfile"), "caddy\n");
         assert_eq!(reader("/etc/systemd/system/ai-convert@.service"), "unit ai-convert.socket\n");
-        assert_eq!(reader("/etc/ai-router/loopback-guard/static.nft"), "unit ai-loopback-guard\n");
+        // The guard is reloaded, not restarted: the services Require= it, and a
+        // restart stopped them all (issue-audit-fixes-2026-11-24.md).
+        assert_eq!(reader("/etc/ai-router/loopback-guard/static.nft"), "reload ai-loopback-guard\n");
+        assert_eq!(reader("/etc/systemd/system/ai-loopback-guard.service"), "reload ai-loopback-guard\n");
         // AI-Router reads its file and its environment at its start, and its
         // port's owner table is its unit's (not a service of the list's).
         assert_eq!(reader("/etc/ai-router/ai-router.toml"), "unit ai-router\n");
@@ -703,6 +718,52 @@ log() {{ :; }}"#
         assert!(run.contains("\nPrivatePIDs=yes\n") && run.contains("\nDynamicUser=yes\n") && run.contains("\nUser=ai-convert-run\n"), "{run}");
         // The setup stops before it comes to an older systemd's "Unknown key name".
         assert!(super::setup_sources().contains("require_private_pids"));
+    }
+
+    /// Every service of the loopback's guard starts after it and not without it,
+    /// the AI worker's modes as the others (issue-audit-fixes-2026-11-24.md):
+    /// they are in the guard's Before= and have its Requires= and After=.
+    #[test]
+    fn the_ai_worker_units_need_the_loopback_guard() {
+        let guard = rendered_file("", "/etc/systemd/system/ai-loopback-guard.service");
+        let before = guard.lines().find_map(|line| line.strip_prefix("Before=")).unwrap_or_else(|| panic!("{guard}"));
+        let before: Vec<&str> = before.split_whitespace().collect();
+        let workers: Vec<String> = crate::ai_services::services()
+            .iter()
+            .filter(|service| service.runtime == Some(crate::ai_services::Runtime::AiWorker))
+            .filter_map(|service| service.unit.clone())
+            .collect();
+        assert!(workers.contains(&"ai-kokoro".to_string()), "{workers:?}");
+        let others = ["ai-embedding", "ai-whisper", "ai-router", "ai-searxng", "ollama", "caddy"];
+        for unit in workers.iter().map(String::as_str).chain(others) {
+            assert!(before.contains(&format!("{unit}.service").as_str()), "{unit} is not in {before:?}");
+        }
+        for unit in &workers {
+            let text = rendered_file("", &format!("/etc/systemd/system/{unit}.service"));
+            assert!(text.contains("\nRequires=ai-loopback-guard.service\n"), "{unit}:\n{text}");
+            let after = text.lines().find_map(|line| line.strip_prefix("After=")).unwrap_or_else(|| panic!("{unit}:\n{text}"));
+            assert!(after.split_whitespace().any(|name| name == "ai-loopback-guard.service"), "{unit}:\n{text}");
+        }
+    }
+
+    /// The AI units' sandbox (ai_unit_sandbox_lines) also takes away core dumps,
+    /// capabilities, personality changes, setuid and setgid files and the
+    /// kernel's log: none of them runs as root (issue-audit-fixes-2026-11-24.md).
+    #[test]
+    fn the_ai_units_sandbox_takes_what_a_parser_has_no_use_for() {
+        let lines = ["\nLimitCORE=0\n", "\nCapabilityBoundingSet=\n", "\nLockPersonality=yes\n", "\nRestrictSUIDSGID=yes\n", "\nProtectKernelLogs=yes\n"];
+        for unit in ["ai-embedding", "ai-whisper", "ai-yomitoku", "ai-face", "ai-clip", "ai-kokoro", "ai-separator"] {
+            let text = rendered_file("", &format!("/etc/systemd/system/{unit}.service"));
+            assert!(text.contains("\nUser=ai-service\n"), "{unit}:\n{text}");
+            for line in lines {
+                assert!(text.contains(line), "{line} in {unit}:\n{text}");
+            }
+        }
+        let ollama = rendered_file("", "/etc/systemd/system/ollama.service.d/sandbox.conf");
+        assert!(rendered_file("", "/etc/systemd/system/ollama.service").contains("\nUser=ollama\n"));
+        for line in lines {
+            assert!(ollama.contains(line), "{line} in\n{ollama}");
+        }
     }
 
     /// The router's unit: root with only the capabilities its children need, an

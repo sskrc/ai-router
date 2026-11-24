@@ -224,7 +224,22 @@ class SeparatorRuntime:
                 pass
         if process is not None and process.poll() is None:
             process.kill()
-            process.wait(timeout=10)
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                # Stuck in the kernel (a GPU driver call): it goes when that
+                # returns. The caller carries on (issue-audit-fixes-2026-11-24.md).
+                log_error(f"The separator engine (pid {process.pid}) did not exit within 10 s of SIGKILL")
+
+    def _remove_engine_files(self, job: Job) -> None:
+        """What the engine made for `job` and nobody took: the stems of a job
+        that failed or was deleted midway, the user's audio
+        (issue-audit-fixes-2026-11-24.md). Called once the engine is stopped."""
+        for path in (JOBS_DIR / "engine").glob(f"{job.id}-*"):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as error:
+                log_error(f"Separation {job.id}: could not remove {path.name}: {error}")
 
     # --- Jobs ---------------------------------------------------------------
 
@@ -298,6 +313,7 @@ class SeparatorRuntime:
             job.error = {"code": "failed", "message": str(error)[:900]}
             # An engine that failed may be in a bad state: the next job starts a fresh one.
             self._stop_engine()
+            self._remove_engine_files(job)
         finally:
             job.finished_at = time.monotonic()
 
@@ -319,6 +335,7 @@ class SeparatorRuntime:
         if job.state in ("queued", "running"):
             job.state = "cancelled"
             self._stop_engine()
+        self._remove_engine_files(job)
         with self.lock:
             self._drop(job_id)
 

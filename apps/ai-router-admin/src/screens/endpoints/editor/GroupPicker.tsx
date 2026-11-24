@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Cpu, Plus } from 'lucide-react';
+import { isImeComposing } from '../../../components/ime';
 import SelectMenu from '../../../components/SelectMenu';
 import type { SelectMenuOption } from '../../../components/SelectMenu';
 import styles from './GroupPicker.module.css';
@@ -47,6 +48,10 @@ const GroupPicker: React.FC<{
                     }}
                     onBlur={finish}
                     onKeyDown={(e) => {
+                        // Enter that confirms a conversion is the input method's. Escape closes this field only, not
+                        // the dialog it is in (the wizard's), which listens for Escape too (issue-audit-fixes-2026-11-24.md).
+                        if (isImeComposing(e)) return;
+                        if (e.key === 'Escape') e.stopPropagation();
                         if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); finish(); }
                     }}
                 />

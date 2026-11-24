@@ -82,7 +82,9 @@ build_admin_ui() {
     fi
     cd /opt/ai-router
     pnpm config set store-dir "$AI_STATE_DIR/pnpm-store"
-    pnpm install --frozen-lockfile --filter 'ai-router-admin...'
+    # No package's install scripts and no .pnpmfile.cjs, as the dev build below
+    # (issue-audit-fixes-2026-11-24.md).
+    pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile --filter 'ai-router-admin...'
     (cd apps/ai-router-admin && pnpm build)
     publish_ai_router_admin /opt/ai-router/apps/ai-router-admin/dist
     printf '%s\n' "$hash" >"$marker"
@@ -341,7 +343,7 @@ install_ollama() {
   [[ "$INSTALL_OLLAMA" == "true" ]] || return 0
   local version="${OLLAMA_VERSION:-$PINNED_OLLAMA_VERSION}" arch
   [[ "$version" == "$PINNED_OLLAMA_VERSION" ]] ||
-    die "OLLAMA_VERSION=$version は sha256 を固定していない版です (固定してあるのは $PINNED_OLLAMA_VERSION)。版を変えるときは async-setup.sh の PINNED_OLLAMA_VERSION と PINNED_OLLAMA_SHA256 を更新します (docs/setup.md「固定した版とハッシュの更新」)"
+    die "OLLAMA_VERSION=$version は sha256 を固定していない版です (固定してあるのは $PINNED_OLLAMA_VERSION)。版を変えるときは setup/container/60-builds.sh の PINNED_OLLAMA_VERSION と PINNED_OLLAMA_SHA256 を更新します (docs/setup.md「固定した版とハッシュの更新」)"
   case "$(uname -m)" in
     x86_64) arch=amd64 ;;
     aarch64|arm64) arch=arm64 ;;

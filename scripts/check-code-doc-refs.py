@@ -30,7 +30,7 @@ def tracked_code_files():
         path = ROOT / name
         if name.startswith("docs/") or "/node_modules/" in name or "/public/libs/" in name:
             continue
-        if path.suffix in CODE_SUFFIXES or name in ("async-setup.sh",):
+        if path.suffix in CODE_SUFFIXES:
             yield name, path
 
 

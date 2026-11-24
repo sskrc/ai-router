@@ -132,7 +132,7 @@ cmd_tokens() {  # [<name>]
     return 0
   fi
   lxc info "$LXD_CONTAINER_NAME" >/dev/null 2>&1 ||
-    die "コンテナ $LXD_CONTAINER_NAME がありません。先に ./ai-router-setup.sh${DEV_MODE:+ --dev} で入れてください"
+    die "コンテナ $LXD_CONTAINER_NAME がありません。先に ./ai-router-setup.sh$(dev_flag) で入れてください"
   [[ " $(app_token_pairs | sed 's/:.*//' | tr '\n' ' ')" == *" $name "* ]] ||
     die "AI_ROUTER_APP_TOKENS に '$name' がありません。名前は ./ai-router-setup.sh tokens で見られます"
   read_app_token "$name"

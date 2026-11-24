@@ -171,8 +171,10 @@ impl Demand {
     /// on a logarithmic scale, so that a long list does not outweigh
     /// everything and an old item still counts.
     fn score(&self, now: Instant) -> f64 {
-        let age = self.ask.oldest_age_seconds + now.saturating_duration_since(self.seen).as_secs();
-        ((1 + self.ask.pending) as f64).ln() + ((1 + age / 60) as f64).ln()
+        // The caller says both numbers (`POST /v1/windows`), so they may be as large as a u64
+        // holds: they are added without wrapping (issue-audit-fixes-2026-11-24.md).
+        let age = self.ask.oldest_age_seconds.saturating_add(now.saturating_duration_since(self.seen).as_secs());
+        (self.ask.pending.saturating_add(1) as f64).ln() + ((age / 60).saturating_add(1) as f64).ln()
     }
 }
 

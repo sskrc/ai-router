@@ -138,6 +138,10 @@ pub async fn transcriptions(State(state): State<AppState>, Extension(principal):
         let sse = sse_response(rx)?;
         let response = call.answer(sse, &ignored);
         tokio::spawn(async move {
+            // The call (the token's place among its running calls, and its window's) is held
+            // until the stream ends, as a completion's is: not let go when the answer starts
+            // (issue-audit-fixes-2026-11-24.md).
+            let _call = call;
             let _turn = turn;
             let _input = input;
             while let Some(event) = upstream_rx.recv().await {
@@ -443,6 +447,8 @@ pub async fn speech(State(state): State<AppState>, Extension(principal): Extensi
         let response = ([(header::CONTENT_TYPE, HeaderValue::from_static("audio/wav"))], Body::from_stream(futures::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|item| (item, rx)) }))).into_response();
         let answer = call.answer(response, &ignored);
         tokio::spawn(async move {
+            // Held until the stream ends, as the transcription's (issue-audit-fixes-2026-11-24.md).
+            let _call = call;
             let _turn = turn;
             if tx.send(Ok(first_chunk)).await.is_err() {
                 return;

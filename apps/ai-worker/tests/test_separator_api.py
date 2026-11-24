@@ -6,6 +6,7 @@ pipe and the kill on delete are the real code, and the tests load no model."""
 
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -122,6 +123,48 @@ class SeparatorApiTests(unittest.TestCase):
         self.assertEqual(self.client.delete(f"/api/ai/jobs/{job['id']}").status_code, 404)
         # And the next one starts a new engine.
         self.assertEqual(self.until(self.separate(wav(b"song")).json()["job"]["id"], {"done", "failed"})["state"], "done")
+
+    def engine_files(self, job_id: str) -> list:
+        return list((self.root / "jobs" / "engine").glob(f"{job_id}-*"))
+
+    def test_a_failed_job_leaves_no_stem_the_engine_made(self):
+        # The stems are the user's audio (issue-audit-fixes-2026-11-24.md).
+        failed = self.until(self.separate(wav(b"PARTIAL FAIL")).json()["job"]["id"], {"done", "failed"})
+        self.assertEqual(failed["state"], "failed")
+        # The state is set before the engine is stopped and its files go.
+        deadline = time.monotonic() + 15
+        while self.engine_files(failed["id"]) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(self.engine_files(failed["id"]), [])
+
+    def test_a_deleted_job_leaves_no_stem_the_engine_made(self):
+        job = self.separate(wav(b"PARTIAL SLOW")).json()["job"]
+        deadline = time.monotonic() + 30
+        while not self.engine_files(job["id"]):
+            self.assertLess(time.monotonic(), deadline, "the engine never wrote its first stem")
+            time.sleep(0.05)
+        self.assertEqual(self.client.delete(f"/api/ai/jobs/{job['id']}").status_code, 204)
+        self.assertEqual(self.engine_files(job["id"]), [])
+
+    def test_an_engine_that_outlives_its_kill_is_logged_not_raised(self):
+        class Stuck:
+            pid = 4242
+
+            def poll(self):
+                return None
+
+            def kill(self):
+                pass
+
+            def wait(self, timeout=None):
+                raise subprocess.TimeoutExpired("separator_engine", timeout)
+
+        runtime = separator_worker.SeparatorRuntime()
+        runtime.process = Stuck()
+        with patch.object(separator_worker, "log_error") as logged:
+            runtime._stop_engine()
+        self.assertIsNone(runtime.process)
+        self.assertIn("4242", logged.call_args.args[0])
 
     def test_an_unload_waits_for_no_job_and_refuses_while_one_runs(self):
         self.until(self.separate(wav(b"song")).json()["job"]["id"], {"done"})

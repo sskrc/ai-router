@@ -165,7 +165,7 @@ impl std::fmt::Display for ListFailure {
 /// Send `request` (a `GET` of a model list) and read its answer as JSON, up to
 /// [`AI_MODEL_LIST_MAX_BYTES`], within [`MODEL_LIST_TIMEOUT`].
 pub(crate) async fn get_model_list(request: reqwest::RequestBuilder) -> Result<serde_json::Value, ListFailure> {
-    let response = request.timeout(MODEL_LIST_TIMEOUT).send().await.map_err(|error| ListFailure::Unreachable(error.to_string()))?;
+    let response = request.timeout(MODEL_LIST_TIMEOUT).send().await.map_err(|error| ListFailure::Unreachable(error.without_url().to_string()))?;
     let status = response.status();
     if !status.is_success() {
         return Err(ListFailure::Refused { status: status.as_u16(), line: format!("HTTP {status}") });
@@ -205,7 +205,8 @@ pub(crate) async fn probe_status(request: reqwest::RequestBuilder) -> StatusProb
             let status = response.status();
             ProbeOutcome::Refused(status, read_error_body(response).await)
         }
-        Err(error) => ProbeOutcome::Down(error.to_string()),
+        // Without the URL, as `ai-router-core`'s probe (issue-audit-fixes-2026-11-24.md).
+        Err(error) => ProbeOutcome::Down(error.without_url().to_string()),
     };
     StatusProbe { latency_ms: started.elapsed().as_millis() as u64, outcome }
 }

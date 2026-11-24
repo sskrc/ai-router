@@ -50,7 +50,7 @@ INSTALL_AI_KOKORO|c|$INSTALL_AI_WORKER|読み上げサービス ai-kokoro (Kokor
 INSTALL_AI_SEPARATOR|c|$INSTALL_AI_WORKER|音源の分離サービス ai-separator (UVR-MDX-NET / Demucs v4。ポートは deploy/ai-services.json。重みは上流から取って sha256 を確かめる)
 INSTALL_AI_WHISPER|c|$INSTALL_AI_WORKER|文字起こしサービス ai-whisper (ポートは deploy/ai-services.json。whisper_service と変換の仲介 ai_convert_run を単体ビルドする)
 INSTALL_OLLAMA|c|true|Ollama (チャット/キャプション LLM) をインストールするか
-INSTALL_SEARXNG|c|!code|Web 検索の SearXNG を、この機械に Docker (公式の apt のリポジトリ) の compose で入れ、AI-Router の Web 検索 (search) に使うか (既定は、AI_ROUTER_SEARXNG_URL が空なら true)。false なら Web 検索なし (capabilities の search は unavailable)。POST /v1/search とサーバー側の web_search を使えるのは、方針の services に search があるトークン (型 app のトークンにはある)。ターン API の web_search (A1 まで) は、トークンの tools の builtin:web で決まる。docs/setup.md の「Web 検索 (SearXNG)」
+INSTALL_SEARXNG|c|!code|Web 検索の SearXNG を、この機械に Docker (公式の apt のリポジトリ) の compose で入れ、AI-Router の Web 検索 (search) に使うか (既定は、AI_ROUTER_SEARXNG_URL が空なら true)。false なら Web 検索なし (capabilities の search は unavailable)。POST /v1/search とサーバー側の web_search を使えるのは、方針の services に search があるトークン (型 app のトークンにはある)。docs/setup.md の「Web 検索 (SearXNG)」
 SEARXNG_PORT|c|8790|SearXNG がコンテナの 127.0.0.1 で待ち受けるポート (Docker が公開する。ループバックの番が root (AI-Router) だけに絞る)
 AI_WORKER_LOCK|c|auto|AI ワーカーの venv に入れる一覧 (apps/ai-worker/locks)。auto は GPU から: NVIDIA の compute capability 7.5 以上は cuda、未満は cu126 (x86_64 だけ)、NVIDIA が無ければ cpu (AMD・Intel 向けの torch と onnxruntime も cpu の一覧)。cuda / cu126 / cpu で固定もできる
 AI_WORKER_MAX_INFERENCE_BATCH|ca|16|AI サービスが 1 回の推論でまとめる最大件数
@@ -140,6 +140,10 @@ settings_for_dest() {
 cmd_settings() {
   local mode="${1:-list}"
   local name dests default desc
+  # 知らない引数は止める (前は黙って一覧を出していた。issue-audit-fixes-2026-11-24.md)
+  if (( $# > 1 )) || [[ "$mode" != list && "$mode" != --toml ]]; then
+    die "使い方: ./ai-router-setup.sh settings [--toml] (知らない引数: $*)"
+  fi
 
   case "$mode" in
     --toml)
@@ -168,7 +172,7 @@ HEADER
         fi
       done < <(settings_table)
       ;;
-    list|*)
+    list)
       printf '設定一覧 (書き込み先: h=ホストのみ c=コンテナ a=ai-worker.env w=whisper.env l=embedding.env x=自動導出)\n'
       printf 'TOML リファレンス出力: ./ai-router-setup.sh settings --toml\n\n'
       while IFS='|' read -r name dests default desc; do

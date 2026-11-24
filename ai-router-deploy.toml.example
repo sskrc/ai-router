@@ -56,6 +56,8 @@ PUBLIC_BIND_ADDRESS = ""
 # [env] だけは特別: 設定表に無い環境変数を自由に定義して
 # コンテナと、各サービスの env ファイル (ai-worker.env・whisper.env・
 # embedding.env) のすべてへそのまま伝搬できる (逃げ道)。
+# 表にある設定 (AI_ROUTER_NATIVE_BACKEND など) は上に設定として書く。表の名前・
+# 自動生成の名前・セットアップやシェル自身の変数と同じ名前は、[env] では断られる。
 # -----------------------------------------------------------------------------
 #[env]
-#AI_ROUTER_NATIVE_BACKEND = "vulkan"
+#OMP_NUM_THREADS = "8"

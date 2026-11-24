@@ -1,7 +1,7 @@
 """A stand-in for separator_engine.serve, run in the real engine process
 (spawned, over the real pipe) by test_separator_api.py: it makes a stem file
 per name from the input's bytes, slowly when the input says so, and fails
-when asked to."""
+when asked to (having made one stem first, when asked to)."""
 
 import os
 import sys
@@ -19,6 +19,11 @@ def serve(connection, model_dir, work_dir):
         if request is None:
             return
         data = open(request["input"], "rb").read()
+        if b"PARTIAL" in data:
+            # The first stem is written before the rest fails or stalls.
+            name = next(iter(request["names"].values()))
+            with open(os.path.join(work_dir, f"{name}.wav"), "wb") as out:
+                out.write(data[:44])
         if b"SLOW" in data:
             time.sleep(60)
         if b"FAIL" in data:

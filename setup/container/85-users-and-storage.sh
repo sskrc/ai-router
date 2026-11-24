@@ -194,6 +194,12 @@ ai_unit_sandbox_lines() {  # <home> <BindPaths= value, or ""> <more ReadWritePat
   # namespace; a refused call is an error, not a kill (security-review-2026-10-10.md
   # SD-61).
   printf '%s\n' SystemCallFilter=@system-service SystemCallErrorNumber=EPERM SystemCallArchitectures=native RestrictNamespaces=yes
+  # No core dump (it would hold what was parsed), no capability (none of these
+  # runs as root: the ai service user, and Ollama's own user; the + of their
+  # ExecStartPre= and ExecStartPost= runs those as root all the same), no other
+  # personality, no setuid or setgid file made, and the kernel's log unread
+  # (issue-audit-fixes-2026-11-24.md).
+  printf '%s\n' LimitCORE=0 CapabilityBoundingSet= LockPersonality=yes RestrictSUIDSGID=yes ProtectKernelLogs=yes
   printf 'ReadWritePaths=%s\n' "$home${writable:+ $writable}"
   printf 'TemporaryFileSystem=%s:ro\n' "$AI_CONTAINER_DATA_DIR"
   [[ -n "$binds" ]] && printf 'BindPaths=%s\n' "$binds"

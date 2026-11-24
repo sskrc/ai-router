@@ -83,14 +83,6 @@
   margin-top: var(--space-5);
 }
 
-.unsaved {
-  width: 8px;
-  height: 8px;
-  margin-left: auto;
-  border-radius: 50%;
-  background: var(--warning);
-}
-
 .controls {
   display: flex;
   align-items: center;

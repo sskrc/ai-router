@@ -7,6 +7,7 @@ import type { AdminApi } from '../../api/client'
 import type { DiscoverRequest } from '../../api/types'
 import Dialog from '../../components/Dialog'
 import ErrorNote from '../../components/ErrorNote'
+import { isImeComposing } from '../../components/ime'
 import RowField from '../../components/RowField'
 import SelectMenu from '../../components/SelectMenu'
 import type { SelectMenuOption } from '../../components/SelectMenu'
@@ -161,13 +162,13 @@ const AddModelWizard: React.FC<{
             <p className={styles.lead}>{t('admin.models.wizard.addressLead')}</p>
             <RowField wide label={t('rowEditor.fields.url')} htmlFor="wizard-url" hint={t(local ? 'admin.models.wizard.urlHintLocal' : 'admin.models.wizard.urlHint')}>
               <input id="wizard-url" type="text" className="ui-input" value={url} placeholder="http://127.0.0.1:11434" autoComplete="off"
-                onChange={(event) => setUrl(event.target.value)}
-                onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); ask() } }} />
+                onChange={(event) => { setUrl(event.target.value); discover.reset(); setSeen(undefined) }}
+                onKeyDown={(event) => { if (event.key === 'Enter' && !isImeComposing(event)) { event.preventDefault(); ask() } }} />
             </RowField>
             <RowField wide label={t('rowEditor.fields.apiKey')} htmlFor="wizard-key" hint={t(choice === AUTO ? 'rowEditor.apiKey.hint' : keyHintKey(choice, url))}>
               <input id="wizard-key" type="password" autoComplete="off" className="ui-input" value={key} placeholder={t('rowEditor.apiKey.placeholder')}
-                onChange={(event) => setKey(event.target.value)}
-                onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); ask() } }} />
+                onChange={(event) => { setKey(event.target.value); discover.reset(); setSeen(undefined) }}
+                onKeyDown={(event) => { if (event.key === 'Enter' && !isImeComposing(event)) { event.preventDefault(); ask() } }} />
             </RowField>
             <RowField wide label={t('admin.models.wizard.kind')} htmlFor="wizard-kind" hint={t('admin.models.wizard.kindHint')}>
               <SelectMenu id="wizard-kind" value={choice} options={kindOptions} onChange={(value) => { setChoice(value); discover.reset(); setSeen(undefined) }} />

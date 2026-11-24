@@ -62,12 +62,7 @@
       "nameHint": "一覧とログに表示します。有効なトークンの間で一意です。",
       "create": "作成",
       "savePolicy": "権限を保存",
-      "created": "{{when}} に作成",
       "live": "有効",
-      "revokedAt": "{{when}} に取り消し",
-      "adminChip": "管理",
-      "externalChip": "外部サービス可",
-      "classChip": "最高優先度: {{class}}",
       "edit": "{{name}} の権限を編集",
       "revoke": "{{name}} を取り消す",
       "revokeTitle": "{{name}} を取り消しますか",
@@ -123,11 +118,7 @@
         "custom": "カスタム"
       },
       "detail": "詳細設定",
-      "modelsAll": "モデル: すべて",
-      "modelsSome": "モデル: {{count}} 件",
-      "lastUsed": "最終使用: {{when}}",
-      "neverUsed": "未使用",
-      "lastUsedUnknown": "最終使用: 不明"
+      "neverUsed": "未使用"
     },
     "policy": {
       "sections": {
@@ -221,18 +212,6 @@
         "hint": "同じ入力の再処理を省きます。保存するのは結果のテキストだけで、ファイルは保存しません。"
       }
     },
-    "endpoints": {
-      "title": "サーバー",
-      "lead": "AI を動かすサーバーの一覧です。API キーは表示しません (そのまま保存すれば保持)。",
-      "empty": "サーバーがありません。「サーバーを追加」で追加します。",
-      "saveBar": "サーバーの保存",
-      "changed": "未保存の変更があります。",
-      "unchanged": "変更なし",
-      "revert": "元に戻す",
-      "save": "保存",
-      "saved": "保存しました (サーバー {{servers}} 台・{{count}} 件)。",
-      "bundlesLosing": "削除したモデルやサーバーがバンドルに残っています: {{bundles}}。バンドルを修正してください。"
-    },
     "bundles": {
       "title": "バンドル",
       "lead": "同じモデルを動かす複数のサーバーを 1 つの名前にまとめ、空いているサーバーへ振り分けます。バンドルに入れたサーバーは単独では呼べず、モデル一覧にも出ません。",
@@ -255,14 +234,12 @@
         "no_members": "サーバーを 1 つ以上選んでください。"
       },
       "newTitle": "バンドルを追加",
-      "editTitle": "バンドル「{{name}}」を編集",
       "save": "保存",
       "edit": "バンドル「{{name}}」を編集",
       "removed": "バンドル「{{name}}」を削除しました。"
     },
     "kinds": {
       "picker": {
-        "addTitle": "サーバーの種類を選択",
         "changeTitle": "種類を変更",
         "change": "種類を変更"
       },
@@ -500,7 +477,6 @@
         "benchmarks": "ベンチマーク結果"
       },
       "refreshNow": "今すぐ更新",
-      "refreshing": "更新中…",
       "every": "{{seconds}} 秒ごとに自動更新",
       "results": "結果",
       "selectShown": "表示中の行をすべて選択",
@@ -529,7 +505,6 @@
       "filter": {
         "all": "すべて",
         "category": "種類",
-        "grade": "グレード",
         "showLabel": "表示",
         "show": {
           "all": "すべて",
@@ -537,9 +512,6 @@
           "unmeasured": "未測定のみ"
         },
         "clear": "絞り込みを解除"
-      },
-      "tally": {
-        "label": "グレード別の件数"
       },
       "badge": {
         "A": "とても速い",
@@ -554,7 +526,6 @@
       },
       "badgeTitle": "グレードの条件: {{rule}}",
       "columns": {
-        "pick": "選択",
         "model": "モデル",
         "kind": "種類",
         "server": "サーバー",
@@ -571,13 +542,6 @@
         "measureBusy": "測定中は開始できません",
         "neverMeasured": "未測定",
         "stale": "設定が変わったため、前回の結果は無効です。"
-      },
-      "server": {
-        "models": "{{count}} モデル",
-        "slow": "遅い {{count}}",
-        "failed": "失敗 {{count}}",
-        "unmeasured": "未測定 {{count}}",
-        "select": "{{name}} のモデルをすべて選択"
       },
       "metrics": {
         "tokens_per_second": "生成速度",
@@ -708,7 +672,6 @@
         "clearSelection": "選択を解除",
         "includeCostly": "課金のある外部サービスと重い生成も測る",
         "costlyWarning": "外部サービスは呼ぶたびに課金され、回線遅延が時間に入ります。画像・音楽・動画・3D 生成は 1 行で最長 15 分 GPU を使います。",
-        "selectHint": "チェックした行だけ、または行ごとの「この行を測定」で測れます。測定は GPU のキューを通り、使用中のモデルは奪いません。",
         "runningTitle": "測定中",
         "alreadyRunning": "すでに測定中です。進捗を表示しています。",
         "progress": "{{done}} / {{total}} 行",
@@ -737,7 +700,6 @@
       "keyNeeded": "保存済みのキーは、追加したモデルや変更した URL には引き継がれません。キーを再入力してください。",
       "keyNeededPlaceholder": "キーを再入力",
       "keyNeededBar": "キーの再入力が必要なサーバーがあります。",
-      "remove": "このサーバーと登録済みモデルをすべて削除",
       "models": {
         "title": "モデル",
         "total": "登録モデル: {{count}} 件",
@@ -778,8 +740,6 @@
       },
       "discover": {
         "loading": "サーバーに問い合わせ中 (最大 30 秒)…",
-        "fetch": "モデルを取得",
-        "fetchHint": "入力した URL とキーでモデル一覧を取得します。",
         "empty": "サーバーがモデルを返しませんでした。名前を直接入力してください。",
         "manualWay": "取得できなくても、下の欄にモデル名を直接入力できます。",
         "errors": {
@@ -795,9 +755,7 @@
       },
       "routerMode": {
         "found": "このサーバーは llama.cpp のルーターモードです。アンロードを使えます。",
-        "enable": "ルーターモードをオンにする",
-        "startedOn": "ルーターモードを既定でオンにしました (下で変更可)。",
-        "leftOff": "ルーターモードはオフです。アンロードを使う場合はオンにしてください。"
+        "enable": "ルーターモードをオンにする"
       },
       "unload": {
         "button": "アンロード",
@@ -837,7 +795,8 @@
       "failedNone": "表示できる情報がありません。",
       "sources": {
         "endpoints": "サーバーの状態",
-        "arbiter": "GPU の状態"
+        "arbiter": "GPU の状態",
+        "gpus": "GPU のメモリの計測"
       },
       "troubles": {
         "title": "問題",
@@ -1023,9 +982,6 @@
     }
   },
   "rowEditor": {
-    "row": {
-      "add": "サーバーを追加"
-    },
     "group": {
       "new": "新しい GPU グループ…",
       "newPlaceholder": "remote1",

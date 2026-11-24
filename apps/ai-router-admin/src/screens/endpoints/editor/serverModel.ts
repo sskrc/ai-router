@@ -2,7 +2,7 @@ import { changeService, hostOf } from './endpointRows';
 import type { ServiceChangeNotice } from './endpointRows';
 import { SERVICE_KINDS, kindOf } from './kinds';
 import type { AiServiceKind, BackendRow } from './kinds';
-import type { Bundle, DiscoverAnswer, DiscoverRequest, DiscoveredModel, RowStatus, TokenRow } from '../../../api/types';
+import type { Bundle, DiscoverRequest, DiscoveredModel, RowStatus, TokenRow } from '../../../api/types';
 import type { AdminApiError } from '../../../api/client';
 
 /**
@@ -196,9 +196,6 @@ export const withAll = (selected: ReadonlySet<string>, ids: readonly string[], o
 
 /** What a model's row would be called by the screen: its own name, else its model. */
 export const modelName = (row: BackendRow): string => row.label || row.model || '';
-
-/** The server's answer as the add form takes it: whether to start the llama.cpp model switching on. */
-export const routerModeAdvice = (answer: DiscoverAnswer | undefined): boolean => answer?.router_mode === true;
 
 /**
  * What to ask `POST /admin/models/discover` for a server: its kind, address and the key typed now. A key the router
