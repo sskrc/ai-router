@@ -174,6 +174,13 @@ export function idMaker(taken: Iterable<string>, group: string): (name: string) 
     };
 }
 
+/**
+ * The table with the row `from` named `to`: a draft after the router renamed the saved row
+ * (`POST /admin/endpoints/rename`), so that saving it does not put the old id back (a row taken out and another
+ * put in, which loses the key and the bundles).
+ */
+export const renameInRows = <T extends BackendRow>(rows: readonly T[], from: string, to: string): T[] => rows.map((row) => (row.id === from ? { ...row, id: to } : row));
+
 /** The names a new row's id must not be: the table's ids and the bundles'. */
 export const takenIds = (rows: readonly BackendRow[], bundleIds: readonly string[]): string[] => [...rows.flatMap((row) => (row.id ? [row.id] : [])), ...bundleIds];
 

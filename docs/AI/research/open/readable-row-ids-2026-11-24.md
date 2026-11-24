@@ -28,6 +28,7 @@ AI-Router では、行の id がそのまま**呼び手が書くモデルの名�
 | トークン | 方針の `models` (行の id・束の名前。`"*"` は全部) | `tokens.policy` (JSON) |
 | ベンチマーク | 結果 (行ごと) | `benchmarks.row_id` |
 | 鍵 | 保存の時に `api_key: ""` で送り返された鍵は、**同じ id で同じ URL の行**にだけ残す (`admin.rs` の `keep_keys`) | 行の本文 |
+| (持たない) | `memos` は呼び手 (トークン) ごとの記憶、`size_book` (`model-sizes.json`) はモデルの鍵 (グループ・種類・モデル) で引く。どちらも行の id を持たない | - |
 | メモリだけのもの | 死活・行の事実 (`row_facts`)・枠 (`llm_slots`)・思考を断られた記録 (`ModelCatalog`)・窓・動き (`activity`) | 再起動か次の巡回で作り直す |
 | 呼び手 | RAG-System などは `GET /v1/models` の `id` をそのまま保存する (`docs/ai-router.md` 1028 行) | 呼び手の側 |
 

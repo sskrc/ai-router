@@ -151,6 +151,8 @@ pub fn rename(db: &Db, from: &str, to: &str) -> Result<std::result::Result<Vec<A
         tx.execute("UPDATE endpoints SET id = ?1, body = ?2 WHERE id = ?3", rusqlite::params![to, serde_json::to_string(&row).expect("a row is JSON"), from])?;
         rename_in_json_lists(&tx, "SELECT id, members FROM bundles", "UPDATE bundles SET members = ?1 WHERE id = ?2", None, from, to)?;
         rename_in_json_lists(&tx, "SELECT id, policy FROM tokens", "UPDATE tokens SET policy = ?1 WHERE id = ?2", Some("models"), from, to)?;
+        // A result kept under the new name is of a row that is gone (or of this one, from before an undo).
+        tx.execute("DELETE FROM benchmarks WHERE row_id = ?1", [to])?;
         let result: Option<String> = rusqlite::OptionalExtension::optional(tx.query_row("SELECT result FROM benchmarks WHERE row_id = ?1", [from], |row| row.get(0)))?;
         if let Some(result) = result {
             let mut result: serde_json::Value = serde_json::from_str(&result).unwrap_or(serde_json::Value::Null);
@@ -272,6 +274,16 @@ mod tests {
         let (row_id, result): (String, String) = db.with(|conn| Ok(conn.query_row("SELECT row_id, result FROM benchmarks", [], |row| Ok((row.get(0)?, row.get(1)?)))?)).unwrap();
         assert_eq!(row_id, "gemma4:e4b");
         assert!(result.contains("\"row_id\":\"gemma4:e4b\""), "{result}");
+
+        db.with(|conn| {
+            conn.execute("INSERT INTO benchmarks (row_id, signature, result, measured_at) VALUES ('back', 's', '{\"row_id\": \"back\"}', 2)", [])?;
+            Ok(())
+        })
+        .unwrap();
+        rename(&db, "gemma4:e4b", "back").unwrap().unwrap();
+        let kept: Vec<String> = db.with(|conn| Ok(conn.prepare("SELECT row_id FROM benchmarks")?.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?)).unwrap();
+        assert_eq!(kept, ["back"], "a result left under the new name gives way to the row's own");
+        rename(&db, "back", "gemma4:e4b").unwrap().unwrap();
 
         assert_eq!(rename(&db, "gemma4:e4b", "gemma4:e4b").unwrap().unwrap().len(), 3, "the same name is no change");
         assert_eq!(rename(&db, "gemma", "x").unwrap().unwrap_err(), RenameRefusal::NotFound);

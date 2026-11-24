@@ -25,5 +25,5 @@
 | N1 | ルーター: `POST /admin/endpoints/rename {from, to}`。行・束・方針・ベンチマークを 1 つのトランザクションで替える。答えは `GET /admin/endpoints` と同じ形。誤りは `400 invalid_id`・`404 not_found`・`409 id_taken`。試験。`admin-api.md` と `ai-router.md` | ✅ |
 | N2 | 管理画面: 新しい行の id をモデルの名前から作る (`idOf`・`idMaker`・`takenIds`)。ウィザードとサーバーのモデルのチェック。試験 | ✅ |
 | N3 | 管理画面: モデルの枠と AI サービスの枠に「API での名前」の欄と「名前を変える」。下書きに変更があるときは押せない (先に保存)。付け替えたら木の選択を新しい id へ。i18n (ja・en) | ✅ |
-| N4 | 検証 (手元): `cargo test -p ai-router` (497)・clippy・`tsc`・eslint・vitest (182) | ✅ |
+| N4 | 検証 (手元): `cargo test -p ai-router` (497)・clippy・`tsc`・eslint・vitest (183) | ✅ |
 | N5 | 検証 (dev): `./ai-router-setup.sh --dev` で入れ、画面から 1 行の名前を変え、`GET /v1/models` に出ることを見る。dev の UUID の行を付け替えるかは利用者が決める (RAG-System が保存した名前が変わる) | |

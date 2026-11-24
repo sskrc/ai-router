@@ -4,7 +4,7 @@ import type { Bundle, TokenRow } from '../../../../api/types';
 import { SERVICE_KINDS, kindOf } from '../kinds';
 import type { BackendRow } from '../kinds';
 import {
-    applySelection, canUnloadRow, changeServerKind, discoverErrorKey, discoverRequestFor, filterModels, idMaker, idOf, isLocalAddress, isMixed, isUsableId, modelItems, modelsOf,
+    applySelection, canUnloadRow, changeServerKind, discoverErrorKey, discoverRequestFor, filterModels, idMaker, idOf, isLocalAddress, isMixed, isUsableId, modelItems, modelsOf, renameInRows,
     newServerRows, patchServer, referencesOf, removedRows, serversNeedingKey, serversOf, statusOfServer, suggestedGroup, takenIds, typedModels, withAll,
 } from '../serverModel';
 
@@ -127,6 +127,14 @@ describe('a new row\'s name in the API (readable-row-ids-2026-11-24.md)', () => 
         expect(next('qwen')).toBe('qwen-gpu-2');
         expect(next('set')).toBe('set-gpu-2');
         expect(idMaker(['m'.repeat(64)], 'g')('m'.repeat(64))).toBe(`${'m'.repeat(62)}-g`);
+    });
+
+    it('follows a rename in a draft, so that saving it does not put the old id back', () => {
+        const rows = [strata('a', { id: 'old', label: 'edited' }), whisper];
+        const next = renameInRows(rows, 'old', 'new');
+        expect(next.map((row) => row.id)).toEqual(['new', 'w']);
+        expect(next[0].label).toBe('edited');
+        expect(next[1]).toBe(rows[1]);
     });
 
     it('names the rows of a new server and the models checked on one', () => {

@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Plus, RefreshCw, Save, Undo2 } from 'lucide-react'
 import type { AiEndpoint } from '@sskrc/ai-router-types/aiSettings'
 import { AdminApiError } from '../../api/client'
-import type { Bundle, SavedEndpoints } from '../../api/types'
+import type { Bundle, EndpointsAnswer, SavedEndpoints } from '../../api/types'
 import ErrorNote from '../../components/ErrorNote'
 import Toast from '../../components/Toast'
 import type { ToastMessage } from '../../components/Toast'
@@ -13,7 +13,7 @@ import RemovalDialog from '../endpoints/editor/RemovalDialog'
 import UnloadDialog from '../endpoints/editor/UnloadDialog'
 import { groupsOf, rowName } from '../endpoints/editor/endpointRows'
 import { SERVICE_KINDS, kindOf } from '../endpoints/editor/kinds'
-import { canUnloadRow, modelName, referencesOf, removedRows, serverLabel, serversNeedingKey, serversOf, takenIds } from '../endpoints/editor/serverModel'
+import { canUnloadRow, modelName, referencesOf, removedRows, renameInRows, serverLabel, serversNeedingKey, serversOf, takenIds } from '../endpoints/editor/serverModel'
 import type { RemovalReference } from '../endpoints/editor/serverModel'
 import { isChanged, statusesById } from '../endpoints/endpointsDraft'
 import AddModelWizard from './AddModelWizard'
@@ -203,14 +203,19 @@ const ModelsScreen: React.FC = () => {
    * Give a saved row another name in the API (`POST /admin/endpoints/rename`): its own write, after the draft is
    * saved; the pick follows the row (readable-row-ids-2026-11-24.md). Undone by the name given back.
    */
+  const renamed = (answer: EndpointsAnswer, from: string, to: string, follow: (id: string) => void) => {
+    apply(answer)
+    // The draft's row takes the new id too: saved with the old one, it would be taken out and put in again.
+    setDraft((previous) => (previous === undefined ? undefined : renameInRows(previous, from, to)))
+    follow(to)
+  }
   const rename = async (from: string, to: string, follow: (id: string) => void): Promise<AdminApiError | undefined> => {
     setBusy(true)
     try {
-      apply(await api.renameEndpoint(from, to))
-      follow(to)
+      renamed(await api.renameEndpoint(from, to), from, to, follow)
       say(t('admin.models.renamed', { from, to }), {
         label: t('admin.models.undo'),
-        run: () => void api.renameEndpoint(to, from).then((answer) => { apply(answer); follow(from); say(t('admin.models.undone')) }, (caught: unknown) => setError(asError(caught))),
+        run: () => void api.renameEndpoint(to, from).then((answer) => { renamed(answer, to, from, follow); say(t('admin.models.undone')) }, (caught: unknown) => setError(asError(caught))),
       })
       return undefined
     } catch (caught) {
