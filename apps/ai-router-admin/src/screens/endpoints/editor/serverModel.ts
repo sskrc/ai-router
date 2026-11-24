@@ -120,10 +120,10 @@ export const modelsOf = (rows: readonly BackendRow[], server: Server): string[] 
  * out, a chosen model without a row gets one (the common fields of the server, a fresh id) after the server's last
  * row, and the rows kept are not touched. A row with no model is not in the list, so it stays.
  */
-export function applySelection(rows: readonly BackendRow[], server: Server, selected: ReadonlySet<string>, newId: () => string): BackendRow[] {
+export function applySelection(rows: readonly BackendRow[], server: Server, selected: ReadonlySet<string>, newId: (model: string) => string): BackendRow[] {
     const mine = new Set(server.indices);
     const have = new Set(modelsOf(rows, server));
-    const added = [...selected].filter((model) => !have.has(model)).map((model) => modelRow(rows[server.indices[0]], model, newId()));
+    const added = [...selected].filter((model) => !have.has(model)).map((model) => modelRow(rows[server.indices[0]], model, newId(model)));
     const last = server.indices[server.indices.length - 1];
     const next: BackendRow[] = [];
     rows.forEach((row, index) => {
@@ -134,7 +134,48 @@ export function applySelection(rows: readonly BackendRow[], server: Server, sele
 }
 
 /** The rows of a new server: one per model, each with the common fields typed once. */
-export const newServerRows = (common: BackendRow, models: readonly string[], newId: () => string): BackendRow[] => models.map((model) => modelRow(common, model, newId()));
+export const newServerRows = (common: BackendRow, models: readonly string[], newId: (model: string) => string): BackendRow[] => models.map((model) => modelRow(common, model, newId(model)));
+
+/** The longest id the router takes (`endpoints::MAX_ID_CHARS`). */
+export const MAX_ID_CHARS = 64;
+
+/** Whether a name can be a row's id, which is its name in the API: as the router's `is_usable_id`. */
+export const isUsableId = (id: string): boolean => id.length > 0 && id.length <= MAX_ID_CHARS && /^[A-Za-z0-9._:-]+$/.test(id);
+
+/**
+ * A row's name in the API made from a model's name (or a kind's, for a row with no model): each run of characters
+ * an id does not take is one `-` (`Qwen/Qwen3-8B` is `Qwen-Qwen3-8B`), and the ends lose their `-` and `.`
+ * (readable-row-ids-2026-11-24.md). Never empty: `model` stands for a name with nothing left.
+ */
+export function idOf(name: string): string {
+    const cut = name.trim().replace(/[^A-Za-z0-9._:-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, MAX_ID_CHARS).replace(/[-.]+$/, '');
+    return cut || 'model';
+}
+
+/**
+ * The ids of new rows, one name at a time: the name's own id (`idOf`), or, when a row or a bundle has it (or a row
+ * made before by the same maker), the id with the GPU group after it, then with `-2`, `-3`, ... The router refuses a
+ * table whose ids repeat, and a bundle's name is in the same space.
+ */
+export function idMaker(taken: Iterable<string>, group: string): (name: string) => string {
+    const used = new Set(taken);
+    const tail = idOf(group);
+    return (name) => {
+        const own = idOf(name);
+        const fit = (head: string, end: string) => `${head.slice(0, MAX_ID_CHARS - end.length).replace(/[-.]+$/, '')}${end}`;
+        const tries = [own, fit(own, `-${tail}`)];
+        let id = tries.find((one) => !used.has(one));
+        for (let n = 2; id === undefined; n += 1) {
+            const one = fit(tries[1], `-${n}`);
+            if (!used.has(one)) id = one;
+        }
+        used.add(id);
+        return id;
+    };
+}
+
+/** The names a new row's id must not be: the table's ids and the bundles'. */
+export const takenIds = (rows: readonly BackendRow[], bundleIds: readonly string[]): string[] => [...rows.flatMap((row) => (row.id ? [row.id] : [])), ...bundleIds];
 
 /** What the checklist of a server's models shows for one model. */
 export interface ModelItem {

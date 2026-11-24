@@ -188,6 +188,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 - 取り込みは厳密です: 形の違う行・知らないサービス・URL のない行・同じ id の行が 1 つでもあれば、行の番号を挙げて断り、表は変わりません。空の表も断ります。
 - id の無い行には、`service`・`url`・`model` から決まる id を付けます (同じ入力なら同じ id)。
+- 行の id は、API でのモデルの名前です (`GET /v1/models` の `id`)。読める名前にしてください。管理画面で足した行は、モデルの名前が id になります。あとから替えるのは、管理画面のモデルの「API での名前」か `POST /admin/endpoints/rename` で ([api/admin-api.md](api/admin-api.md))。
 - 埋め込みの行は、サービス `embedding` です。URL はサービスの根 (`http://127.0.0.1:6900`。呼び出しは `/v1/embeddings`)、持てる欄は `model` (応答に出すモデルの名前)・`max_parallel` です。この機械の `ai-embedding` の行は鍵を持ちません (書いても取り込みが落とします。守りはループバックの番人だけ。[setup.md](setup.md))。鍵を持てるのは、公開 API の行 (OpenAI の本物のエンドポイントなど) だけです。ほかのローカルの `/v1/embeddings` サーバー (素の `llama-server`・Ollama・TEI) は、`/api/ai/*` を話さず、状態を聞けず下ろせないので、行として使えません (死活が `down` になります)。
   ```json
   {"service": "embedding", "url": "http://127.0.0.1:6900", "id": "bge", "group": "gpu1", "model": "bge-m3"}

@@ -28,6 +28,7 @@ const renderRows = (rows: BackendRow[], status?: RowStatus, saved: BackendRow[] 
             server={server}
             rows={rows}
             saved={saved}
+            taken={[]}
             statuses={statuses}
             disabled={false}
             keyNeeded={keyNeeded}
@@ -195,6 +196,19 @@ describe('ModelPane', () => {
         expect(draw({}, { unloadWay: true, unloadReady: false })).toContain('admin.servers.model.unsaved');
     });
 
+    it('has the row\'s name in the API, which can be changed once the draft is saved (readable-row-ids-2026-11-24.md)', () => {
+        const onRename = async () => undefined;
+        expect(drawModel(row)).not.toContain('admin.apiName.title');
+        const html = drawModel(row, { rename: { bundled: false, unsaved: false, onRename } });
+        expect(html).toContain('admin.apiName.title');
+        expect(html).toContain('value="m"');
+        expect(html).toContain('admin.apiName.hint');
+        expect(drawModel(row, { rename: { bundled: true, unsaved: false, onRename } })).toContain('admin.apiName.hintBundled');
+        const waiting = drawModel(row, { rename: { bundled: false, unsaved: true, onRename } });
+        expect(waiting).toContain('admin.apiName.saveFirst');
+        expect(waiting).toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*admin\.apiName\.rename/);
+    });
+
     it('says the latest failure, none, or that it is not known', () => {
         expect(drawModel(row)).toContain('admin.models.failureUnknown');
         expect(drawModel(row, { failuresKnown: true })).toContain('admin.models.failureNone');
@@ -254,7 +268,7 @@ describe('ServerPane', () => {
         { service: 'openai', url: 'http://192.168.1.20:8080/v1', group: 'remote1', id: 'b', model: 'gemma-4', router_mode: true },
     ];
     const pane = (rows: BackendRow[], status?: RowStatus, saved: BackendRow[] = rows, keyNeeded = false) => renderToStaticMarkup(
-        <ServerPane api={{} as AdminApi} server={serversOf(rows)[0]} rows={rows} saved={saved} statuses={new Map(status ? [[status.id, status]] : [])} disabled={false}
+        <ServerPane api={{} as AdminApi} server={serversOf(rows)[0]} rows={rows} saved={saved} taken={[]} statuses={new Map(status ? [[status.id, status]] : [])} disabled={false}
             keyNeeded={keyNeeded} groups={[]} describeGroup={() => ''} onRows={() => undefined} onRemove={() => undefined} onSelectModel={() => undefined} />,
     );
 

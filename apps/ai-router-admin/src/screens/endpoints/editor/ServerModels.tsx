@@ -3,11 +3,10 @@ import { useTranslation } from 'react-i18next';
 import { Download, ListPlus, LoaderCircle, Plus, X } from 'lucide-react';
 import type { AdminApi } from '../../../api/client';
 import ModelChecklist, { DiscoverFailure, RouterModeNotice } from './ModelChecklist';
-import { applySelection, discoverRequestFor, modelItems, modelsOf } from './serverModel';
+import { applySelection, discoverRequestFor, idMaker, modelItems, modelsOf } from './serverModel';
 import type { Server } from './serverModel';
 import { useDiscover } from './useDiscover';
 import type { BackendRow, AiServiceKind } from './kinds';
-import { randomUUID } from '../../../utils/randomId';
 import styles from './ServerModels.module.css';
 
 /**
@@ -23,10 +22,12 @@ const ServerModels: React.FC<{
     server: Server;
     rows: readonly BackendRow[];
     saved: readonly BackendRow[];
+    /** The names a new row's id must not be (`takenIds`). */
+    taken: readonly string[];
     kind: AiServiceKind | undefined;
     disabled: boolean;
     onRows: (rows: BackendRow[]) => void;
-}> = ({ api, idPrefix, server, rows, saved, kind, disabled, onRows }) => {
+}> = ({ api, idPrefix, server, rows, saved, taken, kind, disabled, onRows }) => {
     const { t } = useTranslation();
     const discover = useDiscover(api);
     const [panel, setPanel] = useState(false);
@@ -54,7 +55,7 @@ const ServerModels: React.FC<{
         setTyped([]);
     };
     const apply = () => {
-        onRows(applySelection(rows, server, selected, randomUUID));
+        onRows(applySelection(rows, server, selected, idMaker(taken, first.group)));
         close();
     };
     const canAsk = discoverRequestFor(rows, server, saved) !== undefined;

@@ -16,9 +16,8 @@ import { groupsOf } from '../endpoints/editor/endpointRows'
 import GroupPicker from '../endpoints/editor/GroupPicker'
 import { SERVICE_KINDS, kindOf } from '../endpoints/editor/kinds'
 import ModelChecklist, { DiscoverFailure, RouterModeNotice } from '../endpoints/editor/ModelChecklist'
-import { isDiscoverable, isLlm, isLocalAddress, keyHintKey, modelItems, newServerRows, suggestedGroup } from '../endpoints/editor/serverModel'
+import { idMaker, isDiscoverable, isLlm, isLocalAddress, keyHintKey, modelItems, newServerRows, suggestedGroup } from '../endpoints/editor/serverModel'
 import { useDiscover } from '../endpoints/editor/useDiscover'
-import { randomUUID } from '../../utils/randomId'
 import styles from './AddModelWizard.module.css'
 
 type Step = 'address' | 'models' | 'gpu'
@@ -33,13 +32,15 @@ const AUTO = 'auto'
 const AddModelWizard: React.FC<{
   api: AdminApi
   rows: readonly AiEndpoint[]
+  /** The names a new row's id must not be (`takenIds`). */
+  taken: readonly string[]
   /** The kind the docs' "add this kind" asked for. */
   initialKind?: string
   /** The GPU group the tree's "add to this group" asked for. */
   initialGroup?: string
   onAdd: (added: AiEndpoint[]) => Promise<AdminApiError | undefined>
   onClose: () => void
-}> = ({ api, rows, initialKind, initialGroup, onAdd, onClose }) => {
+}> = ({ api, rows, taken, initialKind, initialGroup, onAdd, onClose }) => {
   const { t } = useTranslation()
   const discover = useDiscover(api)
   const [step, setStep] = useState<Step>('address')
@@ -100,7 +101,9 @@ const AddModelWizard: React.FC<{
     const common: AiEndpoint = { service, url: url.trim(), group: group.trim() || (kind?.default_group ?? 'gpu1') }
     if (key) common.api_key = key
     if (advised && kind?.fields.includes('router_mode')) common.router_mode = true
-    const added = isLlm(service) ? newServerRows(common, chosen, randomUUID) : [{ ...common, id: randomUUID() }]
+    // The id is the row's name in the API: the model's, or the kind's (readable-row-ids-2026-11-24.md).
+    const newId = idMaker(taken, common.group)
+    const added = isLlm(service) ? newServerRows(common, chosen, newId) : [{ ...common, id: newId(service) }]
     setBusy(true)
     setError(await onAdd(added))
     setBusy(false)

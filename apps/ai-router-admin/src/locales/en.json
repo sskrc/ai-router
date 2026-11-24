@@ -40,7 +40,9 @@
       "benchmark_running": "A measurement is already running.",
       "no_rows": "There is nothing to measure. Check that there are servers that can be measured, or that the rows you picked are still there.",
       "unknown_row": "A row you picked is not in the current list of servers. The list has changed: refresh the screen and pick again.",
-      "unexpected": "An unexpected answer came back."
+      "unexpected": "An unexpected answer came back.",
+      "invalid_id": "A name can only have letters, digits and . _ : -, up to 64 characters.",
+      "id_taken": "Another model or a model set already has that name."
     },
     "reasons": {
       "needs_private_address": "{{field}}: a server of this kind can only be reached at an address on this machine (such as 127.0.0.1) or on your own network. An address on the internet is not accepted, whether or not there is an API key. If an HTTPS relay sits in front, write its name on your network."
@@ -908,7 +910,8 @@
         "found": "Found a {{kind}} server. Check the models to use.",
         "gpuLead": "Pick the GPU this model is loaded on. Models on the same GPU share its memory. You can also name a new GPU.",
         "add": "Add {{count}} models"
-      }
+      },
+      "renamed": "The name in the API is now \"{{to}}\". Apps that call the old name \"{{from}}\" need the new one."
     },
     "activity": {
       "title": "Activity",
@@ -979,6 +982,15 @@
         "discard": "Discard",
         "save": "Save"
       }
+    },
+    "apiName": {
+      "title": "Name in the API",
+      "label": "Model ID",
+      "hint": "What an app writes in model (the id in GET /v1/models). Renaming it updates the model sets and the tokens' permissions too. Apps that call the old name need the new one.",
+      "hintBundled": "This model is in a model set, so the API calls it by the set's name. This name is for the admin.",
+      "rename": "Rename",
+      "saveFirst": "There are unsaved changes. Save them before renaming.",
+      "invalid": "Letters, digits and . _ : - only, up to 64 characters."
     }
   },
   "rowEditor": {

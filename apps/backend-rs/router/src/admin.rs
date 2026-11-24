@@ -13,6 +13,7 @@
 //! | `GET`/`PUT /admin/bundles` | the bundles |
 //! | `POST /admin/models/discover` | `{service?, url, api_key?, row_id?}`: the models a server lists (`service` left out: the kinds are tried in turn and the answer says which) |
 //! | `POST /admin/endpoints/unload` | `{row_id}`: asks the row's server to let go of its model |
+//! | `POST /admin/endpoints/rename` | `{from, to}`: gives a row another id (its name in the API), and the bundles, policies and results that name it |
 //! | `POST`/`GET`/`DELETE /admin/benchmarks` | starts a measurement of the rows, reads the latest results, stops the run (`benchmark`) |
 //! | `GET /admin/docs` | the documents, as Markdown, that the screen shows (`admin_docs`) |
 //! | `GET /admin/activity` | the latest calls: who, which route, which row and model, how it ended, how long (`activity`) |
@@ -65,6 +66,7 @@ pub fn routes() -> Router<AppState> {
         .route("/admin/bundles", get(show_bundles).put(replace_bundles))
         .route("/admin/models/discover", post(discover_models))
         .route("/admin/endpoints/unload", post(unload_endpoint))
+        .route("/admin/endpoints/rename", post(rename_endpoint))
         .route("/admin/benchmarks", get(show_benchmarks).post(start_benchmark).delete(stop_benchmark))
         .route("/admin/docs", get(crate::admin_docs::show))
         .route("/admin/activity", get(show_activity))
@@ -292,6 +294,38 @@ async fn replace_endpoints(State(state): State<AppState>, body: Bytes) -> Result
         "imported": {"rows": imported.rows, "per_service": imported.per_service},
         "bundles_losing_rows": lost.into_iter().map(|(bundle, missing)| json!({"bundle": bundle, "missing": missing})).collect::<Vec<_>>(),
     })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RenameEndpoint {
+    from: String,
+    to: String,
+}
+
+/// `POST /admin/endpoints/rename`: the row `from` takes the id `to`, which is its
+/// name in the API (`GET /v1/models`, a request's `model`), and the bundles, the
+/// tokens' policies and the benchmark result that name it follow, in one write
+/// (readable-row-ids-2026-11-24.md). A rename in a whole table (`PUT`) would be a
+/// row taken out and another put in: the key and the bundles would not follow.
+/// The answer is the table, as `GET /admin/endpoints` gives it. `400 invalid_id`
+/// (not 1 to 64 of `[A-Za-z0-9._:-]`), `404 not_found`, `409 id_taken` (a row or a
+/// bundle has it). A caller that kept the old name has to be given the new one.
+async fn rename_endpoint(State(state): State<AppState>, body: Bytes) -> Result<Json<Value>, ApiError> {
+    let request: RenameEndpoint = read_body(&body)?;
+    let (from, to) = (request.from.trim().to_string(), request.to.trim().to_string());
+    let renamed = {
+        let (from, to) = (from.clone(), to.clone());
+        state.db.run(move |db: &Db| endpoints::rename(db, &from, &to)).await.map_err(|error| failed(error, "invalid_endpoints"))?
+    };
+    let rows = match renamed {
+        Ok(rows) => rows,
+        Err(endpoints::RenameRefusal::InvalidId) => return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_id")),
+        Err(endpoints::RenameRefusal::NotFound) => return Err(ApiError::new(StatusCode::NOT_FOUND, "not_found")),
+        Err(endpoints::RenameRefusal::Taken) => return Err(ApiError::new(StatusCode::CONFLICT, "id_taken")),
+    };
+    tracing::info!(from = from.as_str(), to = to.as_str(), "the admin renamed a row");
+    Ok(Json(json!({"rows": redacted(&rows), "status": status_json(&state, &rows), "checked_at": state.liveness.snapshot().checked_at})))
 }
 
 fn bundle_json(bundle: &ModelBundle) -> Value {
@@ -677,7 +711,7 @@ mod tests {
     async fn only_an_admin_token_gets_in() {
         let env = Env::new(table());
         let app = env.token("app", APP);
-        for (method, path) in [("GET", "/admin/tokens"), ("POST", "/admin/tokens"), ("DELETE", "/admin/tokens/x"), ("PUT", "/admin/tokens/x/policy"), ("GET", "/admin/endpoints"), ("PUT", "/admin/endpoints"), ("GET", "/admin/bundles"), ("PUT", "/admin/bundles"), ("POST", "/admin/models/discover"), ("POST", "/admin/endpoints/unload"), ("POST", "/admin/benchmarks"), ("GET", "/admin/benchmarks"), ("DELETE", "/admin/benchmarks"), ("GET", "/admin/docs"), ("GET", "/admin/activity"), ("GET", "/admin/gpus")] {
+        for (method, path) in [("GET", "/admin/tokens"), ("POST", "/admin/tokens"), ("DELETE", "/admin/tokens/x"), ("PUT", "/admin/tokens/x/policy"), ("GET", "/admin/endpoints"), ("PUT", "/admin/endpoints"), ("GET", "/admin/bundles"), ("PUT", "/admin/bundles"), ("POST", "/admin/models/discover"), ("POST", "/admin/endpoints/unload"), ("POST", "/admin/endpoints/rename"), ("POST", "/admin/benchmarks"), ("GET", "/admin/benchmarks"), ("DELETE", "/admin/benchmarks"), ("GET", "/admin/docs"), ("GET", "/admin/activity"), ("GET", "/admin/gpus")] {
             let answer = env.send(&app, method, path, &[], Some("application/json"), b"{}".to_vec()).await;
             assert_eq!((answer.status, answer.code().as_str()), (StatusCode::FORBIDDEN, "admin_required"), "{method} {path}");
         }
@@ -690,6 +724,36 @@ mod tests {
 
     /// The secret is in the answer that makes the token and nowhere else; the
     /// token works at once; a revoked one stops at once.
+    /// A rename is the row's name in the API at once: `/v1/models` lists it, a
+    /// request names it, the old name is gone, and the key stays with the row.
+    #[tokio::test]
+    async fn a_renamed_row_is_called_by_its_new_name() {
+        let env = Env::new(table());
+        let admin = env.token("admin", ADMIN);
+        let app = env.token("app", r#"{"services": ["llm"], "models": ["local"]}"#);
+        let renamed = env.post_json(&admin, "/admin/endpoints/rename", &[], json!({"from": "local", "to": "gemma4"})).await;
+        assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.text());
+        let rows = renamed.json()["rows"].clone();
+        assert_eq!(rows[0]["id"], "gemma4");
+        assert_eq!(rows[0]["api_key"], "", "the key stays, shown as kept");
+        assert!(!renamed.text().contains("UPSTREAM-KEY"));
+        let models = env.get(&app, "/v1/models").await.json();
+        let ids: Vec<&str> = models["data"].as_array().unwrap().iter().map(|entry| entry["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["gemma4"], "the token that named the row names it by its new name");
+        assert_eq!(env.get(&app, "/v1/models/gemma4").await.status, StatusCode::OK);
+        assert_eq!(env.get(&app, "/v1/models/local").await.status, StatusCode::NOT_FOUND);
+
+        let refused = |from: &'static str, to: &'static str| {
+            let env = &env;
+            let admin = admin.clone();
+            async move { let answer = env.post_json(&admin, "/admin/endpoints/rename", &[], json!({"from": from, "to": to})).await; (answer.status, answer.code()) }
+        };
+        assert_eq!(refused("gemma4", "cloud").await, (StatusCode::CONFLICT, "id_taken".to_string()));
+        assert_eq!(refused("gemma4", "a/b").await, (StatusCode::BAD_REQUEST, "invalid_id".to_string()));
+        assert_eq!(refused("local", "x").await, (StatusCode::NOT_FOUND, "not_found".to_string()));
+        assert_eq!(env.post_json(&admin, "/admin/endpoints/rename", &[], json!({"from": "gemma4"})).await.code(), "invalid_json");
+    }
+
     #[tokio::test]
     async fn a_token_is_made_listed_changed_and_revoked() {
         let env = Env::new(table());

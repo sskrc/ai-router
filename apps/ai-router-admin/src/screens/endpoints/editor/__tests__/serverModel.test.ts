@@ -4,8 +4,8 @@ import type { Bundle, TokenRow } from '../../../../api/types';
 import { SERVICE_KINDS, kindOf } from '../kinds';
 import type { BackendRow } from '../kinds';
 import {
-    applySelection, canUnloadRow, changeServerKind, discoverErrorKey, discoverRequestFor, filterModels, isLocalAddress, isMixed, modelItems, modelsOf,
-    newServerRows, patchServer, referencesOf, removedRows, serversNeedingKey, serversOf, statusOfServer, suggestedGroup, typedModels, withAll,
+    applySelection, canUnloadRow, changeServerKind, discoverErrorKey, discoverRequestFor, filterModels, idMaker, idOf, isLocalAddress, isMixed, isUsableId, modelItems, modelsOf,
+    newServerRows, patchServer, referencesOf, removedRows, serversNeedingKey, serversOf, statusOfServer, suggestedGroup, takenIds, typedModels, withAll,
 } from '../serverModel';
 
 const strata = (model: string, patch: Partial<BackendRow> = {}): BackendRow =>
@@ -103,6 +103,37 @@ describe('checking models adds rows and clearing them takes rows out', () => {
             { service: 'ollama', url: 'http://127.0.0.1:11434', group: 'gpu1', api_key: 'k', id: 'new-2', model: 'm2' },
         ]);
         expect(serversOf(made)).toHaveLength(1);
+    });
+});
+
+describe('a new row\'s name in the API (readable-row-ids-2026-11-24.md)', () => {
+    it('is the model\'s name, with what an id does not take made a dash', () => {
+        expect(idOf('gemma4:e4b')).toBe('gemma4:e4b');
+        expect(idOf('Qwen/Qwen3-8B')).toBe('Qwen-Qwen3-8B');
+        expect(idOf('  my model (q4) ')).toBe('my-model-q4');
+        expect(idOf('/.x./')).toBe('x');
+        expect(idOf('名前')).toBe('model');
+        expect(idOf('a'.repeat(80))).toHaveLength(64);
+        for (const name of ['gemma4:e4b', 'Qwen/Qwen3-8B', '名前', 'a'.repeat(80), '-.-']) expect(isUsableId(idOf(name))).toBe(true);
+        expect(isUsableId('a/b')).toBe(false);
+        expect(isUsableId('')).toBe(false);
+    });
+
+    it('is not one the table, a bundle or a row made before has: the GPU group comes after it, then a number', () => {
+        const next = idMaker(takenIds([strata('a', { id: 'qwen' })], ['set']), 'gpu 2');
+        expect(next('qwen3')).toBe('qwen3');
+        expect(next('qwen3')).toBe('qwen3-gpu-2');
+        expect(next('qwen3')).toBe('qwen3-gpu-2-2');
+        expect(next('qwen')).toBe('qwen-gpu-2');
+        expect(next('set')).toBe('set-gpu-2');
+        expect(idMaker(['m'.repeat(64)], 'g')('m'.repeat(64))).toBe(`${'m'.repeat(62)}-g`);
+    });
+
+    it('names the rows of a new server and the models checked on one', () => {
+        const made = newServerRows({ service: 'ollama', url: 'http://127.0.0.1:11434', group: 'gpu1' }, ['gemma4:e4b', 'gemma4:e4b-it'], idMaker([], 'gpu1'));
+        expect(made.map((row) => row.id)).toEqual(['gemma4:e4b', 'gemma4:e4b-it']);
+        const rows = [strata('a', { id: 'a' })];
+        expect(applySelection(rows, serversOf(rows)[0], new Set(['a', 'b']), idMaker(takenIds(rows, []), 'remote1')).map((row) => row.id)).toEqual(['a', 'b']);
     });
 });
 

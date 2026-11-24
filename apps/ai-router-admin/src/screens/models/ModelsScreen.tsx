@@ -13,7 +13,7 @@ import RemovalDialog from '../endpoints/editor/RemovalDialog'
 import UnloadDialog from '../endpoints/editor/UnloadDialog'
 import { groupsOf, rowName } from '../endpoints/editor/endpointRows'
 import { SERVICE_KINDS, kindOf } from '../endpoints/editor/kinds'
-import { canUnloadRow, modelName, referencesOf, removedRows, serverLabel, serversNeedingKey, serversOf } from '../endpoints/editor/serverModel'
+import { canUnloadRow, modelName, referencesOf, removedRows, serverLabel, serversNeedingKey, serversOf, takenIds } from '../endpoints/editor/serverModel'
 import type { RemovalReference } from '../endpoints/editor/serverModel'
 import { isChanged, statusesById } from '../endpoints/endpointsDraft'
 import AddModelWizard from './AddModelWizard'
@@ -27,6 +27,7 @@ import BundlePane from './panes/BundlePane'
 import GroupPane from './panes/GroupPane'
 import ModelPane from './panes/ModelPane'
 import ServerPane from './panes/ServerPane'
+import type { RenameProps } from './panes/ApiNameField'
 import styles from './ModelsScreen.module.css'
 
 /** A removal held for the person's word: models that something still names, or a key that cannot come back. */
@@ -79,6 +80,8 @@ const ModelsScreen: React.FC = () => {
   const bundleList = bundles.data?.bundles
   const bundleTree = useMemo(() => (bundleList ? bundleTreeOf(bundleList, saved, statuses, kindLabel) : undefined), [bundleList, saved, statuses, kindLabel])
   const servers = useMemo(() => serversOf(rows), [rows])
+  // A new row's id is its name in the API: not one a row (saved, or of the draft) or a bundle has.
+  const taken = useMemo(() => takenIds([...saved, ...rows], bundleList?.map((bundle) => bundle.id) ?? []), [saved, rows, bundleList])
   const needKey = serversNeedingKey(rows, servers, saved)
   const groups = groupsOf(rows)
   const describeGroup = (name: string) => servers.flatMap((one) => (rows[one.indices[0]].group.trim() === name ? [serverLabel(rows[one.indices[0]], kindLabel(one.service))] : [])).join('・')
@@ -196,6 +199,31 @@ const ModelsScreen: React.FC = () => {
     }
   }
 
+  /**
+   * Give a saved row another name in the API (`POST /admin/endpoints/rename`): its own write, after the draft is
+   * saved; the pick follows the row (readable-row-ids-2026-11-24.md). Undone by the name given back.
+   */
+  const rename = async (from: string, to: string, follow: (id: string) => void): Promise<AdminApiError | undefined> => {
+    setBusy(true)
+    try {
+      apply(await api.renameEndpoint(from, to))
+      follow(to)
+      say(t('admin.models.renamed', { from, to }), {
+        label: t('admin.models.undo'),
+        run: () => void api.renameEndpoint(to, from).then((answer) => { apply(answer); follow(from); say(t('admin.models.undone')) }, (caught: unknown) => setError(asError(caught))),
+      })
+      return undefined
+    } catch (caught) {
+      return asError(caught)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const renameOf = (id: string | undefined, follow: (id: string) => void): RenameProps | undefined =>
+    id && saved.some((one) => one.id === id)
+      ? { bundled: bundleList?.some((bundle) => bundle.members.includes(id)) ?? false, unsaved: dirty, onRename: (to) => rename(id, to, follow) }
+      : undefined
+
   const pane = () => {
     if (current?.kind === 'bundle' && pickedBundle && bundleList) {
       return (
@@ -230,6 +258,7 @@ const ModelsScreen: React.FC = () => {
             for (const field of drop) delete merged[field]
             return merged
           }))}
+          rename={renameOf(row.id, (id) => setSelection({ kind: 'model', id }))}
           onUnload={() => setUnloading(row)}
           onRemove={() => void removeRows([row])}
           onSelectServer={() => place.group && place.server && setSelection({ kind: 'server', group: place.group.name, server: place.server.server.key })}
@@ -246,6 +275,7 @@ const ModelsScreen: React.FC = () => {
           server={server}
           rows={rows}
           saved={saved}
+          taken={taken}
           statuses={statuses}
           disabled={busy}
           keyNeeded={needKey.has(server.key)}
@@ -257,6 +287,7 @@ const ModelsScreen: React.FC = () => {
             const moved = next.find((row) => row.id === server.key)
             if (moved && moved.group.trim() !== groupName) setSelection({ kind: 'server', group: moved.group.trim(), server: server.key })
           }}
+          rename={server.llm ? undefined : renameOf(rows[server.indices[0]].id, (id) => setSelection({ kind: 'server', group: groupName, server: id }))}
           onRemove={() => void removeRows(server.indices.map((index) => rows[index]))}
           onSelectModel={(id) => setSelection({ kind: 'model', id })}
         />
@@ -336,6 +367,7 @@ const ModelsScreen: React.FC = () => {
           initialKind={adding.kind}
           initialGroup={adding.group}
           rows={rows}
+          taken={taken}
           onClose={() => setAdding(undefined)}
           onAdd={async (added) => {
             const before = saved

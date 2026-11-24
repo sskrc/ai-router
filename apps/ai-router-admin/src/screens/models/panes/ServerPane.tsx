@@ -23,6 +23,8 @@ import { SERVICE_KINDS, hasField, hasLimitFields, kindOf } from '../../endpoints
 import type { BackendRow } from '../../endpoints/editor/kinds'
 import { changeServerKind, isMixed, modelName, patchServer, rowsOf, statusOfServer } from '../../endpoints/editor/serverModel'
 import type { Server } from '../../endpoints/editor/serverModel'
+import ApiNameField from './ApiNameField'
+import type { RenameProps } from './ApiNameField'
 import styles from './Pane.module.css'
 
 const LIVENESS_TONE = { up: 'good', down: 'bad', unknown: 'quiet' } as const
@@ -37,15 +39,19 @@ const ServerPane: React.FC<{
   server: Server
   rows: readonly BackendRow[]
   saved: readonly BackendRow[]
+  /** The names a new row's id must not be (`takenIds`). */
+  taken: readonly string[]
   statuses: ReadonlyMap<string, RowStatus>
   disabled: boolean
   keyNeeded: boolean
   groups: { name: string; members: number[] }[]
   describeGroup: (name: string) => string
   onRows: (rows: BackendRow[]) => void
+  /** A server of a kind with no model list whose row is saved: the row's name in the API can be changed. */
+  rename?: RenameProps
   onRemove: () => void
   onSelectModel: (id: string) => void
-}> = ({ api, server, rows, saved, statuses, disabled, keyNeeded, groups, describeGroup, onRows, onRemove, onSelectModel }) => {
+}> = ({ api, server, rows, saved, taken, statuses, disabled, keyNeeded, groups, describeGroup, onRows, rename, onRemove, onSelectModel }) => {
   const { t } = useTranslation()
   const [notices, setNotices] = useState<{ notices: ServiceChangeNotice[]; before: BackendRow[] }>()
   const [picking, setPicking] = useState(false)
@@ -122,7 +128,7 @@ const ServerPane: React.FC<{
             </RowBlock>
           )}
           <RowBlock title={t('admin.servers.models.title')}>
-            <ServerModels api={api} idPrefix={idPrefix} server={server} rows={rows} saved={saved} kind={kind} disabled={disabled} onRows={onRows} />
+            <ServerModels api={api} idPrefix={idPrefix} server={server} rows={rows} saved={saved} taken={taken} kind={kind} disabled={disabled} onRows={onRows} />
             {members.length > 0 ? (
               <ul className={styles.list}>
                 {members.map((row, at) => (
@@ -141,6 +147,7 @@ const ServerPane: React.FC<{
         </>
       ) : (
         <>
+          {rename && first.id && <ApiNameField key={first.id} id={first.id} idPrefix={idPrefix} disabled={disabled} {...rename} />}
           {hasField(kind, 'model') && (
             <RowBlock title={t('rowEditor.blocks.model')}>
               <ModelFields {...common} />

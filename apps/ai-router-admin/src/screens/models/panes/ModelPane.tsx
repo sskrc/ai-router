@@ -11,6 +11,8 @@ import { hostOf } from '../../endpoints/editor/endpointRows'
 import { SERVICE_KINDS, hasField, kindOf } from '../../endpoints/editor/kinds'
 import type { BackendRow } from '../../endpoints/editor/kinds'
 import { modelName } from '../../endpoints/editor/serverModel'
+import ApiNameField from './ApiNameField'
+import type { RenameProps } from './ApiNameField'
 import styles from './Pane.module.css'
 
 /**
@@ -32,10 +34,12 @@ const ModelPane: React.FC<{
   failuresKnown: boolean
   now: number
   onPatch: (patch: Partial<BackendRow>, drop?: (keyof BackendRow)[]) => void
+  /** The row is saved: its name in the API can be changed. */
+  rename?: RenameProps
   onUnload: () => void
   onRemove: () => void
   onSelectServer: () => void
-}> = ({ row, status, disabled, unloadWay, unloadReady, failure, failuresKnown, now, onPatch, onUnload, onRemove, onSelectServer }) => {
+}> = ({ row, status, disabled, unloadWay, unloadReady, failure, failuresKnown, now, onPatch, rename, onUnload, onRemove, onSelectServer }) => {
   const { t } = useTranslation()
   const kind = kindOf(SERVICE_KINDS, row.service)
   const name = modelName(row) || t('admin.servers.model.noName')
@@ -81,6 +85,7 @@ const ModelPane: React.FC<{
         {failure && <span className={styles.failed}>{t('admin.models.failureAt', { span: spanText((now - failure.at) / 1000), code: failure.error?.code ?? String(failure.status) })}</span>}
       </p>
 
+      {rename && row.id && <ApiNameField key={row.id} id={row.id} idPrefix={props.idPrefix} disabled={disabled} {...rename} />}
       {hasField(kind, 'model') && (
         <RowBlock title={t('rowEditor.blocks.model')}>
           <ModelFields {...props} />

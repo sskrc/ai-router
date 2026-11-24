@@ -47,6 +47,8 @@ export interface AdminApi {
   saveEndpoints: (rows: AiEndpoint[]) => Promise<SavedEndpoints>
   discoverModels: (request: DiscoverRequest) => Promise<DiscoverAnswer>
   unloadEndpoint: (rowId: string) => Promise<UnloadAnswer>
+  /** Give a row another id (its name in the API); the bundles and policies that name it follow. The table after it. */
+  renameEndpoint: (from: string, to: string) => Promise<EndpointsAnswer>
   bundles: (signal?: AbortSignal) => Promise<BundlesAnswer>
   saveBundles: (bundles: { id: string; label?: string; members: string[] }[]) => Promise<BundlesAnswer>
   arbiter: (signal?: AbortSignal) => Promise<ArbiterAnswer>
@@ -118,6 +120,7 @@ export const adminApi = (token: string, fetcher: typeof fetch = (...args) => fet
       }
     },
     unloadEndpoint: (rowId) => call('POST', adminRoutes.unloadEndpoint, { row_id: rowId }),
+    renameEndpoint: (from, to) => call('POST', adminRoutes.renameEndpoint, { from, to }),
     bundles: (signal) => call('GET', adminRoutes.bundles, undefined, signal),
     saveBundles: (bundles) => call('PUT', adminRoutes.bundles, { bundles }),
     arbiter: (signal) => call('GET', adminRoutes.arbiter, undefined, signal),
