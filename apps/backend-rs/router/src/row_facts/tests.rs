@@ -187,9 +187,7 @@ async fn the_rows_offer_what_their_servers_said_in_both_answers() {
     ];
     for (id, offers) in &expected {
         assert_eq!(&row(id), offers, "{id} in /v1/models");
-        let in_capabilities = match *id {
-            _ => offered(by_id(&capabilities["rows"], "id", id)),
-        };
+        let in_capabilities = offered(by_id(&capabilities["rows"], "id", id));
         assert_eq!(&in_capabilities, offers, "{id} in /v1/capabilities");
     }
     assert_eq!(by_id(&models["data"], "id", "down")["state"], "down");

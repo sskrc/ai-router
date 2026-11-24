@@ -3122,13 +3122,15 @@ mod tests {
         use axum::routing::{get, post};
         use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
         use std::sync::Arc;
+        /// An unload the server was sent: its `Authorization`, its `Content-Type` and its body.
+        type Unload = (Option<String>, Option<String>, Value);
         #[derive(Clone)]
         struct Strata {
             loaded: Arc<AtomicBool>,
             busy: Arc<AtomicBool>,
             never_goes: Arc<AtomicBool>,
             unloads: Arc<AtomicU32>,
-            seen: Arc<std::sync::Mutex<Vec<(Option<String>, Option<String>, Value)>>>,
+            seen: Arc<std::sync::Mutex<Vec<Unload>>>,
         }
         let state = Strata { loaded: Arc::new(AtomicBool::new(true)), busy: Arc::new(AtomicBool::new(false)), never_goes: Arc::new(AtomicBool::new(false)), unloads: Arc::new(AtomicU32::new(0)), seen: Arc::default() };
         let app = axum::Router::new()
