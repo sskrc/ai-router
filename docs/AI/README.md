@@ -22,7 +22,7 @@ AI エージェントとの作業記録。運用規約はリポジトリ直下�
 
 | 文書 | 中身 |
 | --- | --- |
-| [plan/open/issue-audit-fixes-remaining-2026-11-24.md](plan/open/issue-audit-fixes-remaining-2026-11-24.md) | 自動の監査の Issue (#12・#13) のうち、GPU のホスト・LXD の実機・利用者の構成を見てから入れる 4 項目 (R1〜R4) |
+| [plan/open/issue-audit-fixes-remaining-2026-11-24.md](plan/open/issue-audit-fixes-remaining-2026-11-24.md) | 自動の監査の Issue (#12・#13) のうち、GPU のホスト・LXD の実機・利用者の構成を見てから入れる 4 項目 (R1〜R4、Issue は #16〜#19) |
 | [research/open/issue-audit-2026-11-24.md](research/open/issue-audit-2026-11-24.md) | #7〜#15 の項目ごとの事実。上の R1〜R4 が入ったら `done/` へ。済んだ分の記録は [prs/issue-audit-fixes-2026-11-24.md](prs/issue-audit-fixes-2026-11-24.md) |
 
 ### 2026-11-24 の見直し (履歴)
