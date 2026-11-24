@@ -1,6 +1,6 @@
 //! `GET /v1/dialogue`: a full-duplex speech-to-speech dialogue, relayed to a `haru-server` row
 //! (dialogue-haru-2026-11-21.md; the messages are `ai_router_client::dialogue`'s, the wire is
-//! docs/backends/dialogue.md).
+//! docs/backends/haru-server.md).
 //!
 //! **The order.** The connection is upgraded first. Then the router waits for `start` (10
 //! seconds), admits the call (the token's policy and limits, the row), takes the row's turn (its

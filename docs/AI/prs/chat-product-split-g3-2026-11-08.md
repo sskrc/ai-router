@@ -1,6 +1,6 @@
 # chat-ui とハーネスの番人で、RAG-System の言葉が戻らないことを見る (段 G3、2026-11-08)
 
-方針は [chat-product-split-2026-11-07.md](../plan/done/chat-product-split-2026-11-07.md) の §7 の G3 と、§9 の G3 の行 (G1・G9 の注記)。元の調査は [rag-system-remnants-2026-11-07.md](../research/open/rag-system-remnants-2026-11-07.md) の §1。先に済んだ段は [chat-product-split-g1-2026-11-08.md](chat-product-split-g1-2026-11-08.md) (「直さず G3 に残したもの」)・[chat-product-split-g9-2026-11-08.md](chat-product-split-g9-2026-11-08.md)・[chat-product-split-g5-2026-11-08.md](chat-product-split-g5-2026-11-08.md) (ハーネスの名前の番人と、範囲外の気づき)・[chat-product-split-p2-2026-11-08.md](chat-product-split-p2-2026-11-08.md)。
+方針は [chat-product-split-2026-11-07.md](../plan/done/chat-product-split-2026-11-07.md) の §7 の G3 と、§9 の G3 の行 (G1・G9 の注記)。元の調査は [rag-system-remnants-2026-11-07.md](../research/done/rag-system-remnants-2026-11-07.md) の §1。先に済んだ段は [chat-product-split-g1-2026-11-08.md](chat-product-split-g1-2026-11-08.md) (「直さず G3 に残したもの」)・[chat-product-split-g9-2026-11-08.md](chat-product-split-g9-2026-11-08.md)・[chat-product-split-g5-2026-11-08.md](chat-product-split-g5-2026-11-08.md) (ハーネスの名前の番人と、範囲外の気づき)・[chat-product-split-p2-2026-11-08.md](chat-product-split-p2-2026-11-08.md)。
 
 変えたのは `chat/apps/chat-ui` (番人の試験・注釈・README・辞書のキー 1 つ) とハーネス (`guards.rs`・`deployment.rs` の注釈・`mcp.rs` の使われていない関数 1 つ)、この記録と方針だけ。**契約の名前 (線の上の欄・属性・型) は替えていない** (下の「契約の名前」。替えるかは親が利用者に確かめる)。振る舞いは変えていない。`apps/` と RAG-System は触っていない。
 

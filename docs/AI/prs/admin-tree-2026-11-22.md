@@ -1,6 +1,6 @@
 # 管理画面のモデルをツリーにし、日本語を素直な技術用語にした (2026-11-22)
 
-方針: [admin-tree-2026-11-22.md](../plan/done/admin-tree-2026-11-22.md) (T1〜T7)。覆した前の判断: [admin-ui-usability-2026-11-20.md](../plan/done/admin-ui-usability-2026-11-20.md) の J4・J8、[admin-redesign-benchmark-multimodel-2026-11-16.md](../plan/open/admin-redesign-benchmark-multimodel-2026-11-16.md) の J7 の「言い換え」。
+方針: [admin-tree-2026-11-22.md](../plan/done/admin-tree-2026-11-22.md) (T1〜T7)。覆した前の判断: [admin-ui-usability-2026-11-20.md](../plan/done/admin-ui-usability-2026-11-20.md) の J4・J8、[admin-redesign-benchmark-multimodel-2026-11-16.md](../plan/done/admin-redesign-benchmark-multimodel-2026-11-16.md) の J7 の「言い換え」。
 
 ## 変えたもの
 

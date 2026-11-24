@@ -29,7 +29,7 @@
 | 番号 | 内容 | 先に要る | 状態 |
 | --- | --- | --- | --- |
 | RL1 | 次に呼ぶ側が AI-Router の版を取り込むとき、v0.6.0 を切るか決める (切るなら `scripts/pack-packages.sh`・`pack-crates.sh` で資産を作り、`SHA256SUMS`・取り込む側の `cargo check`/`tsc -b` を記録に残す。v0.5.0 の記録が手順の先例) | **利用者の許可** (タグ・Release)。取り込む側の都合 | ✅ v0.6.0 を 2026-11-20 に切った ([release-v0-6-0-2026-11-20.md](../../prs/release-v0-6-0-2026-11-20.md)。取り込む側の `cargo check`/`tsc -b` は未) |
-| RL2 | 切る前に、dev の Ollama の `gemma4:e4b` の件など、載せて困る既知の不具合が無いか見る ([ai-router-remaining-2026-11-15.md](../open/ai-router-remaining-2026-11-15.md) の「環境の事実」) | RL1 | ✅ 載せて困る不具合は無い (`gemma4:e4b` は dev の環境で、コードの不具合ではない) |
+| RL2 | 切る前に、dev の Ollama の `gemma4:e4b` の件など、載せて困る既知の不具合が無いか見る ([ai-router-remaining-2026-11-15.md](../done/ai-router-remaining-2026-11-15.md) の「環境の事実」) | RL1 | ✅ 載せて困る不具合は無い (`gemma4:e4b` は dev の環境で、コードの不具合ではない) |
 
 ## 利用者にしかできないこと
 

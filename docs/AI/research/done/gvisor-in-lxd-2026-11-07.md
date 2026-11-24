@@ -1,6 +1,6 @@
 # gVisor (runsc) は LXD のコンテナの中で、今の run_code の制限と一緒に動くか (2026-11-07)
 
-> 2026-11-15: この調査から出た修正 (方針 [chat-product-split-2026-11-07.md](../../plan/done/chat-product-split-2026-11-07.md) の K1・K2・I1 など) は入ったので、`done/` に移した。方針の残り (V1) は [chat-product-split-remaining-2026-11-15.md](../../plan/open/chat-product-split-remaining-2026-11-15.md) が持つ。
+> 2026-11-15: この調査から出た修正 (方針 [chat-product-split-2026-11-07.md](../../plan/done/chat-product-split-2026-11-07.md) の K1・K2・I1 など) は入ったので、`done/` に移した。方針の残り (V1) は [chat-product-split-remaining-2026-11-15.md](../../plan/done/chat-product-split-remaining-2026-11-15.md) が持つ。
 
 方針 [chat-product-split-2026-11-07.md](../../plan/done/chat-product-split-2026-11-07.md) の段 K1 の試し。方針は、`run_code` の隔離の層を gVisor にすると決めた。その元の調査 [code-sandbox-oss-2026-11-07.md](code-sandbox-oss-2026-11-07.md) は、「gVisor が LXD のコンテナの中で動くか」を確かめていないことに挙げていた。
 

@@ -1,6 +1,6 @@
 # run_code の今と、置き換えに使える OSS (2026-11-07)
 
-> 2026-11-15: この調査から出た修正 (方針 [chat-product-split-2026-11-07.md](../../plan/done/chat-product-split-2026-11-07.md) の K1・K2・I1 など) は入ったので、`done/` に移した。方針の残り (V1) は [chat-product-split-remaining-2026-11-15.md](../../plan/open/chat-product-split-remaining-2026-11-15.md) が持つ。
+> 2026-11-15: この調査から出た修正 (方針 [chat-product-split-2026-11-07.md](../../plan/done/chat-product-split-2026-11-07.md) の K1・K2・I1 など) は入ったので、`done/` に移した。方針の残り (V1) は [chat-product-split-remaining-2026-11-15.md](../../plan/done/chat-product-split-remaining-2026-11-15.md) が持つ。
 
 利用者の問い (11-07): RAG-System のときにあった `run_code` は、ai-chat の方針に入っているか。`run_code` と同じか、それより良い OSS があれば、それでもよい。
 
@@ -51,7 +51,7 @@ RAG-System が AI-Router に送るのは、メッセージの添付だけであ�
 ### インストーラ
 
 - ai-router のインストーラ (`setup/`・`ai-router-setup.sh`) に、入れ物のイメージを作る手順 (`docker build`) が無い。
-- Docker を入れるかは未定である ([installer-remaining-2026-11-07.md](../../plan/open/installer-remaining-2026-11-07.md) の I-5)。
+- Docker を入れるかは未定である ([installer-remaining-2026-11-07.md](../../plan/done/installer-remaining-2026-11-07.md) の I-5)。
 - まっさらな機械に入れると、`[turns] code_sandbox` を入れても `run_code` は動かない。
 
 ### docker の socket

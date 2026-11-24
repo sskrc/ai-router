@@ -53,8 +53,8 @@ done/ へ移したものの一覧は下の「done へ移したもの」。
 | 調査 `web-search-for-callers-2026-11-07.md`・`embedding-not-resident-2026-11-15.md`・`new-backends-2026-11-15.md` | `research/done/` | 上の 3 つの方針が済んだ (調査から出た修正が全部入った) |
 | 調査 `code-sandbox-oss-2026-11-07.md`・`gvisor-in-lxd-2026-11-07.md`・`harness-placement-2026-11-07.md` | `research/done/` | 調査が決めさせたこと (`run_code` の隔離は gVisor・ハーネスの置き場はチャットのリポジトリ) は、K1・K2・I1・D1 が ✅ で全部入った |
 | 方針 `security-leftovers-fixes-2026-10-30.md` (RAG-System の文書の写し) | `plan/done/` | 進捗表の 39・42a〜d・45a〜c・46a〜e・47a〜f が全部 ✅ (47a は「行わない」)。RAG-System の側も同じ日に `done/` へ (写しとずれないため)。`imported-from-origin.txt` の道を合わせた。元の調査 `security-leftovers-remaining-2026-10-31.md` は見送った項目の一覧なので RAG-System で open のまま |
-| 方針 `chat-product-split-2026-11-07.md` (**分けた**) | 済んだ分を元の名前のまま `plan/done/`、V1 を [chat-product-split-remaining-2026-11-15.md](../plan/open/chat-product-split-remaining-2026-11-15.md) へ | V1 を除く全部が ✅ (G8 は行わない)。V2 はこの段で済んだ。**G10・G11 の行は、残っていた部分 (RAG-System の S3・`ai-contract` からの削除 A1・Python の SDK の補助 G7) が済んでいることを確かめて ✅ を付けた** (根拠は行に書いた)。V1 は利用者の指示 (2026-11-15) で自動では実行しない |
-| 方針 `ai-router-rag-remnants-2026-11-07.md` (**分けた**) | 済んだ分 (RN1〜RN12) を元の名前のまま `plan/done/`、RN13 を [ai-router-rag-remnants-remaining-2026-11-15.md](../plan/open/ai-router-rag-remnants-remaining-2026-11-15.md) へ | RN1〜RN12 が ✅。RN13 は状態の欄が空 (未着手) |
+| 方針 `chat-product-split-2026-11-07.md` (**分けた**) | 済んだ分を元の名前のまま `plan/done/`、V1 を [chat-product-split-remaining-2026-11-15.md](../plan/done/chat-product-split-remaining-2026-11-15.md) へ | V1 を除く全部が ✅ (G8 は行わない)。V2 はこの段で済んだ。**G10・G11 の行は、残っていた部分 (RAG-System の S3・`ai-contract` からの削除 A1・Python の SDK の補助 G7) が済んでいることを確かめて ✅ を付けた** (根拠は行に書いた)。V1 は利用者の指示 (2026-11-15) で自動では実行しない |
+| 方針 `ai-router-rag-remnants-2026-11-07.md` (**分けた**) | 済んだ分 (RN1〜RN12) を元の名前のまま `plan/done/`、RN13 を [ai-router-rag-remnants-remaining-2026-11-15.md](../plan/done/ai-router-rag-remnants-remaining-2026-11-15.md) へ | RN1〜RN12 が ✅。RN13 は状態の欄が空 (未着手) |
 
 ## 判断に迷って移さなかったもの
 

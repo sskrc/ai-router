@@ -18,21 +18,21 @@ AI エージェントとの作業記録。運用規約はリポジトリ直下�
 - 写しの中のリンクは、元のリポジトリにあって、ここには無いものを指すことがある。`scripts/check-doc-links.py` は写しを読まない。
 - 分けた経緯: [repo-split-2026-11-02.md](prs/repo-split-2026-11-02.md)。
 
-## いま `open/` にあるもの (2026-11-15)
+## いま `open/` にあるもの (2026-11-24)
 
-テーマごとの plan。番号の常設表は置かない。利用者の許可・指示が要るものは各文書の「利用者にしかできないこと」「決め」に書いてある。
+**無い。** 2026-11-24 に、残っていた方針 9 つと調査 3 つを全部 `done/` へ移した (利用者の指示: 今の状態を正とし、要らないもの・前の決めに反するものは閉じてよい)。各文書の冒頭に、済んだこと・行わないと決めたことと理由を書いた。項目ごとの今の事実と、記録と食い違っていたことは [research/done/open-docs-review-2026-11-24.md](research/done/open-docs-review-2026-11-24.md)、閉じた記録は [prs/open-docs-close-out-2026-11-24.md](prs/open-docs-close-out-2026-11-24.md)。
 
-| 文書 | 何が残っているか |
+| 文書 (いまは `done/`) | 閉じ方 |
 | --- | --- |
-| [plan/open/chat-product-split-remaining-2026-11-15.md](plan/open/chat-product-split-remaining-2026-11-15.md) | チャットを分ける方針の残り。V1 (両方のプロダクトの安全の最終再点検。A3 の D-Bus の穴・RS5 の残り・パーサほか) だけ。**利用者の指示で自動では実行しない** (頼まれたら Opus で)。済んだ分は [plan/done/chat-product-split-2026-11-07.md](plan/done/chat-product-split-2026-11-07.md) |
-| [plan/open/ai-chat-split-prompts-2026-11-07.md](plan/open/ai-chat-split-prompts-2026-11-07.md) | 上の方針の段を子に渡すプロンプトの束。T-V1 が残っているので open |
-| [plan/done/ai-router-release-v0-6-0-2026-11-15.md](plan/done/ai-router-release-v0-6-0-2026-11-15.md) | v0.5.0 のあとの 43 コミットを Release にするか (RL1 は**利用者の許可**が要る)。呼び手への影響の見込みを書いた |
-| [plan/open/unit-start-stop-sigterm-2026-11-15.md](plan/open/unit-start-stop-sigterm-2026-11-15.md) | 起動の直後の停止の残り 2 件 (`ExecStartPre` の `nft` が殺される・最初の数 ms の止めが 90 秒かかる)。優先度は低い |
-| [plan/open/ai-router-remaining-2026-11-15.md](plan/open/ai-router-remaining-2026-11-15.md) | 実機で見られなかったこと (RM1〜RM10)・環境の事実 (dev の Ollama に `gemma4:e4b` が無い)・利用者にしかできないこと (管理トークン `dev-admin-20261115` の取り消し) |
-| [plan/open/ai-router-rag-remnants-remaining-2026-11-15.md](plan/open/ai-router-rag-remnants-remaining-2026-11-15.md) | RAG-System の名残の残り (RN13 の各項目の今の状態) と、残してある死んだコード・名前の候補 (RN14)。済んだ分は [plan/done/ai-router-rag-remnants-2026-11-07.md](plan/done/ai-router-rag-remnants-2026-11-07.md)。元の調査 [research/open/rag-system-remnants-2026-11-07.md](research/open/rag-system-remnants-2026-11-07.md) も、この残りが済むまで open |
-| [plan/open/installer-remaining-2026-11-07.md](plan/open/installer-remaining-2026-11-07.md) | インストーラの実機の確かめ (I-1〜I-4・I-6。本番の形・`apply-config`・arm64・RAG-System からの往復・管理画面)。どれも未 |
-| [plan/open/ai-router-security-fixes-remaining-2026-11-02.md](plan/open/ai-router-security-fixes-remaining-2026-11-02.md)・[research/open/ai-router-security-review-remaining-2026-11-02.md](research/open/ai-router-security-review-remaining-2026-11-02.md) | セキュリティの見直しの直しの残り。2026-11-15 に各行を今の事実で見直し、生きているのは関門-1 (`cargo audit`)・関門-2 (実機の Caddy)・関門-4 (V1)・絞り-1 (`read_header`)。チャット・MCP・RAG-System の設定の行は閉じた。RAG-System の同名の文書の写し |
-| [plan/open/yue2-music-backends-remaining-2026-11-15.md](plan/open/yue2-music-backends-remaining-2026-11-15.md)・[research/done/yue2-capabilities-2026-10-29.md](research/done/yue2-capabilities-2026-10-29.md) | 音楽生成の B0 (別 PC・利用者)・B11 (本物のエンジンでの確認)。調査はこの残りが済むまで open (RAG-System の文書の写し) |
+| [plan/done/admin-redesign-benchmark-multimodel-2026-11-16.md](plan/done/admin-redesign-benchmark-multimodel-2026-11-16.md) | D・M を閉じた (PR 4 本は 11-16 にマージ済み・ベンチマークは dev で実行済み。アンロードと思考の深さは未確認のまま) |
+| [plan/done/chat-product-split-remaining-2026-11-15.md](plan/done/chat-product-split-remaining-2026-11-15.md)・[plan/done/ai-chat-split-prompts-2026-11-07.md](plan/done/ai-chat-split-prompts-2026-11-07.md) | V1 (安全の最終再点検) は行わない。頼まれたら新しい方針を起こす。A3 の D-Bus の穴は直していない (冒頭の注) |
+| [plan/done/ai-router-security-fixes-remaining-2026-11-02.md](plan/done/ai-router-security-fixes-remaining-2026-11-02.md)・[research/done/ai-router-security-review-remaining-2026-11-02.md](research/done/ai-router-security-review-remaining-2026-11-02.md) | 関門-1 (依存の監査、[prs/deps-audit-2026-11-24.md](prs/deps-audit-2026-11-24.md))・関門-2 (Caddy の遮断) を ✅。関門-4・絞り-1 は行わない |
+| [plan/done/ai-router-rag-remnants-remaining-2026-11-15.md](plan/done/ai-router-rag-remnants-remaining-2026-11-15.md)・[research/done/rag-system-remnants-2026-11-07.md](research/done/rag-system-remnants-2026-11-07.md) | RN13 の残り・RN14 は行わない |
+| [plan/done/ai-router-remaining-2026-11-15.md](plan/done/ai-router-remaining-2026-11-15.md)・[plan/done/installer-remaining-2026-11-07.md](plan/done/installer-remaining-2026-11-07.md) | 実機でしか見られない確かめは、未確認のまま行わない |
+| [plan/done/unit-start-stop-sigterm-2026-11-15.md](plan/done/unit-start-stop-sigterm-2026-11-15.md) | SG1・SG2 は行わない |
+| [plan/done/yue2-music-backends-remaining-2026-11-15.md](plan/done/yue2-music-backends-remaining-2026-11-15.md)・[research/done/music-gen-oom-2026-11-19.md](research/done/music-gen-oom-2026-11-19.md) | B0 の単体の層は済。Turbo・B11 は行わない。音楽の OOM はエンジン側で、AI-Router の側では直さない |
+
+### 2026-11-15 の整理 (履歴)
 
 2026-11-15 の最終の整理 ([prs/final-sweep-2026-11-15.md](prs/final-sweep-2026-11-15.md)) で、上の写しのうち `ai-router-remaining-2026-11-02.md`・`yue2-music-backends-2026-10-29.md`・`ai-router-split-coupling-2026-11-02.md` を `done/` に移し、`ai-router-remaining-2026-11-15.md`・`ai-router-release-v0-6-0-2026-11-15.md`・`unit-start-stop-sigterm-2026-11-15.md`・`yue2-music-backends-remaining-2026-11-15.md` を新しく置いた。
 

@@ -1,5 +1,7 @@
 # ai-chat の分割と関連の方針: 実行するエージェントへのプロンプト (2026-11-07)
 
+> **2026-11-24: 閉じた。** 残っていた T-V1 は**行わない** (chat-product-split-remaining-2026-11-15.md の冒頭の注)。プロンプトの束は、頼まれたときに使えるよう、そのまま残す。
+
 > 2026-11-15: 束のうち、残っているのは T-V1 (V1: 安全の最終再点検。利用者の指示で自動では実行しない。進捗は [chat-product-split-remaining-2026-11-15.md](chat-product-split-remaining-2026-11-15.md))。ほかの束の段は全部 ✅ (T-V2 は 2026-11-15 に済んだ)。
 
 > 注 (2026-11-15): ui-kit (`sskrc/ui-kit`・`@sskrc/ui-kit`) は **2026-11-14 に解体した** ([ui-kit-dissolution-2026-11-14.md](../done/ui-kit-dissolution-2026-11-14.md))。ai-chat の chat-ui は自己完結し (`--chat-*` の色と自分のソースだけ)、AI-Router の管理画面・RAG-System も自分の部品を持つ。`sskrc/ui-kit` はアーカイブした (読み取り専用)。以下の ui-kit の記述は、書いた日の決めと事実で、直していない。
@@ -157,7 +159,7 @@ dev のコンテナ (`ai-router-dev`・`rag-system-dev`・新しく作る `ai-ch
 | T-S | S1・S2・S3 | chat-product-split | R | | opus | ★ |
 | T-S4 | S4 | chat-product-split | X | | sonnet | |
 | T-A | A1・A2・A3 | chat-product-split | A | | opus | ★・A1 はひとりで |
-| T-V1 | V1 | chat-product-split | 読むだけ | | opus | |
+| T-V1 | V1 | chat-product-split | 読むだけ | | opus | 行わない (2026-11-24) |
 | T-V2 | V2 | chat-product-split | A・C | | sonnet | |
 
 ### 最初に流せる組

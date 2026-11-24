@@ -1,6 +1,6 @@
 # バックエンドの API 仕様の文書 (docs/backends/)
 
-方針は [admin-redesign-benchmark-multimodel-2026-11-16.md](../plan/open/admin-redesign-benchmark-multimodel-2026-11-16.md) の J8 (各バックエンド種類が背後の API に求める仕様を、管理画面から読めるようにする) の、**表示の元になる Markdown を作る段**。2026-11-16。コードは変えていない。画面と `GET /admin/docs` は別の担当 (R3 の API・U4 の画面)。進捗表の ✅ は付けない (`/admin/docs` と画面が残っているので、親が付ける)。
+方針は [admin-redesign-benchmark-multimodel-2026-11-16.md](../plan/done/admin-redesign-benchmark-multimodel-2026-11-16.md) の J8 (各バックエンド種類が背後の API に求める仕様を、管理画面から読めるようにする) の、**表示の元になる Markdown を作る段**。2026-11-16。コードは変えていない。画面と `GET /admin/docs` は別の担当 (R3 の API・U4 の画面)。進捗表の ✅ は付けない (`/admin/docs` と画面が残っているので、親が付ける)。
 
 ## 書いたもの
 

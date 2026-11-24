@@ -1,5 +1,7 @@
 # ai-router に残る RAG-System の名残 (2026-11-07)
 
+> **2026-11-24: 閉じた。** この調査から出た直しは、済んだもの (RN1〜RN12・RN13 の一部) と、行わないと決めたもの (RN13 の残り・RN14) に分かれた。理由は ai-router-rag-remnants-remaining-2026-11-15.md の冒頭の注。
+
 > 注 (2026-11-15): ui-kit (`sskrc/ui-kit`・`@sskrc/ui-kit`) は **2026-11-14 に解体した** ([ui-kit-dissolution-2026-11-14.md](../../plan/done/ui-kit-dissolution-2026-11-14.md))。ai-chat の chat-ui は自己完結し (`--chat-*` の色と自分のソースだけ)、AI-Router の管理画面・RAG-System も自分の部品を持つ。`sskrc/ui-kit` はアーカイブした (読み取り専用)。以下の ui-kit の記述は、書いた日の決めと事実で、直していない。
 
 利用者の前提 (11-07): チャットは RAG-System 専用でなく、外のプロジェクトで使う。AI-Router も多くの呼び手が使う。RAG-System は、AI を使うシステムの 1 つに過ぎない。

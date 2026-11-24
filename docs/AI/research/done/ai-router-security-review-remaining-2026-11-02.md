@@ -1,6 +1,8 @@
 # AI-Router のセキュリティの見直し: 確かめられていない範囲 (2026-11-02)
 
-元の調査 (済んだ分): [ai-router-security-review-2026-11-01.md](../done/ai-router-security-review-2026-11-01.md)。残りの直し: [ai-router-security-fixes-remaining-2026-11-02.md](../../plan/open/ai-router-security-fixes-remaining-2026-11-02.md)。
+> **2026-11-24: 閉じた。** 残っていた実機の確かめのうち、Caddy の遮断は dev で 404 を見た。`cargo audit` の 14 件は版上げで 0 件にし、`pnpm audit` は moderate 1 件 (i18next) を残した (deps-audit-2026-11-24.md)。dev のコンテナは非特権 (`/proc/self/uid_map` が `0 1000000 1000000000`)。直しの側の文書 (ai-router-security-fixes-remaining-2026-11-02.md) も閉じた。
+
+元の調査 (済んだ分): [ai-router-security-review-2026-11-01.md](../done/ai-router-security-review-2026-11-01.md)。残りの直し: [ai-router-security-fixes-remaining-2026-11-02.md](../../plan/done/ai-router-security-fixes-remaining-2026-11-02.md)。
 
 > 2026-11-15: 1 つ目 (MCP の子の uid とネットワーク) は、MCP がチャットサーバー (ai-chat) へ移り、そちらの RS5 で直した (AI-Router には MCP が無い)。3 つ目 (RAG-System 本体の `ai_chat_http_allow_hosts`) は、その設定が RAG-System から無くなったので閉じた。**今の AI-Router に残る未確認は 2 つ目 (実機での確かめ) のうち、Caddy の遮断・`cargo audit`・`pnpm audit`・コンテナが非特権の LXD か**。
 

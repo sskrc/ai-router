@@ -1,6 +1,6 @@
 # クレート rag-core を ai-router-core に改めた (RN2、2026-11-07)
 
-方針は [ai-router-rag-remnants-2026-11-07.md](../plan/done/ai-router-rag-remnants-2026-11-07.md) の RN2。元の調査は [rag-system-remnants-2026-11-07.md](../research/open/rag-system-remnants-2026-11-07.md)。
+方針は [ai-router-rag-remnants-2026-11-07.md](../plan/done/ai-router-rag-remnants-2026-11-07.md) の RN2。元の調査は [rag-system-remnants-2026-11-07.md](../research/done/rag-system-remnants-2026-11-07.md)。
 
 ## 何を変えたか
 

@@ -1,6 +1,6 @@
 # 管理画面の作り直し・ベンチマーク・複数モデル・API 文書の全体のまとめ
 
-2026-11-16。方針は [admin-redesign-benchmark-multimodel-2026-11-16.md](../plan/open/admin-redesign-benchmark-multimodel-2026-11-16.md)。各段の記録:
+2026-11-16。方針は [admin-redesign-benchmark-multimodel-2026-11-16.md](../plan/done/admin-redesign-benchmark-multimodel-2026-11-16.md)。各段の記録:
 
 - R1 [admin-models-discover-unload-2026-11-16.md](admin-models-discover-unload-2026-11-16.md): モデル一覧の取得・アンロード・思考の欄
 - R2 [benchmarks-2026-11-16.md](benchmarks-2026-11-16.md): ベンチマーク

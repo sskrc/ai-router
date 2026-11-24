@@ -1,6 +1,6 @@
 # chat-ui の文から RAG-System の道具と概念を外し、「できること」を capabilities から組み立てる (段 G1、2026-11-08)
 
-方針は [chat-product-split-2026-11-07.md](../plan/done/chat-product-split-2026-11-07.md) の §7 の G1 と §9 の G1 (C6・G9 の注記が入っている)。元の調査は [rag-system-remnants-2026-11-07.md](../research/open/rag-system-remnants-2026-11-07.md) の §1 (チャットの側の名残)。先に済んだ段は [chat-product-split-c6-2026-11-08.md](chat-product-split-c6-2026-11-08.md) (`GET /v1/capabilities` の答えの形)・[chat-product-split-g9-2026-11-08.md](chat-product-split-g9-2026-11-08.md) (`ChatHost` の任意の口)・[chat-product-split-c3-2026-11-08.md](chat-product-split-c3-2026-11-08.md)・[chat-product-split-c4-2026-11-08.md](chat-product-split-c4-2026-11-08.md)。
+方針は [chat-product-split-2026-11-07.md](../plan/done/chat-product-split-2026-11-07.md) の §7 の G1 と §9 の G1 (C6・G9 の注記が入っている)。元の調査は [rag-system-remnants-2026-11-07.md](../research/done/rag-system-remnants-2026-11-07.md) の §1 (チャットの側の名残)。先に済んだ段は [chat-product-split-c6-2026-11-08.md](chat-product-split-c6-2026-11-08.md) (`GET /v1/capabilities` の答えの形)・[chat-product-split-g9-2026-11-08.md](chat-product-split-g9-2026-11-08.md) (`ChatHost` の任意の口)・[chat-product-split-c3-2026-11-08.md](chat-product-split-c3-2026-11-08.md)・[chat-product-split-c4-2026-11-08.md](chat-product-split-c4-2026-11-08.md)。
 
 変えたのは `chat/apps/chat-ui` だけ (文・文を使う部品・「できること」の画面・試験・例・README の `ChatHost` の表)。サーバー (Rust)・型の生成物・SDK・最小の例は変えていない (読むだけ)。
 

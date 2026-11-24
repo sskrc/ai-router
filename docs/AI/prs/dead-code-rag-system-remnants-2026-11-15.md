@@ -1,6 +1,6 @@
 # 呼ぶ所の無い RAG-System の名残を消す (2026-11-15)
 
-きっかけ: [dead-code-after-chat-split-2026-11-15.md](dead-code-after-chat-split-2026-11-15.md) の「見つけたが、この段の外」と、[ai-router-rag-remnants-remaining-2026-11-15.md](../plan/open/ai-router-rag-remnants-remaining-2026-11-15.md) の RN13 (①〜⑩)。AI-Router のコードに残る、RAG-System (ファイル・写真・索引・認証・Drive・FUSE・メディアジョブ) のための部品を、**本番の呼び手・設定の読み手が無いことを 1 つずつ `rg` で確かめて**消した。利用者の指示 (2026-11-15): 互換のコードは書かない・dev の DB は作り直してよい。
+きっかけ: [dead-code-after-chat-split-2026-11-15.md](dead-code-after-chat-split-2026-11-15.md) の「見つけたが、この段の外」と、[ai-router-rag-remnants-remaining-2026-11-15.md](../plan/done/ai-router-rag-remnants-remaining-2026-11-15.md) の RN13 (①〜⑩)。AI-Router のコードに残る、RAG-System (ファイル・写真・索引・認証・Drive・FUSE・メディアジョブ) のための部品を、**本番の呼び手・設定の読み手が無いことを 1 つずつ `rg` で確かめて**消した。利用者の指示 (2026-11-15): 互換のコードは書かない・dev の DB は作り直してよい。
 
 ## 消したもの (4 つのコミット)
 

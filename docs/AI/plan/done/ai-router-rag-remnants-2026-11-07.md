@@ -2,11 +2,11 @@
 
 > 注 (2026-11-15): ui-kit (`sskrc/ui-kit`・`@sskrc/ui-kit`) は **2026-11-14 に解体した** ([ui-kit-dissolution-2026-11-14.md](ui-kit-dissolution-2026-11-14.md))。ai-chat の chat-ui は自己完結し (`--chat-*` の色と自分のソースだけ)、AI-Router の管理画面・RAG-System も自分の部品を持つ。`sskrc/ui-kit` はアーカイブした (読み取り専用)。以下の ui-kit の記述は、書いた日の決めと事実で、直していない。
 
-> **2026-11-15: RN13 を除く全部の段 (RN1〜RN12) が ✅ になったので、この文書を done/ に移した。** RN13 (RN3 で残した持ち越し 12 項目) は [ai-router-rag-remnants-remaining-2026-11-15.md](../open/ai-router-rag-remnants-remaining-2026-11-15.md) に分けた。コードのコメントが指す設計は、ここに残る。
+> **2026-11-15: RN13 を除く全部の段 (RN1〜RN12) が ✅ になったので、この文書を done/ に移した。** RN13 (RN3 で残した持ち越し 12 項目) は [ai-router-rag-remnants-remaining-2026-11-15.md](../done/ai-router-rag-remnants-remaining-2026-11-15.md) に分けた。コードのコメントが指す設計は、ここに残る。
 
-元の調査: [rag-system-remnants-2026-11-07.md](../../research/open/rag-system-remnants-2026-11-07.md) の §2。
+元の調査: [rag-system-remnants-2026-11-07.md](../../research/done/rag-system-remnants-2026-11-07.md) の §2。
 チャットの側の名残は、チャットを分ける方針 [chat-product-split-2026-11-07.md](chat-product-split-2026-11-07.md) の段 G が持つ。
-実行するエージェントへのプロンプト (サブエージェントへの分け方を含む): [ai-chat-split-prompts-2026-11-07.md](../open/ai-chat-split-prompts-2026-11-07.md)。
+実行するエージェントへのプロンプト (サブエージェントへの分け方を含む): [ai-chat-split-prompts-2026-11-07.md](../done/ai-chat-split-prompts-2026-11-07.md)。
 
 ## 前提 (2026-11-07、利用者)
 
@@ -97,4 +97,4 @@ AI-Router のコード・設定・インストーラが、アプリの名前を�
 | RN10 | 文書: `README.md`・`docs/ai-router.md`・`setup.md`・`ai-features.md`・`ai-service-protocols.md` で、RAG-System を「つなぐアプリの例」にとどめる。`docs/AI_Chat.md` はチャットのリポジトリへ (チャットの方針の V2) | RN1〜RN9 | ✅ 2026-11-08。RAG-System を例に出すのは `connect-apps.md` の「つなぐアプリの例」・`README.md` の歴史の 1 文・`ai-features.md` の案内だけにした (`ai-router.md` の「RAG-System からつなぐ」は「アプリからつなぐ」に)。持ち越しの古い記述 (`@sskrc/chat-ui`・チャットの型・`rate_per_minute`・`X:` の行・楽譜の `warnings`・`llm-wire` と拡張の見出し・`apps/ui-kit`・`AI_CONTAINER_DATA_DIR` の 0700・`turns-frozen`) も直した。`check-doc-links.py` 0 broken・`check-code-doc-refs.py` OK・`scripts/tests` 24 件・`cargo test -p ai-router --lib -- guards` 6 件 (RN7 の番人を含む)・`rg` の残りはチャットに移るもの (`rag-code-sandbox`・`rag-mcp`・`@rag-system/ai-router-sdk`) だけ。`ai-features.md` の前半は呼ぶ側の説明の写しで、外すかは親が決める。記録は [ai-router-rag-remnants-rn10-2026-11-08.md](../../prs/ai-router-rag-remnants-rn10-2026-11-08.md) |
 | RN11 | dev: `ai-router-dev` を作り直して確かめる (名前が変わるので、上書きでなく作り直す)。RAG-System の dev から `/v1/capabilities`・埋め込み・窓が通ること | RN4〜RN6 | ✅ 2026-11-07。古いコンテナを消して HEAD (a92f9d6) の clean な clone から `--dev` で作り直し、全部の段が rc=0 (2 回目も通り、トークンは残る)。`AI_ROUTER_APP_TOKENS` で作ったトークンを `rag-system-dev` の `backend.env` に入れ直し、そこから `/v1/capabilities`・`/v1/embeddings` (1024 次元)・窓 (開く・更新・返す)・RAG-System の `/ai/status` と `/system/services` (ai-router が up) が通る。変換の仲介 (`ai-convert@`) は文字起こしで動いた。管理画面は 8700 の `/ui/` が 200。直したのは tmux の表示名 `rag async` と `docs/setup.md`。残り (RAG-System の `rag-dev.toml` の古いトークン・vite の警告) は [記録](../../prs/ai-router-rag-remnants-rn11-2026-11-07.md) |
 | RN12 | RAG-System: `ui-kit`・`ai-types` の import を `@sskrc` の scope に替え、資産の表を合わせる (チャットの方針の S2 と一緒に)。RAG-System の `rag-core` (`apps/backend-rs/core/src/http.rs` の `base_builder` と `drive_client`) にも、環境の proxy を読む穴がある (AI-Router の `bcd9fb2` と同じ。`.no_proxy()` を足す)。RN12 で直す。v0.3.0 の注記 (2026-11-09): 取り込む AI-Router の Release `v0.3.0` ができた (`ai-router-crates-v0.3.0.tar.gz`・`sskrc-ai-router-types-0.3.0.tgz`・`SHA256SUMS`。chat-ui・host-contract は入らない。取り方と v0.2.0 から壊れる点は [ai-router-release-v0.3.0-2026-11-09.md](../../prs/ai-router-release-v0.3.0-2026-11-09.md))。 | RN8・RN9 | ✅ 2026-11-13 (RAG-System `fd84169f`。`rag-core` の `base_builder` と `drive_client` に `.no_proxy()`・`@sskrc` の scope・資産の表。S2 と一緒に。記録は RAG-System の `docs/AI/prs/ai-assets-s2-rn12-2026-11-13.md`) |
-| RN13 | RN3 で残したものの持ち越し (12 項目 ①〜⑫。どれも AI-Router が読まないか、RAG-System の道だけが読む) | RN3 | 分けた (2026-11-15): [ai-router-rag-remnants-remaining-2026-11-15.md](../open/ai-router-rag-remnants-remaining-2026-11-15.md) が持つ。RN1〜RN12 は ✅ |
+| RN13 | RN3 で残したものの持ち越し (12 項目 ①〜⑫。どれも AI-Router が読まないか、RAG-System の道だけが読む) | RN3 | 分けた (2026-11-15): [ai-router-rag-remnants-remaining-2026-11-15.md](../done/ai-router-rag-remnants-remaining-2026-11-15.md) が持つ。RN1〜RN12 は ✅ |

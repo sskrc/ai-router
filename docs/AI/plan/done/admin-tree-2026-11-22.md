@@ -3,7 +3,7 @@
 利用者 (2026-11-22): 「UI が分かりづらい。謎に優しくした日本語をやめる。UI を単純にする。バックエンド > 種類 > モデル > モデルの設定 というツリー構造が一番わかりやすいので、それに準拠したデザインに」。
 「バックエンド」は何で分けるかを尋ね、**GPU グループ (行の `group`。gpu1・remote1・cloud など)** と答えを得た。
 
-前の方針: [admin-ui-usability-2026-11-20.md](admin-ui-usability-2026-11-20.md) (J4・J8) と [admin-redesign-benchmark-multimodel-2026-11-16.md](../open/admin-redesign-benchmark-multimodel-2026-11-16.md) (J7)。
+前の方針: [admin-ui-usability-2026-11-20.md](admin-ui-usability-2026-11-20.md) (J4・J8) と [admin-redesign-benchmark-multimodel-2026-11-16.md](../done/admin-redesign-benchmark-multimodel-2026-11-16.md) (J7)。
 
 修正内容: [admin-tree-2026-11-22.md](../../prs/admin-tree-2026-11-22.md)。この文書はそのうち次を覆す。
 

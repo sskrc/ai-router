@@ -1,6 +1,6 @@
 # 使われていない写しと、RAG-System の本体を指すコードを消した (RN3、2026-11-07)
 
-方針は [ai-router-rag-remnants-2026-11-07.md](../plan/done/ai-router-rag-remnants-2026-11-07.md) の RN3・§3。元の調査は [rag-system-remnants-2026-11-07.md](../research/open/rag-system-remnants-2026-11-07.md) の §2。RAG-System のリポジトリにある同じ部品の写しは触っていない。
+方針は [ai-router-rag-remnants-2026-11-07.md](../plan/done/ai-router-rag-remnants-2026-11-07.md) の RN3・§3。元の調査は [rag-system-remnants-2026-11-07.md](../research/done/rag-system-remnants-2026-11-07.md) の §2。RAG-System のリポジトリにある同じ部品の写しは触っていない。
 
 ## 何を消したか
 

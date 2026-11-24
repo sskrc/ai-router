@@ -42,4 +42,4 @@ AI-Router のセットアップが、短い範囲のトークン `rag-system` �
 
 ## 残り
 
-[installer-remaining-2026-11-07.md](../plan/open/installer-remaining-2026-11-07.md): 本番の形 (`--dev` なし) の実機・arm64・RAG-System 側の切り替えのあとの往復・Docker の無い `run_code`。
+[installer-remaining-2026-11-07.md](../plan/done/installer-remaining-2026-11-07.md): 本番の形 (`--dev` なし) の実機・arm64・RAG-System 側の切り替えのあとの往復・Docker の無い `run_code`。

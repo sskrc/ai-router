@@ -6,14 +6,13 @@
 
 ## 0. 状態の見方
 
-この文書の表は、次の 2 つに分けています。
+この文書の API は、全部実装済みです。
 
 | 印 | 意味 |
 | --- | --- |
 | **実装済み** | `apps/backend-rs/router/src/admin.rs`・`window_api.rs` にある。今のサーバーが答える |
-| **計画 (R1 で入る。R2 の `/admin/benchmarks`・R3 の `/admin/docs` は実装済み)** | `docs/AI/plan/open/admin-redesign-benchmark-multimodel-2026-11-16.md` の「取り決め」の形。**実装は段 R1 で入る (R2・R3 は済み)。段が済むまでは、動いているサーバーに無いことがある (無ければ `404 not_found`)** |
 
-計画の側は、形を先に固定したもので、各段の実装と検証が済んだときにこの文書の印を外します (形が変わるなら、方針の文書と一緒に直します)。R1 の実装は作業の途中で、確定する誤りの code と文言は R1 の記録 (`admin-models-discover-unload-2026-11-16.md`) に出ます。
+§6 の管理 API (R1・R2・R3) は、2026-11-16 に計画として形を先に固定し、全部実装済みです。経緯は方針の文書 `admin-redesign-benchmark-multimodel-2026-11-16.md` と、R1 の記録 `admin-models-discover-unload-2026-11-16.md` にあります。
 
 ## 1. 共通
 
@@ -112,17 +111,17 @@ GET /admin/gpus
 
 - GPU グループごと。`name` は設定 `[groups.<id>] label` (無ければ `id`)。`vram_total` は量が分かっているときだけ、`vram_used` は載っているモデルの全部が大きさを言っているときの合計です (分からない値は `null` で、`0` にしません)。`loaded` はアービターの表のモデルで、`since` は表に載った時刻です。
 
-## 6. 計画: これから足す管理 API (R1・R2・R3。R2・R3 は実装済み)
+## 6. モデル一覧の取得・アンロード・ベンチマーク・文書 (R1・R2・R3。実装済み)
 
-**この節は計画です (§6.3 の R2 と §6.4 の R3 は実装済み)。実装は段 R1 で入ります。** すべて管理トークン (`/admin/*`)。エラーは §1 と同じ形です。方針の文書は `docs/AI/plan/open/admin-redesign-benchmark-multimodel-2026-11-16.md` (判断 J1〜J9・取り決め・段)。
+この節の API は全部実装済みです。すべて管理トークン (`/admin/*`) で使います。エラーは §1 と同じ形です。方針の文書は `admin-redesign-benchmark-multimodel-2026-11-16.md` (判断 J1〜J9・取り決め・段) です。
 
 | 段 | 入るもの |
 | --- | --- |
-| R1 | `POST /admin/models/discover`・`POST /admin/endpoints/unload`、`openai` 行の思考の欄・router mode のモデルごとの `/props` |
+| R1 | `POST /admin/models/discover`・`POST /admin/endpoints/unload`、`openai` 行の思考の欄・router mode のモデルごとの `/props`。**実装済み** (§6.1・§6.2) |
 | R2 | `POST`・`GET`・`DELETE /admin/benchmarks` (ベンチマークの実行・結果・取り消し)。**実装済み** (§6.3) |
 | R3 | `GET /admin/docs` (この文書たちを画面へ渡す)。**実装済み** (§6.4) |
 
-### 6.1 `POST /admin/models/discover` (R1)
+### 6.1 `POST /admin/models/discover` (R1。実装済み)
 
 サーバー (種類 + URL + 鍵) に、持っているモデルの一覧を尋ねます。管理画面が「サーバーを 1 つ登録し、モデルにチェックを入れて行を作る」ために使います (「1 行 = 1 モデル」の内部表現は変えません)。
 
@@ -137,9 +136,9 @@ POST /admin/models/discover
 - 尋ねる先は、OpenAI 互換の `GET /models`・Anthropic と Strata の `GET /v1/models` (ページ送り)・Ollama の `GET /api/tags`。
 - `router_mode` は、llama-server の router mode かの判定 (`/props` の `role: "router"`)。分からなければ `null`。
 - `context_length`・`images` は、一覧がそのモデルについて言う窓と画像 (`meta.n_ctx`・vLLM の `max_model_len`・Anthropic の `max_input_tokens`・router mode の起動引数、`architecture.input_modalities`・Anthropic の `capabilities.image_input`)。言わなければ欄ごと出ません。管理画面はモデルを選ぶときにこれを並べ、表には書きません (空の欄はサーバーの値になる)。一覧のほかには何も尋ねません (Ollama の `/api/show`・モデルごとの `/props` は、保存のあとの巡回が読む)。
-- 誤り (R1 の作業中の実装が返すもの。確定は R1 の記録): `400 invalid_service` (種類が `openai`・`anthropic`・`strata`・`ollama` でない)・`400 invalid_url` (`error.detail` に理由。`http`・`https` 以外・ユーザー名とパスワード・`?` と `#`・リンクローカルのアドレスは断る)・`404 not_found` (`row_id` の行が無い)・`502 discover_unreachable`・`discover_refused`・`discover_unreadable` (サーバーに届かない・断られた・答えが読めない。`detail` つき)・`504 discover_timeout` (全体で 30 秒)。鍵は答えにもログにも出ません。`api_key` が無く `row_id` があるとき、保存済みの鍵を使うのは、種類と URL がその行と同じときだけです。
+- 誤り: `400 invalid_service` (種類が `openai`・`anthropic`・`strata`・`ollama` でない)・`400 invalid_url` (`error.detail` に理由。`http`・`https` 以外・ユーザー名とパスワード・`?` と `#`・リンクローカルのアドレスは断る)・`404 not_found` (`row_id` の行が無い)・`502 discover_unreachable`・`discover_refused`・`discover_unreadable` (サーバーに届かない・断られた・答えが読めない。`detail` つき)・`504 discover_timeout` (全体で 30 秒)。鍵は答えにもログにも出ません。`api_key` が無く `row_id` があるとき、保存済みの鍵を使うのは、種類と URL がその行と同じときだけです。
 
-### 6.2 `POST /admin/endpoints/unload` (R1)
+### 6.2 `POST /admin/endpoints/unload` (R1。実装済み)
 
 行のモデルを GPU から下ろします (`router_mode` が真の `openai` 行・Ollama・`strata` 行・AI サービスなど、下ろし方を持つ行)。
 
@@ -148,7 +147,7 @@ POST /admin/endpoints/unload   {"row_id": "<行の id>"}
 → 200 {"released": true | false, "detail"?: "<補足>"}
 ```
 
-- `released: false` は失敗の HTTP 状態ではなく、理由を `detail` に日本語で言います (R1 の作業中の実装): 行がモデルを持つ LLM の行でない・Anthropic の行 (下ろす仕組みが無い)・`router_mode` が真でない `openai` 行・モデルを今使っている処理がある・サーバーが断った・まだ載っている、など。行の id が無ければ `404 not_found`。下ろし方は、Ollama は `keep_alive: 0`、`router_mode` が真の llama-server は `POST /models/unload`、`strata` 行は `POST /v1/unload` (処理中は `409` で、`released: false` と理由) で、GPU の順番待ちが別のモデルのために下ろすときと同じです。
+- `released: false` は失敗の HTTP 状態ではなく、理由を `detail` に日本語で言います: 行がモデルを持つ LLM の行でない・Anthropic の行 (下ろす仕組みが無い)・`router_mode` が真でない `openai` 行・モデルを今使っている処理がある・サーバーが断った・まだ載っている、など。行の id が無ければ `404 not_found`。下ろし方は、Ollama は `keep_alive: 0`、`router_mode` が真の llama-server は `POST /models/unload`、`strata` 行は `POST /v1/unload` (処理中は `409` で、`released: false` と理由) で、GPU の順番待ちが別のモデルのために下ろすときと同じです。
 
 ### 6.3 `POST /admin/benchmarks`・`GET /admin/benchmarks`・`DELETE /admin/benchmarks` (R2。実装済み)
 

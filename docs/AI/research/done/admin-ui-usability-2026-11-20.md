@@ -1,7 +1,7 @@
 # 管理 UI の使いづらさ: 画面・操作・欠けている情報の調査 (2026-11-20)
 
 利用者の言葉は「AI-Router の管理 UI がとても使いづらい」。この文書は事実だけを書く。直し方は書かない。
-11-16 の作り直し ([admin-redesign-benchmark-multimodel-2026-11-16.md](../../plan/open/admin-redesign-benchmark-multimodel-2026-11-16.md)・prs の admin-redesign-u1〜u4) のあとの状態と、`apps/ai-router-admin-beta` ([beta-ui-2026-11-17.md](../../prs/beta-ui-2026-11-17.md)) を対象にした。
+11-16 の作り直し ([admin-redesign-benchmark-multimodel-2026-11-16.md](../../plan/done/admin-redesign-benchmark-multimodel-2026-11-16.md)・prs の admin-redesign-u1〜u4) のあとの状態と、`apps/ai-router-admin-beta` ([beta-ui-2026-11-17.md](../../prs/beta-ui-2026-11-17.md)) を対象にした。
 
 ## 調べ方
 

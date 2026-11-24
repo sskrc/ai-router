@@ -123,7 +123,7 @@ AI-Router の RS-9 の直し ([ai-router-security-fixes-2026-11-01.md](ai-router
 | 鍵の入れ替えが無い | `ai_chat token rotate-session-key` (世代と鍵と行を 1 つのトランザクションで)。猶予なし |
 | 回数と同時数をアプリの全利用者で分け合う | 同時数は `concurrency_per_user` で利用者ごとに縛る。1 分の数は足していない (上の「数え方」。V1 に送る)。短いトークンの数は行で正確に数える (起動し直しても数え直さない) |
 
-調査の残り [ai-router-security-review-remaining-2026-11-02.md](../research/open/ai-router-security-review-remaining-2026-11-02.md) には RS-9 の行は無い (AI-Router の方は ✅ にしてあった)。
+調査の残り [ai-router-security-review-remaining-2026-11-02.md](../research/done/ai-router-security-review-remaining-2026-11-02.md) には RS-9 の行は無い (AI-Router の方は ✅ にしてあった)。
 
 ## SDK (`chat/apps/chat-sdk-ts`)
 

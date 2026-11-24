@@ -1,6 +1,6 @@
 # `GET /admin/docs`: 文書を AI-Router のバイナリに埋め込んで返す (2026-11-16)
 
-方針 [admin-redesign-benchmark-multimodel-2026-11-16.md](../plan/open/admin-redesign-benchmark-multimodel-2026-11-16.md) の判断 J8・段 R3 の API。文書の元は [api-docs-2026-11-16.md](api-docs-2026-11-16.md) と [backend-specs-docs-2026-11-16.md](backend-specs-docs-2026-11-16.md)。画面 (U4) は別の担当。
+方針 [admin-redesign-benchmark-multimodel-2026-11-16.md](../plan/done/admin-redesign-benchmark-multimodel-2026-11-16.md) の判断 J8・段 R3 の API。文書の元は [api-docs-2026-11-16.md](api-docs-2026-11-16.md) と [backend-specs-docs-2026-11-16.md](backend-specs-docs-2026-11-16.md)。画面 (U4) は別の担当。
 
 ## 変えたもの
 

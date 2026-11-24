@@ -1,5 +1,5 @@
 //! `GET /v1/dialogue`: a full-duplex speech-to-speech dialogue (the kind `dialogue`, the row's
-//! engine is `haru-server`; dialogue-haru-2026-11-21.md, docs/backends/dialogue.md). A
+//! engine is `haru-server`; dialogue-haru-2026-11-21.md, docs/backends/haru-server.md). A
 //! WebSocket the router relays, message for message, to the engine.
 //!
 //! **The messages.** Audio is a *binary* message: exactly one frame, PCM16 little-endian, mono,

@@ -1,6 +1,6 @@
 # 管理画面の作り直し U3: ベンチマークの画面・ダッシュボードの要約 (2026-11-16)
 
-方針は [admin-redesign-benchmark-multimodel-2026-11-16.md](../plan/open/admin-redesign-benchmark-multimodel-2026-11-16.md) の J4〜J6。API の形は [benchmarks-2026-11-16.md](benchmarks-2026-11-16.md) と `docs/api/admin-api.md` の 6.3。骨格・用語・種類の分類は [admin-redesign-u1-2026-11-16.md](admin-redesign-u1-2026-11-16.md)。対象は `apps/ai-router-admin/` だけ (`backend-rs/`・`src/screens/endpoints/`・`src/kinds/` は触っていない)。
+方針は [admin-redesign-benchmark-multimodel-2026-11-16.md](../plan/done/admin-redesign-benchmark-multimodel-2026-11-16.md) の J4〜J6。API の形は [benchmarks-2026-11-16.md](benchmarks-2026-11-16.md) と `docs/api/admin-api.md` の 6.3。骨格・用語・種類の分類は [admin-redesign-u1-2026-11-16.md](admin-redesign-u1-2026-11-16.md)。対象は `apps/ai-router-admin/` だけ (`backend-rs/`・`src/screens/endpoints/`・`src/kinds/` は触っていない)。
 
 利用者が求めたこと: 「どのモデルが速いか・遅いか・測れていないかが一目でわかる」。
 

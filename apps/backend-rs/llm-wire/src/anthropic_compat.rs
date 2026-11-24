@@ -182,7 +182,7 @@ pub fn apply_thinking(body: &mut Value, mode: ThinkingMode, wire: Option<Thinkin
     }
 }
 
-/// What Strata is told of thinking (its `docs/DETAILS.md`, "思考レベル"): the levels are
+/// What Strata is told of thinking (Strata's own DETAILS.md, "思考レベル"; not a document of this repository): the levels are
 /// `none`, `low`, `medium`, `high`, and a request says one as `output_config.effort`
 /// (`low`/`medium`/`high`; none sent, the model's own `high`), `thinking: disabled` for none, or
 /// `thinking: {enabled, budget_tokens}`, which Strata reads as low under 2K, medium

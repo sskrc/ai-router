@@ -1,6 +1,6 @@
 # 管理画面の作り直し U4: 文書の画面・コピーボタン (2026-11-16)
 
-方針は [admin-redesign-benchmark-multimodel-2026-11-16.md](../plan/open/admin-redesign-benchmark-multimodel-2026-11-16.md) の判断 J8・J9。骨格は [admin-redesign-u1-2026-11-16.md](admin-redesign-u1-2026-11-16.md)、`GET /admin/docs` の答えの形と `links` の規則は [admin-docs-route-2026-11-16.md](admin-docs-route-2026-11-16.md)。対象は `apps/ai-router-admin/` だけ (Rust・`src/screens/endpoints/`・`src/screens/benchmark*` には触れていない)。API は足していない (R3 が足した `AdminApi.docs()`・`DocPage`・`DocsAnswer` を使う)。
+方針は [admin-redesign-benchmark-multimodel-2026-11-16.md](../plan/done/admin-redesign-benchmark-multimodel-2026-11-16.md) の判断 J8・J9。骨格は [admin-redesign-u1-2026-11-16.md](admin-redesign-u1-2026-11-16.md)、`GET /admin/docs` の答えの形と `links` の規則は [admin-docs-route-2026-11-16.md](admin-docs-route-2026-11-16.md)。対象は `apps/ai-router-admin/` だけ (Rust・`src/screens/endpoints/`・`src/screens/benchmark*` には触れていない)。API は足していない (R3 が足した `AdminApi.docs()`・`DocPage`・`DocsAnswer` を使う)。
 
 要望 (原文の要旨): 「AI-Router 自身がどのような API やサービスを提供するのかをドキュメントし、管理 Web サイトからも見られるように。各バックエンドが背後の API に求める仕様も、管理サイトから見られるように、コピペボタンも付ける。AI エージェントが読んでもわかるように」。
 
