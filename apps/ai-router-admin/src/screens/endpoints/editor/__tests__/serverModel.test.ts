@@ -325,7 +325,7 @@ describe('whether a row can be tried', () => {
     });
 
     it('words the trial\'s own codes, and the rest as a discovery does', () => {
-        expect(checkErrorKey(new AdminApiError(502, 'check_failed'))).toBe('rowEditor.check.errors.check_failed');
+        expect(checkErrorKey(new AdminApiError(502, 'check_failed'))).toBe('rowEditor.auto.errors.check_failed');
         expect(checkErrorKey(new AdminApiError(0, 'unreachable'))).toBe('admin.servers.discover.errors.router_unreachable');
     });
 });

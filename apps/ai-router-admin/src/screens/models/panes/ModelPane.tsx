@@ -1,8 +1,9 @@
-import { useCallback, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { PowerOff, Trash2 } from 'lucide-react'
+import { AdminApiError } from '../../../api/client'
 import type { AdminApi } from '../../../api/client'
-import type { ActivityEntry, Checked, ModelCheckPart, RowStatus } from '../../../api/types'
+import type { ActivityEntry, Checked, RowStatus } from '../../../api/types'
 import { KindMark } from '../../../kinds/KindMark'
 import { spanText } from '../../../utils/format'
 import { ModelFields, ThinkingFields } from '../../endpoints/editor/LlmFields'
@@ -13,8 +14,10 @@ import { hostOf } from '../../endpoints/editor/endpointRows'
 import { SERVICE_KINDS, hasField, kindOf } from '../../endpoints/editor/kinds'
 import type { BackendRow } from '../../endpoints/editor/kinds'
 import { modelName } from '../../endpoints/editor/serverModel'
-import { useAsk } from '../../endpoints/editor/useDiscover'
-import type { CheckPress } from '../../endpoints/editor/LlmFields'
+import { autoParts, autoPatch, autoStatus, autoTargets } from '../../endpoints/editor/autoSettings'
+import type { AutoField } from '../../endpoints/editor/autoSettings'
+import AutoPanel from './AutoPanel'
+import type { AutoFailure, AutoRunning } from './AutoPanel'
 import ApiNameField from './ApiNameField'
 import { OffBadge, OffButton } from './OffSwitch'
 import type { OffProps } from './OffSwitch'
@@ -23,10 +26,11 @@ import styles from './Pane.module.css'
 
 /**
  * One model of a chat server (the third level of the models tree, admin-tree-2026-11-22.md): its state, unload,
- * its latest failure and its own fields (id, name, context, temperature, thinking, parallel). A field left empty
- * shows what was found when the model was tried (model-checks-2026-11-25.md), else what the server said of it in
- * the last round (model-facts-from-backend-2026-11-22.md). What the server shares (address, key, GPU group, router
- * mode) is on the server's pane.
+ * its latest failure, its one "auto" press (model-checks-2026-11-25.md: the model is tried part by part and the
+ * fields its trials decide are set from what was found) and its own fields (id, name, context, temperature,
+ * thinking, parallel). A field left empty shows what the fetch found, else what the server said of it in the last
+ * round (model-facts-from-backend-2026-11-22.md). What the server shares (address, key, GPU group, router mode) is
+ * on the server's pane.
  */
 const ModelPane: React.FC<{
   row: BackendRow
@@ -48,25 +52,52 @@ const ModelPane: React.FC<{
   onUnload: () => void
   onRemove: () => void
   onSelectServer: () => void
-  /** The way to ask the server of the model now; without it, no press is drawn. */
+  /** The way to try the model; without it, no "auto" press is drawn. */
   api?: AdminApi
   /** The row is saved as drawn (`canCheckRow`): the router can try it. */
   checkReady?: boolean
-}> = ({ row, status, disabled, unloadWay, unloadReady, failure, failuresKnown, now, onPatch, rename, off, onUnload, onRemove, onSelectServer, api, checkReady = false }) => {
+  /**
+   * Write what the fetch found to the row (`patch`) and empty `drop`: the table as it is when the trials end, not
+   * as it was when the press began (they take minutes).
+   */
+  onAutoSet?: (patch: Partial<BackendRow>, drop: AutoField[]) => void
+}> = ({ row, status, disabled, unloadWay, unloadReady, failure, failuresKnown, now, onPatch, rename, off, onUnload, onRemove, onSelectServer, api, checkReady = false, onAutoSet }) => {
   const { t } = useTranslation()
   const rowId = row.id
-  // What the latest trial kept: every part found so far, which stands over the table read before it, while
-  // another part is tried and when that one fails.
-  const [kept, setKept] = useState<Checked | null | undefined>(undefined)
-  const trial = useAsk(useCallback((part: ModelCheckPart) => {
-    if (!api || !rowId) return Promise.reject(new Error('no api'))
-    return api.checkModel(rowId, part).then((answer) => { setKept(answer.checked); return answer })
-  }, [api, rowId]))
-  const checked = kept ?? status?.checked
-  const check: CheckPress | undefined = api ? { ready: checkReady && rowId !== undefined, state: trial.state, run: trial.run } : undefined
   const kind = kindOf(SERVICE_KINDS, row.service)
+  // What the latest trial kept: every part found so far, which stands over the table read before it.
+  const [kept, setKept] = useState<Checked | null | undefined>(undefined)
+  const [running, setRunning] = useState<AutoRunning | null>(null)
+  const [failures, setFailures] = useState<AutoFailure[]>([])
+  const checked = kept ?? status?.checked
+  const busy = disabled || running !== null
+
+  /** Try each part in turn (the depths only for a model found to think, on a way that carries one), then set the fields. */
+  const runAuto = async () => {
+    if (!api || !rowId) return
+    const parts = autoParts(kind).filter((part) => !(part === 'context' && row.service === 'ollama'))
+    const failed: AutoFailure[] = []
+    let latest = checked
+    setFailures([])
+    for (const [index, part] of parts.entries()) {
+      if (part === 'effort' && (latest?.thinking?.support === 'none' || latest?.thinking?.wire === 'chat_template_kwargs')) continue
+      setRunning({ part, step: index + 1, total: parts.length })
+      try {
+        const answer = await api.checkModel(rowId, part)
+        latest = answer.checked
+        setKept(answer.checked)
+      } catch (caught) {
+        failed.push({ part, error: caught instanceof AdminApiError ? caught : new AdminApiError(0, 'unreachable') })
+      }
+    }
+    setRunning(null)
+    setFailures(failed)
+    const { patch, drop } = autoPatch(autoTargets(row, kind, latest))
+    onAutoSet?.(patch, drop)
+  }
+
   const name = modelName(row) || t('admin.servers.model.noName')
-  const props = { row, kind, disabled, idPrefix: `model-${row.id ?? 'new'}`, onPatch, server: status?.server, checked }
+  const props = { row, kind, disabled: busy, idPrefix: `model-${row.id ?? 'new'}`, onPatch, server: status?.server, checked }
   const showLoaded = status?.loaded !== undefined && status.loaded !== null && (Boolean(kind?.can_unload) || row.router_mode === true)
   const kindLabel = t(`admin.kinds.services.${row.service}.label`, row.service)
 
@@ -112,15 +143,20 @@ const ModelPane: React.FC<{
         {failure && <span className={styles.failed}>{t('admin.models.failureAt', { span: spanText((now - failure.at) / 1000), code: failure.error?.code ?? String(failure.status) })}</span>}
       </p>
 
+      {api && autoParts(kind).length > 0 && (
+        <AutoPanel status={autoStatus(row, kind, checked)} checked={checked} ready={checkReady && rowId !== undefined} disabled={disabled}
+          running={running} failures={failures} onRun={() => void runAuto()} />
+      )}
+
       {rename && row.id && <ApiNameField key={row.id} id={row.id} idPrefix={props.idPrefix} disabled={disabled} {...rename} />}
       {hasField(kind, 'model') && (
         <RowBlock title={t('rowEditor.blocks.model')}>
-          <ModelFields {...props} check={check} />
+          <ModelFields {...props} />
         </RowBlock>
       )}
       {hasField(kind, 'thinking') && (
         <RowBlock title={t('rowEditor.blocks.thinking')}>
-          <ThinkingFields {...props} check={check} />
+          <ThinkingFields {...props} />
         </RowBlock>
       )}
       {hasField(kind, 'max_parallel') && (

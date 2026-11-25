@@ -1,0 +1,124 @@
+/* The model's one "auto" press and what it found (model-checks-2026-11-25.md). */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-5);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-2);
+  background: var(--bar-sunken);
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-4);
+}
+
+/* Fetched, and the fields hold it: the press is green. */
+.fetched,
+.fetched:hover:not(:disabled) {
+  border-color: var(--success-border);
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.state,
+.stateGood,
+.stateChanged {
+  font-size: var(--text-2);
+  color: var(--text-secondary);
+}
+
+.stateGood {
+  color: var(--success);
+}
+
+.stateChanged {
+  color: var(--warning);
+}
+
+.hint {
+  margin: 0;
+  font-size: var(--text-1);
+  color: var(--text-muted);
+}
+
+.warn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-1);
+  color: var(--warning);
+}
+
+.detail {
+  font-size: var(--text-1);
+  overflow-wrap: anywhere;
+}
+
+.details {
+  font-size: var(--text-1);
+  color: var(--text-secondary);
+}
+
+.details summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+
+.line {
+  margin: var(--space-3) 0 var(--space-1);
+  color: var(--text-primary);
+}
+
+/* The ways and depths tried: each on one line, scrolled inside its own box where the pane is narrow. */
+.tableBox {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.table {
+  border-collapse: collapse;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.table th,
+.table td {
+  padding: var(--space-1) var(--space-4) var(--space-1) 0;
+  text-align: left;
+  font-weight: normal;
+}
+
+.table th {
+  color: var(--text-secondary);
+}
+
+.chosen td {
+  font-weight: 600;
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.spin {
+  animation: auto-spin 1s linear infinite;
+}
+
+@keyframes auto-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}

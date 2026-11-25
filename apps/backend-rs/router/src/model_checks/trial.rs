@@ -2,7 +2,7 @@
 //! an image; the window it runs in once loaded. The calls take the row's turn as the outside's calls take it (its
 //! slot, and its model on the GPU group), and a model the trial loaded is let go after, as the benchmark does.
 
-use super::{ContextCheck, EffortCheck, ImagesCheck, LevelTry, Reply, ThinkingCheck, WireTry};
+use super::{ContextCheck, EffortCheck, ImagesCheck, LevelTry, Reply, ThinkingCheck, WireTry, EFFORT_CAP};
 use crate::api::{ApiError, AppState};
 use crate::completion::NoPull;
 use ai_router_core::arbiter::gpu::LeaseClass;
@@ -170,10 +170,6 @@ async fn thinking(state: &AppState, row: &LlmRow) -> Result<ThinkingCheck, ApiEr
 /// depths' budgets (llama-server's `--reasoning-effort-budget`, a budget of tokens) where it is let.
 const EFFORT_PROMPT: &str = "How many integers n with 1 <= n <= 300 make n*n + n + 41 a prime number? Check each one. Reply with the number only.";
 
-/// How many pieces of thought a try of a depth counts before it stops: past the shallow budgets, short of a long
-/// wait on a slow GPU.
-const EFFORT_CAP: u64 = 1500;
-
 /// Where a try of a depth's reply goes: its thoughts counted, piece by piece, to the cap (thoughts written into
 /// the answer as `<think>` count until `</think>`).
 struct Counted {
@@ -309,7 +305,7 @@ pub fn found_json(found: &Found) -> Value {
         Found::Thinking(check) => json!({"part": "thinking", "support": check.support, "wire": check.wire, "in_content": check.in_content(), "tries": check.tries}),
         Found::Images(check) => json!({"part": "images", "supported": check.supported, "answer": check.answer}),
         Found::Context(check) => json!({"part": "context", "tokens": check.tokens}),
-        Found::Effort(check) => json!({"part": "effort", "wire": check.wire, "levels": check.levels, "tries": check.tries}),
+        Found::Effort(check) => json!({"part": "effort", "wire": check.wire, "levels": check.levels, "capped": check.capped(), "tries": check.tries}),
     }
 }
 

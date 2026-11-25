@@ -1110,10 +1110,10 @@
       "serverSays": "Server says: {{value}}",
       "reset": "Use the server value",
       "serverValue": "Server value ({{value}})",
-      "checked": "Tried",
-      "checkedValue": "Tried ({{value}})",
-      "checkedSays": "Tried: {{value}}",
-      "resetChecked": "Use the tried value"
+      "fetched": "Fetched",
+      "fetchedValue": "Fetched ({{value}})",
+      "fetchedSays": "Fetched: {{value}}",
+      "resetFetched": "Use the fetched value"
     },
     "images": {
       "auto": "Automatic",
@@ -1158,18 +1158,24 @@
       "allowedModels": "The ids of the models users may choose, separated by commas or spaces. Empty: only the server's default model.",
       "allowedModelsPlaceholder": "UVR-MDX-NET-Inst_HQ_3"
     },
-    "check": {
-      "button": "Try it",
-      "again": "Try again",
-      "cost": "Loads the model and calls it (seconds to minutes).",
+    "auto": {
+      "title": "Auto fetch",
+      "button": "Fetch automatically",
+      "fetched": "Fetched",
+      "fetchedAt": "Fetched {{when}}",
+      "changed": "Changed by hand (differs from what was fetched {{when}})",
+      "never": "Not fetched",
+      "running": "Checking {{part}} ({{step}}/{{total}})…",
+      "lead": "Loads the model and calls it to find its thinking, effort, image input and context length, and sets the fields below (seconds to minutes). Save to keep them.",
       "saveFirst": "Save first (AI-Router tries the saved row).",
-      "loading": "Calling the model…",
-      "at": "Tried {{when}}",
-      "never": "Not tried yet.",
+      "details": "Details",
+      "parts": {
+        "thinking": "Thinking",
+        "effort": "Effort",
+        "images": "Image input",
+        "context": "Context length"
+      },
       "thinking": {
-        "result": "Result: {{support}}",
-        "resultWire": "Result: {{support}} (sent as {{wire}})",
-        "inContent": "The thoughts come inside the answer as <think>. AI-Router does not split them out of the answer: have the server return them apart (llama-server: --reasoning-format).",
         "wire": "Sent as",
         "on": "On",
         "off": "Off",
@@ -1179,14 +1185,21 @@
           "in_content": "Thoughts in answer",
           "plain": "Did not think",
           "refused": "Refused"
-        }
+        },
+        "inContent": "The thoughts come inside the answer as <think>. AI-Router does not split them out of the answer: have the server return them apart (llama-server: --reasoning-format)."
+      },
+      "effort": {
+        "level": "Effort",
+        "taken": "Taken",
+        "amount": "Thought (about tokens, up to 1,500)",
+        "yes": "Taken",
+        "no": "Refused",
+        "noneLevels": "none",
+        "unchanged": "the effort does not change how much it thinks; none is offered",
+        "capped": "every effort thought to the cap (1,500), so no difference could be seen; none is offered"
       },
       "images": {
-        "read": "Result: read the image (answer: {{answer}})",
-        "unread": "Result: did not read the image (answer: {{answer}})"
-      },
-      "context": {
-        "result": "Result: {{tokens}} tokens (the server's value once loaded)"
+        "answer": "answer: {{answer}}"
       },
       "errors": {
         "check_failed": "Calling the model failed. See the message below.",
@@ -1198,16 +1211,6 @@
         "model_busy": "The GPU did not come free. Try again later.",
         "rows_busy": "Too many calls are using this model; its turn did not come.",
         "effort_needs_thinking": "Try Thinking first (the effort is tried once the model is known to think)."
-      },
-      "effort": {
-        "result": "Result: the effort changes how much it thinks (choosable: {{levels}})",
-        "unchanged": "Result: the effort does not change how much it thinks, so none is offered.",
-        "noneLevels": "none",
-        "level": "Effort",
-        "taken": "Taken",
-        "amount": "Thought (about tokens, up to 1,500)",
-        "yes": "Taken",
-        "no": "Refused"
       }
     }
   }

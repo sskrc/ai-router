@@ -142,10 +142,24 @@ pub struct EffortCheck {
     pub checked_at: i64,
 }
 
+/// How many pieces of thought a try of a depth counts before it stops: past the shallow budgets of an
+/// OpenAI-compatible server (`--reasoning-effort-budget`, minimal 256 and low 1024 on the dev routers), short of a
+/// long wait on a slow GPU. A server whose shallowest depth thinks past it (Strata's low is a budget under 2048)
+/// is not told apart by it (`EffortCheck::capped`).
+pub const EFFORT_CAP: u64 = 1500;
+
 impl EffortCheck {
     /// The shallowest depth taken must make the model think less than this share of the deepest's for the depths
     /// to count as changing anything: what one question's thoughts vary by alone stays above it.
     const CHANGES_BELOW: f64 = 0.6;
+
+    /// Whether every depth the server took thought up to [`EFFORT_CAP`]: then the tries cannot tell whether the
+    /// depth changes anything (its budgets may all lie past the cap), and none is offered for it, as for one that
+    /// does not change it.
+    pub fn capped(&self) -> bool {
+        let mut taken = self.tries.iter().filter(|one| one.taken).peekable();
+        taken.peek().is_some() && taken.all(|one| one.thinking >= EFFORT_CAP)
+    }
 
     /// What the tries say: the depths the server took, when the shallowest of them thought clearly less than the
     /// deepest; else none.
@@ -326,6 +340,7 @@ pub fn checked_json(checked: &Checked) -> serde_json::Value {
         "effort": checked.effort.as_ref().map(|check| serde_json::json!({
             "wire": check.wire,
             "levels": check.levels,
+            "capped": check.capped(),
             "tries": check.tries,
             "checked_at": check.checked_at,
         })),
@@ -372,6 +387,9 @@ mod tests {
         let ignored = EffortCheck::from_tries(Some(ReasoningEffort), vec![level(Minimal, true, 900), level(Low, true, 1100), level(High, true, 1000)], 1);
         assert!(ignored.levels.is_empty(), "about the same at every depth");
         assert!(EffortCheck::from_tries(None, vec![level(Low, true, 10)], 1).levels.is_empty(), "one depth changes nothing");
+        assert!(!ignored.capped() && !budgets.capped());
+        let capped = EffortCheck::from_tries(None, vec![level(Low, true, EFFORT_CAP + 1), level(High, true, EFFORT_CAP)], 1);
+        assert!(capped.capped() && capped.levels.is_empty(), "every depth thought to the cap: not told apart");
     }
 
     /// What was found is kept by the model, each part over its own, and fills only what a row leaves empty.

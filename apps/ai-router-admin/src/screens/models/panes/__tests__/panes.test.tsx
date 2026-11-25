@@ -4,14 +4,9 @@ import ServerPane from '../ServerPane';
 import ModelPane from '../ModelPane';
 import { parseModelIds } from '../../../endpoints/editor/modelIds';
 import type { BackendRow } from '../../../endpoints/editor/kinds';
-import { SERVICE_KINDS, kindOf } from '../../../endpoints/editor/kinds';
 import { serversOf } from '../../../endpoints/editor/serverModel';
-import { AdminApiError } from '../../../../api/client';
 import type { AdminApi } from '../../../../api/client';
 import type { Checked, RowStatus } from '../../../../api/types';
-import { ThinkingFields } from '../../../endpoints/editor/LlmFields';
-import type { CheckPress } from '../../../endpoints/editor/LlmFields';
-import { askKey } from '../../../endpoints/editor/useDiscover';
 
 // The per-kind field rules of the models tree's panes (admin-tree-2026-11-22.md), moved from the old server card.
 
@@ -234,48 +229,52 @@ describe('ModelPane', () => {
         ] },
     };
 
-    it('draws the trials, held back until the row is saved as drawn', () => {
+    it('draws one auto press, held back until the row is saved as drawn, and none without the API', () => {
         const api = {} as AdminApi;
-        expect(drawModel(row)).not.toContain('rowEditor.check.button');
+        expect(drawModel(row)).not.toContain('rowEditor.auto.button');
         const waiting = drawModel(row, { api });
-        expect(waiting.match(/rowEditor\.check\.button/g)).toHaveLength(4);
-        expect(waiting).toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*rowEditor\.check\.button/);
-        expect(waiting).toContain('rowEditor.check.saveFirst');
-        expect(waiting).toContain('rowEditor.check.never');
+        expect(waiting.match(/rowEditor\.auto\.button/g)).toHaveLength(1);
+        expect(waiting).toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*rowEditor\.auto\.button/);
+        expect(waiting).toContain('rowEditor.auto.saveFirst');
+        expect(waiting).toContain('rowEditor.auto.never');
         const ready = drawModel(row, { api, checkReady: true });
-        expect(ready).not.toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*rowEditor\.check\.button/);
-        expect(ready).toContain('rowEditor.check.cost');
+        expect(ready).not.toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*rowEditor\.auto\.button/);
+        expect(ready).toContain('rowEditor.auto.lead');
     });
 
-    it('shows what was found, each way of telling the model on and off, and reads it before the server', () => {
+    it('is green and fetched while the fields hold what was found, and changed once one is set by hand', () => {
+        const api = {} as AdminApi;
+        const fetched = status({ id: 'm', service: 'openai', checked });
+        // Written as found: fetched.
+        const written = drawModel({ ...row, thinking: 'toggle', thinking_wire: 'reasoning_effort', thinking_levels: ['minimal', 'low', 'high'], images: true, context_length: 16384 }, { api, checkReady: true, status: fetched });
+        expect(written).toContain('rowEditor.auto.fetchedAt');
+        expect(written).toMatch(/aria-pressed="true"[^>]*>(?:(?!<\/button>).)*rowEditor\.auto\.fetched/);
+        expect(written).toContain('rowEditor.source.fetched');
+        expect(written).not.toContain('rowEditor.source.admin');
+        // Left empty, the fields read what was found: fetched too.
+        expect(drawModel(row, { api, checkReady: true, status: fetched })).toContain('rowEditor.auto.fetchedAt');
+        // One field set by hand to another value: changed, and that field is the admin's.
+        const changed = drawModel({ ...row, images: false }, { api, checkReady: true, status: fetched });
+        expect(changed).toContain('rowEditor.auto.changed');
+        expect(changed).toContain('rowEditor.source.admin');
+        expect(changed).not.toMatch(/aria-pressed="true"/);
+        // The details are folded away, each way and each depth there.
+        expect(written).toContain('rowEditor.auto.details');
+        expect(written).toContain('rowEditor.auto.thinking.reply.refused');
+        expect(written).toContain('rowEditor.auto.effort.amount');
+        expect(written).not.toContain('rowEditor.auto.thinking.inContent');
+        const tags = status({ id: 'm', service: 'openai', checked: { ...checked, thinking: { ...checked.thinking!, in_content: true } } });
+        expect(drawModel(row, { api, status: tags })).toContain('rowEditor.auto.thinking.inContent');
+        const capped = status({ id: 'm', service: 'openai', checked: { ...checked, effort: { ...checked.effort!, levels: [], capped: true } } });
+        expect(drawModel(row, { api, status: capped })).toContain('rowEditor.auto.effort.capped');
+    });
+
+    it('fills the fields left empty with what was found, before what the server says', () => {
         const said = status({ id: 'm', service: 'openai', checked, server: { context_length: 8192, images: false, thinking: 'none', tools: null } });
-        const html = drawModel(row, { api: {} as AdminApi, checkReady: true, status: said });
-        expect(html).toContain('rowEditor.check.thinking.resultWire');
-        expect(html).toContain('rowEditor.check.thinking.reply.thought');
-        expect(html).toContain('rowEditor.check.thinking.reply.refused');
-        expect(html).toContain('rowEditor.check.images.read');
-        expect(html).toContain('rowEditor.check.context.result');
-        expect(html).toContain('rowEditor.check.effort.result');
+        const html = drawModel(row, { status: said });
+        expect(html).toContain('value="16384"');
         expect(html).toMatch(/<input type="checkbox" checked=""[^>]*\/><span>minimal<\/span>/);
         expect(html).not.toMatch(/<input type="checkbox" checked=""[^>]*\/><span>medium<\/span>/);
-        expect(html).toContain('rowEditor.check.again');
-        expect(html).toContain('rowEditor.source.checked');
-        expect(html).toContain('value="16384"');
-        expect(html).not.toContain('rowEditor.check.thinking.inContent');
-        const tags = status({ id: 'm', service: 'openai', checked: { ...checked, thinking: { ...checked.thinking!, in_content: true } } });
-        expect(drawModel(row, { api: {} as AdminApi, status: tags })).toContain('rowEditor.check.thinking.inContent');
-    });
-
-    it('says a trial is running, and why one failed', () => {
-        const kind = kindOf(SERVICE_KINDS, 'openai');
-        const draw = (state: CheckPress['state']) => renderToStaticMarkup(
-            <ThinkingFields row={row} kind={kind} disabled={false} idPrefix="t" onPatch={() => undefined} check={{ ready: true, state, run: () => undefined }} />,
-        );
-        expect(draw({ phase: 'loading', for: askKey('thinking') })).toContain('rowEditor.check.loading');
-        expect(draw({ phase: 'loading', for: askKey('images') })).not.toContain('rowEditor.check.loading');
-        const failed = draw({ phase: 'failed', for: askKey('thinking'), error: new AdminApiError(502, 'check_failed', 'HTTP 500 boom') });
-        expect(failed).toContain('rowEditor.check.errors.check_failed');
-        expect(failed).toContain('HTTP 500 boom');
     });
 
     // R1 added three ways of sending how deeply a model thinks; each is chosen from the model's own fields and explained there.

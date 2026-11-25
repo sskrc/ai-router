@@ -308,6 +308,16 @@ const ModelsScreen: React.FC = () => {
           onSelectServer={() => place.group && place.server && setSelection({ kind: 'server', group: place.group.name, server: place.server.server.key })}
           api={api}
           checkReady={canCheckRow(row, saved)}
+          onAutoSet={(patch, drop) => {
+            const id = row.id
+            setError(undefined)
+            setDraft((previous) => (previous ?? saved).map((one) => {
+              if (one.id !== id) return one
+              const merged: AiEndpoint = { ...one, ...patch }
+              for (const field of drop) delete merged[field]
+              return merged
+            }))
+          }}
         />
       )
     }

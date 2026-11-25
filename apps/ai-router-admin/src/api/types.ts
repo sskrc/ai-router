@@ -160,8 +160,8 @@ export interface Checked {
   thinking: { support: ThinkingSupport; wire: ThinkingWire | null; in_content: boolean; tries: WireTry[]; checked_at: number } | null
   images: { supported: boolean; answer: string; checked_at: number } | null
   context: { tokens: number; checked_at: number } | null
-  /** The depths that change how much the model thinks (`levels`; none: the depth changes nothing), each asked for. */
-  effort?: { wire: ThinkingWire | null; levels: ThinkingLevel[]; tries: { level: ThinkingLevel; taken: boolean; thinking: number; detail?: string }[]; checked_at: number } | null
+  /** The depths that change how much the model thinks (`levels`; none: the depth changes nothing, or `capped`: every depth thought to the trial's cap, so it could not tell), each asked for. */
+  effort?: { wire: ThinkingWire | null; levels: ThinkingLevel[]; capped?: boolean; tries: { level: ThinkingLevel; taken: boolean; thinking: number; detail?: string }[]; checked_at: number } | null
 }
 
 /** `POST /admin/models/check`'s answer: what this trial found, and all that is kept of the model. */

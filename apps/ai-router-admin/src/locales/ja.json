@@ -1110,10 +1110,10 @@
       "serverSays": "サーバーの値: {{value}}",
       "reset": "サーバーの値に戻す",
       "serverValue": "サーバーの値 ({{value}})",
-      "checked": "試した結果",
-      "checkedValue": "試した結果 ({{value}})",
-      "checkedSays": "試した結果: {{value}}",
-      "resetChecked": "試した結果に戻す"
+      "fetched": "自動取得",
+      "fetchedValue": "自動取得 ({{value}})",
+      "fetchedSays": "自動取得の値: {{value}}",
+      "resetFetched": "自動取得の値に戻す"
     },
     "images": {
       "auto": "自動",
@@ -1158,18 +1158,24 @@
       "allowedModels": "選択可能なモデル id をカンマか空白区切りで入力。空ならサーバーの既定モデルのみ。",
       "allowedModelsPlaceholder": "UVR-MDX-NET-Inst_HQ_3"
     },
-    "check": {
-      "button": "実際に試す",
-      "again": "もう一度試す",
-      "cost": "モデルを読み込んで呼び出します (数十秒〜数分)。",
-      "saveFirst": "保存してから試せます (AI-Router は保存した行で試します)。",
-      "loading": "モデルを呼び出して試しています…",
-      "at": "{{when}} に試しました",
-      "never": "まだ試していません。",
+    "auto": {
+      "title": "自動取得",
+      "button": "自動取得",
+      "fetched": "取得済み",
+      "fetchedAt": "{{when}} に取得済み",
+      "changed": "手で変更あり ({{when}} に取得した値から変わっています)",
+      "never": "未取得",
+      "running": "{{part}} を確かめています ({{step}}/{{total}})…",
+      "lead": "モデルを読み込んで実際に呼び、Thinking・Effort・画像入力・コンテキスト長を確かめて、下の欄に設定します (数十秒〜数分)。設定したあとは「保存」で表に書きます。",
+      "saveFirst": "保存してから取得できます (AI-Router は保存した行で試します)。",
+      "details": "結果の詳細",
+      "parts": {
+        "thinking": "Thinking",
+        "effort": "Effort",
+        "images": "画像入力",
+        "context": "コンテキスト長"
+      },
       "thinking": {
-        "result": "結果: {{support}}",
-        "resultWire": "結果: {{support}} (送り方 {{wire}})",
-        "inContent": "考えが本文に <think> で混じっています。AI-Router は本文の考えを分けないので、サーバー側で考えを分けて返す設定にしてください (llama-server なら --reasoning-format)。",
         "wire": "送り方",
         "on": "オン",
         "off": "オフ",
@@ -1179,14 +1185,21 @@
           "in_content": "本文に考え",
           "plain": "考えず",
           "refused": "断られた"
-        }
+        },
+        "inContent": "考えが本文に <think> で混じっています。AI-Router は本文の考えを分けないので、サーバー側で考えを分けて返す設定にしてください (llama-server なら --reasoning-format)。"
+      },
+      "effort": {
+        "level": "Effort",
+        "taken": "受け付け",
+        "amount": "考えた量 (およそトークン、1,500 まで)",
+        "yes": "受け付けた",
+        "no": "断られた",
+        "noneLevels": "なし",
+        "unchanged": "Effort を変えても考える量が変わらないので、選べるようにしません",
+        "capped": "どの Effort でも上限 (1,500) まで考え続けたので差が分からず、選べるようにしません"
       },
       "images": {
-        "read": "結果: 画像を読めました (答え: {{answer}})",
-        "unread": "結果: 画像を読めませんでした (答え: {{answer}})"
-      },
-      "context": {
-        "result": "結果: {{tokens}} トークン (読み込んだあとのサーバーの値)"
+        "answer": "答え: {{answer}}"
       },
       "errors": {
         "check_failed": "モデルの呼び出しに失敗しました。下のメッセージを確認してください。",
@@ -1198,16 +1211,6 @@
         "model_busy": "GPU が空かず、順番が来ませんでした。しばらくして試してください。",
         "rows_busy": "このモデルを使っている処理が多く、順番が来ませんでした。",
         "effort_needs_thinking": "先に Thinking を試してください (考えるモデルと分かってから Effort を試します)。"
-      },
-      "effort": {
-        "result": "結果: Effort で考える量が変わります (選べる: {{levels}})",
-        "unchanged": "結果: Effort を変えても考える量が変わらないので、選べるようにしません。",
-        "noneLevels": "なし",
-        "level": "Effort",
-        "taken": "受け付け",
-        "amount": "考えた量 (およそトークン、1,500 まで)",
-        "yes": "受け付けた",
-        "no": "断られた"
       }
     }
   }
