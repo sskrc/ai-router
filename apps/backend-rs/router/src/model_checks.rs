@@ -153,6 +153,11 @@ impl EffortCheck {
     /// to count as changing anything: what one question's thoughts vary by alone stays above it.
     const CHANGES_BELOW: f64 = 0.6;
 
+    /// When the deepest thought up to [`EFFORT_CAP`] (it would have thought longer), the shallowest stopping at
+    /// this share of the cap or less is a change too: Strata's low stopped at 1,039 under its budget while medium
+    /// and high ran to the cap, on the dev server (model-checks-2026-11-25.md).
+    const STOPPED_BELOW_CAP: f64 = 0.75;
+
     /// Whether every depth the server took thought up to [`EFFORT_CAP`]: then the tries cannot tell whether the
     /// depth changes anything (its budgets may all lie past the cap), and none is offered for it, as for one that
     /// does not change it.
@@ -166,7 +171,10 @@ impl EffortCheck {
     pub fn from_tries(wire: Option<ThinkingWire>, tries: Vec<LevelTry>, checked_at: i64) -> Self {
         let taken: Vec<&LevelTry> = tries.iter().filter(|one| one.taken).collect();
         let changes = match (taken.first(), taken.last()) {
-            (Some(shallow), Some(deep)) if taken.len() >= 2 => (shallow.thinking as f64) < Self::CHANGES_BELOW * deep.thinking as f64,
+            (Some(shallow), Some(deep)) if taken.len() >= 2 => {
+                (shallow.thinking as f64) < Self::CHANGES_BELOW * deep.thinking as f64
+                    || deep.thinking >= EFFORT_CAP && (shallow.thinking as f64) <= Self::STOPPED_BELOW_CAP * EFFORT_CAP as f64
+            }
             _ => false,
         };
         let levels = if changes { taken.iter().map(|one| one.level).collect() } else { Vec::new() };
@@ -388,6 +396,12 @@ mod tests {
         assert!(ignored.levels.is_empty(), "about the same at every depth");
         assert!(EffortCheck::from_tries(None, vec![level(Low, true, 10)], 1).levels.is_empty(), "one depth changes nothing");
         assert!(!ignored.capped() && !budgets.capped());
+        // The deepest ran to the cap and the shallowest stopped well short of it: a change (Strata on dev).
+        use ThinkingLevel::Medium;
+        let strata = EffortCheck::from_tries(None, vec![level(Low, true, 1039), level(Medium, true, 1501), level(High, true, 1502)], 1);
+        assert_eq!(strata.levels, [Low, Medium, High]);
+        let near = EffortCheck::from_tries(None, vec![level(Low, true, 1300), level(High, true, 1500)], 1);
+        assert!(near.levels.is_empty(), "short of the cap by what thoughts vary by alone: no change");
         let capped = EffortCheck::from_tries(None, vec![level(Low, true, EFFORT_CAP + 1), level(High, true, EFFORT_CAP)], 1);
         assert!(capped.capped() && capped.levels.is_empty(), "every depth thought to the cap: not told apart");
     }
