@@ -1157,12 +1157,12 @@
       "allowedModelsPlaceholder": "UVR-MDX-NET-Inst_HQ_3"
     },
     "fetch": {
-      "button": "Fetch from server",
+      "button": "Ask the server",
       "loading": "Asking the server (up to 30 seconds)…",
       "needServer": "Needs the server's URL and a model name.",
       "said": "The server says: {{value}}. Left on \"Auto\", this value is used.",
       "silent": "The server said nothing about thinking. Among OpenAI-compatible servers only llama-server says it (in router mode, only for a loaded model). Choose below by hand.",
-      "notListed": "The server's model list does not have this model. Check the model name."
+      "notListed": "This model was not found in the server's model list. Check the model name (a long list is cut short)."
     }
   }
 }

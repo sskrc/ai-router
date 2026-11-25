@@ -241,9 +241,10 @@ describe('ModelPane', () => {
         expect(draw({ phase: 'loading', for: '' })).toContain('rowEditor.fetch.loading');
         expect(draw({ phase: 'done', for: '', answer: answer({ thinking: 'toggle' }) })).toContain('rowEditor.fetch.said');
         expect(draw({ phase: 'done', for: '', answer: answer({}) })).toContain('rowEditor.fetch.silent');
-        const missing = draw({ phase: 'done', for: '', answer: answer({ listed: false }) });
-        expect(missing).toContain('rowEditor.fetch.notListed');
-        expect(missing).not.toContain('rowEditor.fetch.silent');
+        // Not in the list, the server's word is still shown: a plain llama-server says of its one model whatever its name.
+        const unlisted = draw({ phase: 'done', for: '', answer: answer({ listed: false, thinking: 'toggle' }) });
+        expect(unlisted).toContain('rowEditor.fetch.notListed');
+        expect(unlisted).toContain('rowEditor.fetch.said');
         const failed = draw({ phase: 'failed', for: '', error: new AdminApiError(502, 'discover_refused', 'HTTP 401 Unauthorized') });
         expect(failed).toContain('admin.servers.discover.errors.discover_refused');
         expect(failed).toContain('HTTP 401 Unauthorized');

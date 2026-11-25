@@ -63,8 +63,8 @@ const FetchLine: React.FC<{ fetch: FactsFetch; disabled: boolean }> = ({ fetch, 
                 <span className={styles.fetchNote} role="status"><LoaderCircle size={14} className={styles.spin} aria-hidden="true" /> {t('rowEditor.fetch.loading')}</span>
             )}
             {answer && !answer.listed && <span className={styles.fetchWarn} role="status">{t('rowEditor.fetch.notListed')}</span>}
-            {answer?.listed && answer.thinking === null && <span className={styles.fetchNote} role="status">{t('rowEditor.fetch.silent')}</span>}
-            {answer?.listed && answer.thinking !== null && (
+            {answer && answer.thinking === null && <span className={styles.fetchNote} role="status">{t('rowEditor.fetch.silent')}</span>}
+            {answer && answer.thinking !== null && (
                 <span className={styles.fetchNote} role="status">{t('rowEditor.fetch.said', { value: t(`rowEditor.thinking.${answer.thinking}`) })}</span>
             )}
             {state.phase === 'failed' && (

@@ -483,7 +483,10 @@ fn invalid_url(detail: &str) -> ApiError {
 /// router resolves nothing itself, and the clients follow no redirect and
 /// read no proxy (`Clients`), so what comes back is only what the server at
 /// that address answers to `GET /models`, `/props`, `/v1/models` or
-/// `/api/tags`, and only ids from that (admin-models-discover-unload-2026-11-16.md).
+/// `/api/tags`, and only ids and the window and images the list says
+/// (admin-models-discover-unload-2026-11-16.md); for a model's facts, also to
+/// `/props?model=`, `/v1/models/{model}` or `/api/show`, and only the window,
+/// images, thinking and tools read from that (model-thinking-fetch-2026-11-25.md).
 fn check_discover_url(url: &str) -> Result<(), ApiError> {
     let url = url.trim();
     if url.is_empty() || url.len() > 2048 {
@@ -667,7 +670,9 @@ struct FactsRequest {
 /// that is down or refuses the key is told from one that says nothing of the
 /// model (an OpenAI-compatible server other than a llama-server says nothing
 /// of thinking): those fail with a discovery's codes. `listed` is whether
-/// the list names the model.
+/// the list names the model; what the server says of a model it does not list
+/// is answered all the same (a plain llama-server's `/props` is its one
+/// model's, whatever the row calls it; a long list is cut).
 async fn model_facts(State(state): State<AppState>, body: Bytes) -> Result<Json<Value>, ApiError> {
     use llm_wire::llm::{LlmClient, LlmRow, ModelCatalog};
     let request: FactsRequest = read_body(&body)?;
@@ -1292,6 +1297,9 @@ mod tests {
 
         let (plain_template, _) = openai_server(&["m"], Some(props("{{ messages }}"))).await;
         assert_eq!(facts(&env, &admin, json!({"service": "openai", "url": plain_template, "model": "m"})).await.json()["thinking"], "none");
+        // A plain llama-server says of its one model whatever the row calls it: said, and not listed.
+        let unlisted = facts(&env, &admin, json!({"service": "openai", "url": switch, "model": "other"})).await.json();
+        assert_eq!((unlisted["thinking"].clone(), unlisted["listed"].clone()), (json!("toggle"), json!(false)));
 
         // A server with no `/props` (vLLM, a hosted API) answers its list and says nothing of thinking: not a failure.
         let (silent, _) = openai_server(&["m"], None).await;

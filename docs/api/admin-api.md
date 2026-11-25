@@ -157,7 +157,7 @@ POST /admin/models/discover
 
 ### 6.1.1 `POST /admin/models/facts` (実装済み)
 
-1 つのモデルについて、サーバーが**今**言うこと (窓・画像・思考・道具) を尋ねます。管理画面のモデルの「Thinking」の欄にある「サーバーから取得」が使います。巡回 (`GET /admin/endpoints` の `status[].server`) は保存した行を 1 分ごとに聞くだけなので、保存前の行・URL やモデルを変えた行には、まだ値がありません。その行を、押したときに聞くためのものです。記録は [model-thinking-fetch-2026-11-25.md](../AI/prs/model-thinking-fetch-2026-11-25.md)。
+1 つのモデルについて、サーバーが**今**言うこと (窓・画像・思考・道具) を尋ねます。管理画面のモデルの「Thinking」の欄にある「サーバーに問い合わせる」が使います。巡回 (`GET /admin/endpoints` の `status[].server`) は保存した行を 1 分ごとに聞くだけなので、保存前の行・URL やモデルを変えた行には、まだ値がありません。その行を、押したときに聞くためのものです。記録は [model-thinking-fetch-2026-11-25.md](../AI/prs/model-thinking-fetch-2026-11-25.md)。
 
 ```
 POST /admin/models/facts
@@ -169,7 +169,7 @@ POST /admin/models/facts
 - 鍵の決まりは §6.1 と同じです (`api_key`、なければ種類と URL が同じときだけ `row_id` の行の保存済みの鍵)。鍵は答えにもログにも出ません。
 - 尋ね方は巡回と同じで、モデルを pull も読み込みもしません (Ollama の `/api/show`・llama-server の `/props` (`autoload=false`)・Anthropic の `/v1/models/{model}`、それぞれの一覧)。巡回や呼び出しが使う 1 分の控えは使わず、毎回聞きます。
 - `thinking` が言えるのは、Ollama (`thinking` の能力)・llama-server (テンプレートが `enable_thinking` を取るか)・Anthropic と Strata (決まった値) です。**OpenAI 互換のうち llama-server 以外 (vLLM・公開の API など) は何も言わず `null`** です。llama.cpp のルーターモードでは、読み込まれていないモデルのテンプレートは読めないので `null` です。どのサーバーも、選べる深さ (Effort) は言いません。
-- 一覧も同時に尋ね、届かない・断られたサーバーを「何も言わない」サーバーと分けます。`listed` は一覧にそのモデルがあるか (Ollama のタグなしの名前は `:latest` と同じとみなす)。一覧にないモデルの値は全部 `null` です。
+- 一覧も同時に尋ね、届かない・断られたサーバーを「何も言わない」サーバーと分けます。`listed` は一覧にそのモデルがあるか (Ollama のタグなしの名前は `:latest` と同じとみなす)。一覧にないモデルでも、サーバーが言えばその値を返します (単体の llama-server の `/props` はモデル名を問わず自分の 1 つのモデルのこと、長い一覧は途中で切れる)。言わなければ `null` です (Ollama が持たないモデルなど)。
 - 誤り: `400 invalid_service`・`invalid_url`・`invalid_model` (モデル名が空)・`invalid_json`、`404 not_found` (`row_id` の行が無い)、`502 discover_unreachable`・`discover_refused`・`discover_unreadable` (一覧で分かった失敗。§6.1 と同じ)・`502 facts_failed` (一覧にはあるのに、そのモデルについて答えなかった。`detail` つき)、`504 discover_timeout` (全体で 30 秒)。
 
 ### 6.2 `POST /admin/endpoints/unload` (R1。実装済み)
