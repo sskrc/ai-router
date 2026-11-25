@@ -73,7 +73,7 @@ pub struct WireTry {
 pub struct ThinkingCheck {
     pub support: ThinkingSupport,
     /// The way that does it: for `toggle`, the first (in the family's order) that turns the thoughts on and off;
-    /// for `always`, the first that the server takes; none for `none`, and for a family with one way.
+    /// none for `always` (no way stopped them), for `none`, and for a family with one way.
     pub wire: Option<ThinkingWire>,
     pub tries: Vec<WireTry>,
     /// Milliseconds since the epoch.
@@ -88,7 +88,9 @@ impl ThinkingCheck {
         let always = tries.iter().find(|one| one.on.thinks() && one.off != Reply::Refused);
         let (support, wire) = match (toggles, always) {
             (Some(one), _) => (ThinkingSupport::Toggle, one.wire),
-            (None, Some(one)) => (ThinkingSupport::Always, one.wire),
+            // No way stopped the thoughts: none is kept, so the way a call takes stays what the server shows or the
+            // family's first (the way chosen picks the depths offered).
+            (None, Some(_)) => (ThinkingSupport::Always, None),
             (None, None) => (ThinkingSupport::Unsupported, None),
         };
         Self { support, wire, tries, checked_at }
@@ -276,7 +278,7 @@ mod tests {
         let check = ThinkingCheck::from_tries(vec![tried(Some(ReasoningEffort), Reply::Thought, Reply::Thought), tried(Some(ChatTemplateKwargs), Reply::Thought, Reply::Plain)], 1);
         assert_eq!((check.support, check.wire), (ThinkingSupport::Toggle, Some(ChatTemplateKwargs)));
         let always = ThinkingCheck::from_tries(vec![tried(Some(ReasoningEffort), Reply::Thought, Reply::Thought)], 1);
-        assert_eq!((always.support, always.wire), (ThinkingSupport::Always, Some(ReasoningEffort)));
+        assert_eq!((always.support, always.wire), (ThinkingSupport::Always, None), "no way that stops it is kept");
         let refused = ThinkingCheck::from_tries(vec![tried(Some(ReasoningEffort), Reply::Thought, Reply::Refused)], 1);
         assert_eq!(refused.support, ThinkingSupport::Unsupported, "a way the server refuses is no way");
         let never = ThinkingCheck::from_tries(vec![tried(None, Reply::Plain, Reply::Plain)], 1);

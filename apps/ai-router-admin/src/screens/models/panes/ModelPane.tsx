@@ -1,8 +1,8 @@
-import { useCallback } from 'react'
+import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { PowerOff, Trash2 } from 'lucide-react'
 import type { AdminApi } from '../../../api/client'
-import type { ActivityEntry, ModelCheckPart, RowStatus } from '../../../api/types'
+import type { ActivityEntry, Checked, ModelCheckPart, RowStatus } from '../../../api/types'
 import { KindMark } from '../../../kinds/KindMark'
 import { spanText } from '../../../utils/format'
 import { ModelFields, ThinkingFields } from '../../endpoints/editor/LlmFields'
@@ -55,9 +55,14 @@ const ModelPane: React.FC<{
 }> = ({ row, status, disabled, unloadWay, unloadReady, failure, failuresKnown, now, onPatch, rename, off, onUnload, onRemove, onSelectServer, api, checkReady = false }) => {
   const { t } = useTranslation()
   const rowId = row.id
-  const trial = useAsk(useCallback((part: ModelCheckPart) => (api && rowId ? api.checkModel(rowId, part) : Promise.reject(new Error('no api'))), [api, rowId]))
-  // What the latest trial kept stands until the table is read again with it.
-  const checked = (trial.state.phase === 'done' ? trial.state.answer.checked : undefined) ?? status?.checked
+  // What the latest trial kept: every part found so far, which stands over the table read before it, while
+  // another part is tried and when that one fails.
+  const [kept, setKept] = useState<Checked | null | undefined>(undefined)
+  const trial = useAsk(useCallback((part: ModelCheckPart) => {
+    if (!api || !rowId) return Promise.reject(new Error('no api'))
+    return api.checkModel(rowId, part).then((answer) => { setKept(answer.checked); return answer })
+  }, [api, rowId]))
+  const checked = kept ?? status?.checked
   const check: CheckPress | undefined = api ? { ready: checkReady && rowId !== undefined, state: trial.state, run: trial.run } : undefined
   const kind = kindOf(SERVICE_KINDS, row.service)
   const name = modelName(row) || t('admin.servers.model.noName')

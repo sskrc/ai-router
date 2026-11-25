@@ -1184,6 +1184,20 @@ impl LlmClient {
         }
     }
 
+    /// The window the server runs the model in now, from what it says of the
+    /// loaded model itself: a llama-server's `/props` (in router mode, the
+    /// model's own, `autoload=false`: a model that is not loaded says
+    /// nothing). `None` for a server that does not say so (an Ollama, a
+    /// hosted API): [`facts`](Self::facts) has what it does say. Asked
+    /// afresh, past the catalog (model-checks-2026-11-25.md).
+    pub async fn loaded_window(&self) -> Option<u64> {
+        let model = self.model().ok()?;
+        let Wire::OpenAi { http, endpoint } = &self.server.wire else { return None };
+        let root = oai::llama_server_props(http, endpoint, Duration::from_secs(5)).await?;
+        let props = if oai::props_is_router(&root) { oai::llama_router_model_props(http, endpoint, model, Duration::from_secs(5)).await? } else { root };
+        oai::props_context_length(&props)
+    }
+
     /// Whether the model takes images: what its server says (Ollama's
     /// `/api/show`, llama-server's `/props`); for a server that says nothing
     /// (a hosted API), what the row says ([`LlmRow::images`]), and no

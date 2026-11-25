@@ -427,9 +427,9 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
     }
     let picked = pick(&state, &token.id, end_user.as_deref(), &target)?;
     let row = picked.row.clone();
-    // Whether the row takes images is what `/v1/models` says of it: what its
-    // server said in the last round, else its row (`row_facts`). Not known is
-    // tried.
+    // Whether the row takes images is what `/v1/models` says of it: its row,
+    // else what was found when its model was tried (`model_checks`), else what
+    // its server said in the last round (`row_facts`). Not known is tried.
     let abilities = crate::row_facts::Heard::of(&state).abilities(&row);
     if request.has_images && abilities.images == Some(false) {
         return Err(invalid("images_not_supported"));

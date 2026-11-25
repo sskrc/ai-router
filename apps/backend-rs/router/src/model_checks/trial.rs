@@ -36,17 +36,24 @@ pub enum Found {
 /// How long a trial may take in all, the model's load and the wait for its turn included.
 const TRIAL_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// The most tokens a try's reply may have: a try stops at the reply's first words, and an image's answer is a word
-/// (a model that always thinks thinks first).
-const THINKING_TOKENS: u64 = 256;
-const IMAGE_TOKENS: u64 = 1024;
+/// The most tokens a call of a trial may have. A try stops at the reply's first words, so this is room, not what is
+/// spent: room for a model that thinks before its answer, and above the least budget of thought Anthropic's API takes
+/// (1024 tokens), which a budget under the call's `max_tokens` would fall below and be refused for.
+const CALL_TOKENS: u64 = 4096;
 
-/// What a try of thinking asks: a question with a short answer.
-const THINKING_PROMPT: &str = "What is 2 + 3? Reply with the number only.";
+/// What a try of thinking asks: a question that takes steps, so that a model that thinks when it sees the need
+/// (Anthropic's adaptive thinking) does; the answer is short.
+const THINKING_PROMPT: &str = "A shop sells pens at 3 for 2 dollars. How many pens can you buy with 10 dollars, and how much money is left? Answer as: pens, dollars.";
 
-/// A 64×64 PNG of one red (220, 20, 20), and what it is asked.
+/// Two 64×64 PNGs of one color each, red (220, 20, 20) and blue (20, 40, 220), each asked its color: one right
+/// answer can be a guess, two are not.
 const RED_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAT0lEQVR42u3PQQkAAAgEsAtx/ZMZxgi+hcEKLNO+FgEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQGBywKqxUDxqh7TUQAAAABJRU5ErkJggg==";
+const BLUE_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAUElEQVR42u3PQQkAAAgEsAthCPvnMYwRfAuDFViq57UICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICFwWbcSBAMU++S8AAAAASUVORK5CYII=";
 const IMAGE_PROMPT: &str = "What color is this image? Answer with one word.";
+
+/// The words of each color an answer may use: English, Japanese, Chinese.
+const RED: [&str; 9] = ["red", "crimson", "scarlet", "赤", "紅", "红", "レッド", "あか", "あか色"];
+const BLUE: [&str; 9] = ["blue", "navy", "azure", "青", "藍", "蓝", "ブルー", "あお", "あお色"];
 
 fn failed(code: &'static str, detail: String) -> ApiError {
     ApiError::new(StatusCode::BAD_GATEWAY, code).detail(detail)
@@ -128,7 +135,7 @@ impl ReplySink for FirstWords {
 async fn one_try(state: &AppState, row: &LlmRow, wire: Option<ThinkingWire>, ask: ThinkingAsk) -> Result<(Reply, Option<String>), ApiError> {
     let tried = LlmRow { thinking: Some(ThinkingSupport::Toggle), thinking_wire: wire, thinking_level: None, thinking_levels: Vec::new(), ..row.clone() };
     let catalog = catalog();
-    let client = LlmClient::new(&tried, &state.serving.http).with_thinking(ask).with_options(CallOptions { max_tokens: Some(THINKING_TOKENS), ..CallOptions::default() });
+    let client = LlmClient::new(&tried, &state.serving.http).with_thinking(ask).with_options(CallOptions { max_tokens: Some(CALL_TOKENS), ..CallOptions::default() });
     let seen = Arc::new(Notify::new());
     let mut sink = FirstWords { thinking: String::new(), content: String::new(), seen: seen.clone() };
     let messages = vec![json!({"role": "user", "content": THINKING_PROMPT})];
@@ -156,41 +163,66 @@ async fn thinking(state: &AppState, row: &LlmRow) -> Result<ThinkingCheck, ApiEr
     Ok(ThinkingCheck::from_tries(tries, crate::util::now_ms()))
 }
 
-/// Whether an answer names the red the image is.
-fn says_red(answer: &str) -> bool {
+/// Whether an answer names a color by one of `words`: a word of its own in English (not "shared" for red), anywhere
+/// in Japanese or Chinese, which have no spaces.
+fn names(answer: &str, words: &[&str]) -> bool {
     let lower = answer.to_lowercase();
-    ["red", "crimson", "scarlet", "赤", "レッド", "紅"].iter().any(|word| lower.contains(word))
+    let latin: Vec<&str> = lower.split(|ch: char| !ch.is_ascii_alphanumeric()).filter(|word| !word.is_empty()).collect();
+    words.iter().any(|word| if word.is_ascii() { latin.contains(word) } else { lower.contains(word) })
 }
 
-/// The red image, asked what color it is, thinking the least the model can.
-async fn images(state: &AppState, row: &LlmRow) -> Result<ImagesCheck, ApiError> {
-    let client = LlmClient::new(row, &state.serving.http).with_thinking(ThinkingAsk::Least).with_options(CallOptions { max_tokens: Some(IMAGE_TOKENS), ..CallOptions::default() });
-    let messages = vec![json!({"role": "user", "content": IMAGE_PROMPT, "images": [RED_PNG]})];
-    let checked_at = crate::util::now_ms();
+/// One image, asked its color, thinking the least the model can: the answer, or why the server refused the image.
+async fn color_of(state: &AppState, row: &LlmRow, png: &str) -> Result<Result<String, String>, ApiError> {
+    let client = LlmClient::new(row, &state.serving.http).with_thinking(ThinkingAsk::Least).with_options(CallOptions { max_tokens: Some(CALL_TOKENS), ..CallOptions::default() });
+    let messages = vec![json!({"role": "user", "content": IMAGE_PROMPT, "images": [png]})];
     match client.chat(&catalog(), messages, None, false, &mut (), std::future::pending()).await {
         Ok(reply) => {
-            let answer: String = reply.content.trim().chars().take(200).collect();
+            let answer: String = reply.content.trim().chars().take(100).collect();
             if answer.is_empty() {
                 return Err(failed("check_empty", "モデルが何も答えませんでした (考えだけで上限に達した可能性があります)。".to_string()));
             }
-            Ok(ImagesCheck { supported: says_red(&answer), answer, checked_at })
+            Ok(Ok(answer))
         }
         // The server refused the image (a model with no projector, a family that takes none): it does not read one.
-        Err(error) if error.to_ascii_lowercase().contains("http 4") => Ok(ImagesCheck { supported: false, answer: said(&error, row), checked_at }),
+        Err(error) if error.to_ascii_lowercase().contains("http 4") => Ok(Err(said(&error, row))),
         Err(error) => Err(failed("check_failed", said(&error, row))),
     }
 }
 
-/// The window the server runs the model in once it is loaded: one token is asked first so that it is, and the
-/// server is then asked as a call asks it, the row leaving the window to it.
+/// A red image and a blue one, each asked its color: the model reads images when it names both, and each only.
+async fn images(state: &AppState, row: &LlmRow) -> Result<ImagesCheck, ApiError> {
+    let checked_at = crate::util::now_ms();
+    let red = match color_of(state, row, RED_PNG).await? {
+        Ok(answer) => answer,
+        Err(refused) => return Ok(ImagesCheck { supported: false, answer: refused, checked_at }),
+    };
+    let blue = match color_of(state, row, BLUE_PNG).await? {
+        Ok(answer) => answer,
+        Err(refused) => return Ok(ImagesCheck { supported: false, answer: refused, checked_at }),
+    };
+    let supported = names(&red, &RED) && !names(&red, &BLUE) && names(&blue, &BLUE) && !names(&blue, &RED);
+    Ok(ImagesCheck { supported, answer: format!("{red} / {blue}"), checked_at })
+}
+
+/// The window the server runs the model in once it is loaded: a call is made first so that it is (stopped at its
+/// first words), and the loaded model's own word is read (a llama-server's `/props`, the slot it runs in); a
+/// server that has none says what it does (an Ollama's `num_ctx` as the router asks it, a hosted API's model
+/// window), read as a call reads it with the row leaving the window to it.
 async fn context(state: &AppState, model: &LlmModel, row: &LlmRow) -> Result<ContextCheck, ApiError> {
     let catalog = catalog();
-    let warm = LlmClient::new(row, &state.serving.http).with_thinking(ThinkingAsk::Least).with_options(CallOptions { max_tokens: Some(1), ..CallOptions::default() });
-    warm.chat(&catalog, vec![json!({"role": "user", "content": "Hi"})], None, false, &mut (), std::future::pending()).await.map_err(|error| failed("check_failed", said(&error, row)))?;
+    let warm = LlmClient::new(row, &state.serving.http).with_thinking(ThinkingAsk::Least).with_options(CallOptions { max_tokens: Some(CALL_TOKENS), ..CallOptions::default() });
+    let seen = Arc::new(Notify::new());
+    let mut sink = FirstWords { thinking: String::new(), content: String::new(), seen: seen.clone() };
+    warm.chat(&catalog, vec![json!({"role": "user", "content": "Hi"})], None, true, &mut sink, async move { seen.notified().await }).await.map_err(|error| failed("check_failed", said(&error, row)))?;
     let unstated = LlmRow { context_length: None, ..model.wire() };
     let client = LlmClient::new(&unstated, &state.serving.http);
-    let facts = client.facts_without_pull(&catalog).await.map_err(|error| failed("check_failed", said(&error, row)))?;
-    let tokens = client.abilities_of(Some(&facts), &catalog).window.ok_or_else(|| failed("check_unsaid", "読み込んだあとも、サーバーはモデルの窓を言いませんでした。".to_string()))?;
+    let tokens = match client.loaded_window().await {
+        Some(tokens) => tokens,
+        None => {
+            let facts = client.facts_without_pull(&catalog).await.map_err(|error| failed("check_failed", said(&error, row)))?;
+            client.abilities_of(Some(&facts), &catalog).window.ok_or_else(|| failed("check_unsaid", "読み込んだあとも、サーバーはモデルの窓を言いませんでした。".to_string()))?
+        }
+    };
     Ok(ContextCheck { tokens, checked_at: crate::util::now_ms() })
 }
 
@@ -222,17 +254,23 @@ mod tests {
                 use axum::response::IntoResponse;
                 let json_answer = |value: Value| ([("content-type", "application/json")], value.to_string()).into_response();
                 match uri.path() {
-                    "/v1/models" => json_answer(json!({"object": "list", "data": [{"id": "m", "object": "model"}]})),
+                    // The list states a window of its own: the loaded model's `/props` is read before it.
+                    "/v1/models" => json_answer(json!({"object": "list", "data": [{"id": "m", "object": "model", "meta": {"n_ctx": 4096}}]})),
                     "/props" => json_answer(json!({"default_generation_settings": {"n_ctx": 16384, "params": {}}, "modalities": {"vision": false}, "chat_template": "{{ messages }}"})),
                     "/v1/chat/completions" => {
                         let body: Value = serde_json::from_slice(&body).unwrap();
                         noted.lock().unwrap().push(body.clone());
                         let thinks = body["chat_template_kwargs"]["enable_thinking"] != json!(false) && !(heeds_effort && body["reasoning_effort"] == json!("none"));
-                        let image = body["messages"].as_array().unwrap().iter().any(|message| message["content"].as_array().is_some_and(|parts| parts.iter().any(|part| part["type"] == "image_url")));
+                        let image_url = body["messages"].as_array().unwrap().iter().find_map(|message| message["content"].as_array().and_then(|parts| parts.iter().find(|part| part["type"] == "image_url")).map(|part| part["image_url"]["url"].as_str().unwrap_or("").to_string()));
+                        let image = image_url.is_some();
                         if image && !sees {
                             return (StatusCode::BAD_REQUEST, [("content-type", "application/json")], json!({"error": {"message": "image input is not supported - hint: you may need to provide the mmproj"}}).to_string()).into_response();
                         }
-                        let answer = if image { "Red." } else { "5" };
+                        let answer = match image_url.as_deref() {
+                            Some(url) if url.ends_with(RED_PNG) => "Red.",
+                            Some(_) => "Blue.",
+                            None => "15, 0",
+                        };
                         if body["stream"] == json!(true) {
                             let mut events = String::new();
                             if thinks {
@@ -280,7 +318,7 @@ mod tests {
         assert_eq!(bodies.lock().unwrap().len(), 8, "on and off for each way");
 
         let images = check(&env, &admin, "images").await;
-        assert_eq!(images.json()["found"], json!({"part": "images", "supported": true, "answer": "Red."}), "{}", images.text());
+        assert_eq!(images.json()["found"], json!({"part": "images", "supported": true, "answer": "Red. / Blue."}), "{}", images.text());
         let context = check(&env, &admin, "context").await;
         assert_eq!(context.json()["found"], json!({"part": "context", "tokens": 16384}), "{}", context.text());
 
@@ -318,7 +356,9 @@ mod tests {
         assert_eq!(words("", "<think>\nThe user"), Some(Reply::InContent));
         assert_eq!(words("", "5"), Some(Reply::Plain));
         assert_eq!(words("", ""), None);
-        assert!(says_red("Red.") && says_red("赤") && !says_red("Blue"));
+        assert!(names("Red.", &RED) && names("赤です", &RED) && names("红色", &RED) && names("あか", &RED));
+        assert!(!names("No image was shared.", &RED), "a word of its own");
+        assert!(!names("Blue", &RED) && names("It is blue", &BLUE));
     }
 
     /// The way found is the way the calls take: a server that does not heed `reasoning_effort` (the family's first

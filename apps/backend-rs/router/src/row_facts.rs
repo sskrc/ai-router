@@ -1,7 +1,9 @@
 //! What each LLM row's server says of its model (the window, whether it takes
 //! images, how it thinks, whether it calls tools), found by the liveness round
 //! and read by `GET /v1/models` and `GET /v1/capabilities`
-//! (chat-product-split-2026-11-07.md R5).
+//! (chat-product-split-2026-11-07.md R5). What was found when the admin tried
+//! the model (`model_checks`, kept in `router.db`) comes before it, where the
+//! row leaves a field empty ([`Heard::abilities`]).
 //!
 //! A caller that chooses a row for a piece of work (a chat server handing a
 //! task on, the menu of a chat) needs what the row's calls go by: the window a

@@ -6,9 +6,10 @@
 //! a request's `model` is resolved to one of them here, by the same rule as
 //! `capabilities`: a row by its id, a bundle by its name, a row on a hosted API
 //! only for a token that may reach one. What a row offers (its window, images,
-//! thinking, tools) is what its server said in the last liveness round, read
-//! with its row of the table as its calls read it (`row_facts`); a bundle offers
-//! the least of its rows'.
+//! thinking, tools) is its row of the table, then what was found when its model
+//! was tried (`model_checks`), then what its server said in the last liveness
+//! round, read as its calls read it (`row_facts`); a bundle offers the least of
+//! its rows'.
 
 use crate::capabilities::Availability;
 use crate::disabled::Disabled;

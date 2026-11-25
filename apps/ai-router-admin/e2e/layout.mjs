@@ -30,11 +30,14 @@ const rows = [
 ];
 const status = [
   // What each LLM row's server said in the last round (model-facts-from-backend-2026-11-22.md).
-  { id: 'gemma', service: 'ollama', reach: 'this_machine', liveness: 'up', latency_ms: 4, error: null, busy: false, loaded: true, server: { context_length: 32768, images: true, thinking: 'toggle', tools: true } },
+  // Gemma was tried (model-checks-2026-11-25.md): its thinking, and its window once loaded.
+  { id: 'gemma', service: 'ollama', reach: 'this_machine', liveness: 'up', latency_ms: 4, error: null, busy: false, loaded: true, server: { context_length: 32768, images: true, thinking: 'toggle', tools: true },
+    checked: { thinking: { support: 'toggle', wire: null, in_content: true, checked_at: now - 3600e3, tries: [{ wire: null, on: 'thought', off: 'plain' }] }, images: null, context: { tokens: 32768, checked_at: now - 3600e3 } } },
   { id: 'qwen', service: 'ollama', reach: 'this_machine', liveness: 'up', latency_ms: 4, error: null, busy: false, loaded: false, server: { context_length: 32768, images: false, thinking: 'toggle', tools: true } },
   { id: 'whisper', service: 'whisper', reach: 'this_machine', liveness: 'down', latency_ms: null, error: 'error sending request for url (http://127.0.0.1:8604/health)', busy: null, loaded: null, problem: { code: 'refused', detail: 'error sending request for url (http://127.0.0.1:8604/health): connection refused' } },
   { id: 'embed', service: 'embedding', reach: 'other_node', liveness: 'up', latency_ms: 12, error: null, busy: false, loaded: true },
-  { id: 'claude', service: 'anthropic', reach: 'hosted_api', liveness: 'up', latency_ms: 210, error: null, busy: null, loaded: null },
+  { id: 'claude', service: 'anthropic', reach: 'hosted_api', liveness: 'up', latency_ms: 210, error: null, busy: null, loaded: null,
+    checked: { thinking: { support: 'toggle', wire: 'disabled', in_content: false, checked_at: now - 60e3, tries: [{ wire: 'disabled', on: 'thought', off: 'plain' }, { wire: 'between_tools', on: 'thought', off: 'plain' }, { wire: 'budget_tokens', on: 'refused', off: 'refused', detail: 'HTTP 400 Bad Request' }] }, images: { supported: true, answer: 'Red / Blue', checked_at: now - 60e3 }, context: null } },
 ];
 const answers = {
   '/admin/endpoints': { rows, status, checked_at: now },
@@ -121,7 +124,7 @@ for (const [name, width, mobile] of [['desktop', 1440, false], ['mobile', 390, t
     await sleep(300);
     // The tree (admin-tree-2026-11-22.md): a server, one of its models, a leaf server with a problem, the bundles.
     const pick = (text) => evaluate(cdp, `[...document.querySelectorAll('main nav button')].find((b) => b.textContent.includes(${JSON.stringify(text)})).click()`);
-    for (const [text, label] of [['127.0.0.1:11434', 'models-server'], ['Gemma 4', 'models-model'], ['qwen3:8b', 'models-model-written'], ['127.0.0.1:8604', 'models-leaf'], ['バンドル', 'models-bundles'], ['Gemma (どれでも)', 'models-bundle']]) {
+    for (const [text, label] of [['127.0.0.1:11434', 'models-server'], ['Gemma 4', 'models-model'], ['qwen3:8b', 'models-model-written'], ['claude-sonnet-5', 'models-model-tried'], ['127.0.0.1:8604', 'models-leaf'], ['バンドル', 'models-bundles'], ['Gemma (どれでも)', 'models-bundle']]) {
       await pick(text);
       await waitFor(cdp, `document.querySelector('main #pane-title') || document.querySelector('main h3')`, 5000);
       await look(label);

@@ -14,6 +14,7 @@
 | `POST /admin/models/check` `{row_id, part}`。`GET /admin/endpoints` の `status[].checked`。前の段の `POST /admin/models/facts` は消した | `router/src/admin.rs` |
 | 読み方: `/v1/models`・`/v1/capabilities` (`Heard::abilities`)・呼び出し (`completion.rs`)・ベンチマークが、行 → 試した結果 → サーバーの申告の順に読む | `row_facts.rs`、`completion.rs`、`benchmark/measure.rs` |
 | 画面: Thinking・画像入力・コンテキスト長の欄に「実際に試す」(保存した行だけ)。結果と日時、Thinking は送り方ごとのオン・オフの表と、考えが本文に混じるときの注意。空欄の値は「試した結果 (…)」と出す。前の段の「サーバーに問い合わせる」は消した | `apps/ai-router-admin/src/screens/endpoints/editor/LlmFields.tsx`・`serverModel.ts` (`canCheckRow`・`checkErrorKey`)・`rowEditor.ts`、`screens/models/panes/ModelPane.tsx`・`ModelsScreen.tsx`、`api/`、`locales/` |
+| llm-wire: `LlmClient::loaded_window` (読み込まれたモデルの `/props` の窓。足しただけで、既存のものは変えていない。RAG-System にも出る crate) | `llm-wire/src/llm.rs` |
 | 文書 | `docs/api/admin-api.md` (§6.1.1)、`docs/ai-router.md` (API の一覧・`router.db` の形) |
 
 ## 決めたこと
@@ -23,7 +24,11 @@
 - **保存した行だけを試す。** 試すとモデルを読み込むので、行のスロットと GPU グループの順番待ちを通す。保存前の行・URL やモデル名を変えたままの行は「保存してから試せます」。
 - **保存はモデルごと (種類・URL・モデル名)。** 行の id は付け替えられ、同じモデルの行は同じ結果を使う。鍵は持たない。試した部分だけ上書きする。
 - **読む順は「行 → 試した結果 → サーバーの申告」。** 管理者が書いた値が一番強いのは今のまま。試した結果は呼び出しにも効くので、llama.cpp のルーターモードで読み込まれていないモデルにも、最初の呼び出しから Thinking のオン・オフを送れる (model-facts-from-backend-2026-11-22.md で残っていた穴)。
-- **窓は、読み込んだあとのサーバーの値。** 窓は短い呼び出しでは確かめられないので、読み込んだ状態で聞く (ルーターモードでも、読み込まれていれば `/props?model=` が答える)。Ollama の窓は AI-Router が決めて送る `num_ctx` なので、保存して見せるだけで呼び出しには使わない。
+- **画像は 2 色で確かめる。** 赤と青の画像を別々に聞き、両方を正しく、それぞれ 1 色だけ答えたら「読める」。1 つだけなら当てずっぽうでも当たる。色の名前は英語は単語として (「shared」の中の red は数えない)、日本語・中国語 (赤・红・あか、青・蓝・あお など) は含むかで見る。
+- **Thinking の問いは、段を踏む問題にする。** 「2+3」のように簡単だと、必要なときだけ考えるモデル (Anthropic の adaptive など) が考えず、「考えない」と誤って保存する。
+- **試す呼び出しの `max_tokens` は 4096。** 最初の部分で止めるので使い切りはしない。Anthropic の考えの予算は `max_tokens` 未満に削られ、1024 未満だと API に断られて「断られた」と誤って記録するため。
+- **`always` には送り方を保存しない。** どの送り方でも考えを止められなかったので、どれかを選ぶ根拠が無い (選ぶと、出せる深さが変わる)。送り方はサーバーの申告か種類の先頭のまま。
+- **窓は、読み込んだあとのサーバーの値。** 窓は短い呼び出しでは確かめられないので、読み込んだ状態で、読み込まれたモデル自身の `/props` を先に読む (`LlmClient::loaded_window`、llm-wire に足した。ルーターモードでは `/props?model=`)。一覧が言う窓 (`meta.n_ctx`・起動引数) より、動いているスロットの値を取る。`/props` の無いサーバーは、呼び出しと同じ読み方の値。Ollama の窓は AI-Router が決めて送る `num_ctx` なので、保存して見せるだけで呼び出しには使わない。
 
 ## スキーマ
 
@@ -39,4 +44,7 @@
   - `a_call_tells_the_model_the_way_found` (`reasoning_effort` を聞かず `enable_thinking` を聞くサーバーで、試したあとの外からの呼び出し (`reasoning_effort: "none"`) が `chat_template_kwargs: {enable_thinking: false}` で送られる。`/props` にスイッチが無くても)。
 - 管理画面: `lint`・`typecheck`・`vitest` (ボタンの有効/無効、結果・表・注意・試行中・失敗の表示、`canCheckRow`)・`build`。
 - 実際に押した (使い捨ての台本、コミットしていない): 本物の `ai_router` (debug) と、考えを本文に `<think>` で返し `enable_thinking` だけを聞く模擬の llama-server で、ブラウザから 3 つのボタンを押した。画像「読めました (答え: Red)」、窓 32,768、Thinking「切り替え可 (送り方 chat_template_kwargs)」と本文に混じる注意、空欄の選択肢は「試した結果 (…)」。ルーターを起動し直しても `status[].checked` と `/v1/models` が保存した値を出した。
+- 見直し (同じ日) で直したもの: 画像の判定 (部分一致で「shared」を赤と読む・「红色」を読めない)、簡単すぎる Thinking の問い、Anthropic の予算が `max_tokens` を下回る、`always` に送り方を保存していた、窓が一覧の値を先に読んでいた (模擬の一覧に `meta.n_ctx: 4096` を足し、読み込んだ `/props` の 16384 を取ることを試験で見る)、画面で別の部分を試すと前の結果が消えていた (最後の答えの `checked` を持つ)。
+- `e2e/layout.mjs`: 試した結果のある 2 つのモデル (Ollama・Anthropic) を模擬に足し、そのペインをデスクトップ幅と 390px 幅で開いて、横にあふれないことを見た。
 - 実物の llama.cpp ルーター・Strata・Anthropic では、まだ試していない。
+- 押すたびにモデルを読み込み、試すために読み込んだものは下ろす (3 つ押せば 3 回読み込む)。公開の API の行は押すたびに課金される。Ollama の行には画像の欄が無いので、画像のボタンも無い。保存した結果を消す道は無い (行の欄に書けば、そちらが勝つ)。
