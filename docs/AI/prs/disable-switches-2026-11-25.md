@@ -52,3 +52,13 @@ API キー (アクセストークン) を取り消さずに一旦無効にする
 
 - **スキーマが替わった。** 前の `router.db` は開くときに止まる。作り直すか、`docs/ai-router.md` の「`router.db` の形」の 2 文を流す (先に写しを取る)。dev・本番への配備はまだしていない。
 - RAG-System の側で `model_disabled` を見分けたいなら、`ai_router_client::Error::Status` の `code` で見られる (型は変えていない)。
+
+## dev (`ai-router-dev`) への配備 (2026-11-25)
+
+対象は main の `8e2761a` (この記録の 2 つの commit と、key-follows-server-2026-11-25.md の修正を含む)。
+
+- コンテナの中で、`setup/container/60-builds.sh` の dev の手順と同じに (ビルド用の利用者 `ai-dev-build`) `ai_router`・`ai_router_image` と管理画面をビルドし直した。`./ai-router-setup.sh --dev` は使っていない (readable-row-ids-2026-11-24.md の配備と同じ理由)。
+- `router.db` (`/srv/ai-data/router/router.db`) を SQLite のバックアップ API でコンテナの `/root/router.db.before-disable-switches-2026-11-25` に写した。`ai-router` を止めて、`docs/ai-router.md` の 2 文 (`ALTER TABLE tokens ADD COLUMN disabled_at`・`CREATE TABLE disabled`) を流し、管理画面を差し替えて起動した。トークン 13・行 27・束 3 はそのまま。**作り直していない。**
+- 起動のログにスキーマの食い違いは無く、`/healthz` は `{"status":"ok","version":"0.7.1"}`。`caddy`・`ai-router`・`ollama`・`ai-embedding` は active。
+- 一時の管理トークン `check-20261125` とアプリのトークン `check-app-20261125` で確かめ、すぐ取り消した: `GET /admin/disabled` が空の一覧を返す。アプリのトークンは `PUT /admin/tokens/{id}/disabled` で 401 になり、戻すと 200。`token list` の状態の欄が読める。配った画面に切り替えの文がある。
+- 行・グループ・束は、どれも無効にしていない (dev の表は変えていない)。
