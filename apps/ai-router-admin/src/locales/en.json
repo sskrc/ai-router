@@ -757,7 +757,9 @@
           "discover_unreadable": "The server's answer could not be read as a list of models. Check that the URL does not point at another server or page, and that the kind (OpenAI-compatible, Anthropic, Ollama) is right.",
           "router_unreachable": "Cannot reach AI-Router.",
           "not_allowed": "This token is not allowed to fetch models.",
-          "other": "Could not fetch the models. Try again, or read the message below."
+          "other": "Could not fetch the models. Try again, or read the message below.",
+          "invalid_model": "No model name. Enter one, then fetch.",
+          "facts_failed": "The server listed its models but did not answer about this one. See the message below."
         }
       },
       "routerMode": {
@@ -1153,6 +1155,14 @@
       "licensePlaceholder": "FLUX.2 [klein] 4B, Apache-2.0",
       "allowedModels": "The ids of the models users may choose, separated by commas or spaces. Empty: only the server's default model.",
       "allowedModelsPlaceholder": "UVR-MDX-NET-Inst_HQ_3"
+    },
+    "fetch": {
+      "button": "Fetch from server",
+      "loading": "Asking the server (up to 30 seconds)…",
+      "needServer": "Needs the server's URL and a model name.",
+      "said": "The server says: {{value}}. Left on \"Auto\", this value is used.",
+      "silent": "The server said nothing about thinking. Among OpenAI-compatible servers only llama-server says it (in router mode, only for a loaded model). Choose below by hand.",
+      "notListed": "The server's model list does not have this model. Check the model name."
     }
   }
 }

@@ -828,7 +828,7 @@ VOICEVOX・COEIROINK のラッパー (`tts-wrapper`)・TripoSR (`triposr`)・Hyp
 
 ### 管理の API
 
-管理の API (`/admin/tokens`・`/admin/endpoints`・`/admin/bundles`・`/admin/disabled`・`/admin/arbiter`・`/admin/activity`・`/admin/gpus`、`benchmarks`、`models/discover`・`endpoints/unload`・`endpoints/rename`・`docs`) は [api/admin-api.md](api/admin-api.md) にまとめました。方針の `admin` が `true` のトークンだけが呼べます。管理のトークンは `token create` で、方針に `"admin": true` を書いて作ります。アプリには付けません。
+管理の API (`/admin/tokens`・`/admin/endpoints`・`/admin/bundles`・`/admin/disabled`・`/admin/arbiter`・`/admin/activity`・`/admin/gpus`、`benchmarks`、`models/discover`・`models/facts`・`endpoints/unload`・`endpoints/rename`・`docs`) は [api/admin-api.md](api/admin-api.md) にまとめました。方針の `admin` が `true` のトークンだけが呼べます。管理のトークンは `token create` で、方針に `"admin": true` を書いて作ります。アプリには付けません。
 
 ## 管理画面
 

@@ -4,9 +4,13 @@ import ServerPane from '../ServerPane';
 import ModelPane from '../ModelPane';
 import { parseModelIds } from '../../../endpoints/editor/modelIds';
 import type { BackendRow } from '../../../endpoints/editor/kinds';
+import { SERVICE_KINDS, kindOf } from '../../../endpoints/editor/kinds';
 import { serversOf } from '../../../endpoints/editor/serverModel';
+import { AdminApiError } from '../../../../api/client';
 import type { AdminApi } from '../../../../api/client';
-import type { RowStatus } from '../../../../api/types';
+import type { ModelFactsAnswer, RowStatus } from '../../../../api/types';
+import { ThinkingFields } from '../../../endpoints/editor/LlmFields';
+import type { FactsFetch } from '../../../endpoints/editor/LlmFields';
 
 // The per-kind field rules of the models tree's panes (admin-tree-2026-11-22.md), moved from the old server card.
 
@@ -213,6 +217,36 @@ describe('ModelPane', () => {
         expect(drawModel(row)).toContain('admin.models.failureUnknown');
         expect(drawModel(row, { failuresKnown: true })).toContain('admin.models.failureNone');
         expect(drawModel(row, { failuresKnown: true, now: 120_000, failure: { at: 0, token_name: null, route: '/v1/chat/completions', row_id: 'm', model: null, status: 502, took_ms: 1, waited_ms: null, error: { code: 'upstream_error', message: 'x' } } })).toContain('admin.models.failureAt');
+    });
+
+    // model-thinking-fetch-2026-11-25.md: the thinking field has a press that asks the server of the model now.
+    it('draws the press that asks the server of the model, held back until the row can be asked', () => {
+        const api = {} as AdminApi;
+        expect(drawModel(row)).not.toContain('rowEditor.fetch.button');
+        const waiting = drawModel(row, { api });
+        expect(waiting).toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*rowEditor\.fetch\.button/);
+        expect(waiting).toContain('rowEditor.fetch.needServer');
+        const ready = drawModel(row, { api, factsRequest: { service: 'openai', url: row.url, model: 'qwen3-8b' } });
+        expect(ready).toContain('rowEditor.fetch.button');
+        expect(ready).not.toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*rowEditor\.fetch\.button/);
+        expect(ready).not.toContain('rowEditor.fetch.needServer');
+    });
+
+    it('says what the server answered of the model\'s thinking, that it said nothing, that it lacks the model, or why it failed', () => {
+        const kind = kindOf(SERVICE_KINDS, 'openai');
+        const draw = (state: FactsFetch['state']) => renderToStaticMarkup(
+            <ThinkingFields row={row} kind={kind} disabled={false} idPrefix="t" onPatch={() => undefined} fetch={{ ready: true, state, run: () => undefined }} />,
+        );
+        const answer = (patch: Partial<ModelFactsAnswer>): ModelFactsAnswer => ({ context_length: null, images: null, thinking: null, tools: null, listed: true, ...patch });
+        expect(draw({ phase: 'loading', for: '' })).toContain('rowEditor.fetch.loading');
+        expect(draw({ phase: 'done', for: '', answer: answer({ thinking: 'toggle' }) })).toContain('rowEditor.fetch.said');
+        expect(draw({ phase: 'done', for: '', answer: answer({}) })).toContain('rowEditor.fetch.silent');
+        const missing = draw({ phase: 'done', for: '', answer: answer({ listed: false }) });
+        expect(missing).toContain('rowEditor.fetch.notListed');
+        expect(missing).not.toContain('rowEditor.fetch.silent');
+        const failed = draw({ phase: 'failed', for: '', error: new AdminApiError(502, 'discover_refused', 'HTTP 401 Unauthorized') });
+        expect(failed).toContain('admin.servers.discover.errors.discover_refused');
+        expect(failed).toContain('HTTP 401 Unauthorized');
     });
 
     // R1 added three ways of sending how deeply a model thinks; each is chosen from the model's own fields and explained there.

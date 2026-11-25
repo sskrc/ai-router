@@ -757,7 +757,9 @@
           "discover_unreadable": "応答をモデル一覧として解析できませんでした。URL が別のサーバーを指していないか、種類 (OpenAI 互換・Anthropic・Ollama) が合っているか確認してください。",
           "router_unreachable": "AI-Router に接続できません。",
           "not_allowed": "このトークンにはモデルを取得する権限がありません。",
-          "other": "モデルを取得できませんでした。下のメッセージを確認してください。"
+          "other": "モデルを取得できませんでした。下のメッセージを確認してください。",
+          "invalid_model": "モデル名がありません。モデル名を入れてから取得してください。",
+          "facts_failed": "サーバーはモデルの一覧を返しましたが、このモデルについて答えませんでした。下のメッセージを確認してください。"
         }
       },
       "routerMode": {
@@ -1153,6 +1155,14 @@
       "licensePlaceholder": "FLUX.2 [klein] 4B, Apache-2.0",
       "allowedModels": "選択可能なモデル id をカンマか空白区切りで入力。空ならサーバーの既定モデルのみ。",
       "allowedModelsPlaceholder": "UVR-MDX-NET-Inst_HQ_3"
+    },
+    "fetch": {
+      "button": "サーバーから取得",
+      "loading": "サーバーに問い合わせ中 (最大 30 秒)…",
+      "needServer": "サーバーの URL とモデル名があると取得できます。",
+      "said": "サーバーの答え: {{value}}。「自動」のままならこの値を使います。",
+      "silent": "サーバーは Thinking について答えませんでした。OpenAI 互換では llama-server だけが答えます (ルーターモードでは読み込まれているモデルだけ)。下から手で選んでください。",
+      "notListed": "サーバーのモデル一覧にこのモデルがありません。モデル名を確かめてください。"
     }
   }
 }

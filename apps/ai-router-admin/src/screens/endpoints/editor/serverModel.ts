@@ -2,7 +2,7 @@ import { changeService, hostOf } from './endpointRows';
 import type { ServiceChangeNotice } from './endpointRows';
 import { SERVICE_KINDS, kindOf } from './kinds';
 import type { AiServiceKind, BackendRow } from './kinds';
-import type { Bundle, DiscoverRequest, DiscoveredModel, RowStatus, TokenRow } from '../../../api/types';
+import type { Bundle, DiscoverRequest, DiscoveredModel, ModelFactsRequest, RowStatus, TokenRow } from '../../../api/types';
 import type { AdminApiError } from '../../../api/client';
 
 /**
@@ -265,8 +265,22 @@ export function discoverRequestFor(rows: readonly BackendRow[], server: Server, 
     return request;
 }
 
-/** The sentence a failed fetch of the list is worded by, from the router's code. */
-export const DISCOVER_ERROR_CODES = ['invalid_url', 'discover_unreachable', 'discover_refused', 'discover_timeout', 'discover_unreadable'] as const;
+/**
+ * What to ask `POST /admin/models/facts` of one model of a server: the server as a discovery asks it, and the row's
+ * model. Nothing where the list could not be asked, or the row names no model yet.
+ */
+export function factsRequestFor(rows: readonly BackendRow[], server: Server, saved: readonly BackendRow[], row: BackendRow): ModelFactsRequest | undefined {
+    const request = discoverRequestFor(rows, server, saved);
+    const model = row.model?.trim();
+    if (!request?.service || !model) return undefined;
+    return { ...request, service: request.service, model };
+}
+
+/**
+ * The sentence a failed fetch of the list is worded by, from the router's code; the last two are a model's facts'
+ * (`POST /admin/models/facts`), which fail with a discovery's codes otherwise.
+ */
+export const DISCOVER_ERROR_CODES = ['invalid_url', 'discover_unreachable', 'discover_refused', 'discover_timeout', 'discover_unreadable', 'invalid_model', 'facts_failed'] as const;
 
 export function discoverErrorKey(error: AdminApiError): string {
     if ((DISCOVER_ERROR_CODES as readonly string[]).includes(error.code)) return `admin.servers.discover.errors.${error.code}`;

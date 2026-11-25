@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Download, LoaderCircle, TriangleAlert } from 'lucide-react';
 import SelectMenu from '../../../components/SelectMenu';
 import type { SelectMenuOption } from '../../../components/SelectMenu';
 import RowField from '../../../components/RowField';
@@ -7,6 +8,9 @@ import { hasField } from './kinds';
 import type { ThinkingLevel, ThinkingSupport, ThinkingWire } from '@sskrc/ai-router-types/aiSettings';
 import { triOptions, triState } from './rowEditor';
 import type { RowEditorProps } from './rowEditor';
+import { discoverErrorKey } from './serverModel';
+import type { AskState } from './useDiscover';
+import type { ModelFactsAnswer } from '../../../api/types';
 import styles from './LlmFields.module.css';
 
 /**
@@ -28,6 +32,48 @@ const Source: React.FC<{ written: boolean; said: string | null; disabled: boolea
                 </>
             )}
         </span>
+    );
+};
+
+/**
+ * Asking the server of the model now, on a press (model-thinking-fetch-2026-11-25.md): the liveness round hears a
+ * row only once it is saved, and a minute later. The answer is what the row's `server` shows until the row's server,
+ * key or model changes; it is not written to the row.
+ */
+export interface FactsFetch {
+    /** The server can be asked: it has an address, the kind lists models, and the row names a model. */
+    ready: boolean;
+    /** The question for the row as it stands now (`idle` where the last was asked of another server or model). */
+    state: AskState<ModelFactsAnswer>;
+    run: () => void;
+}
+
+/** The press and what came of it, under the thinking field. */
+const FetchLine: React.FC<{ fetch: FactsFetch; disabled: boolean }> = ({ fetch, disabled }) => {
+    const { t } = useTranslation();
+    const { state } = fetch;
+    const answer = state.phase === 'done' ? state.answer : undefined;
+    return (
+        <div className={styles.fetch}>
+            <button type="button" className="ui-outline-action" disabled={disabled || !fetch.ready || state.phase === 'loading'} onClick={fetch.run}>
+                <Download size={14} aria-hidden="true" /> {t('rowEditor.fetch.button')}
+            </button>
+            {!fetch.ready && <span className="ui-field-hint">{t('rowEditor.fetch.needServer')}</span>}
+            {state.phase === 'loading' && (
+                <span className={styles.fetchNote} role="status"><LoaderCircle size={14} className={styles.spin} aria-hidden="true" /> {t('rowEditor.fetch.loading')}</span>
+            )}
+            {answer && !answer.listed && <span className={styles.fetchWarn} role="status">{t('rowEditor.fetch.notListed')}</span>}
+            {answer?.listed && answer.thinking === null && <span className={styles.fetchNote} role="status">{t('rowEditor.fetch.silent')}</span>}
+            {answer?.listed && answer.thinking !== null && (
+                <span className={styles.fetchNote} role="status">{t('rowEditor.fetch.said', { value: t(`rowEditor.thinking.${answer.thinking}`) })}</span>
+            )}
+            {state.phase === 'failed' && (
+                <span className={styles.fetchWarn} role="alert">
+                    <TriangleAlert size={14} aria-hidden="true" /> {t(discoverErrorKey(state.error))}
+                    {state.error.detail && <code className={styles.detail}>{state.error.detail}</code>}
+                </span>
+            )}
+        </div>
     );
 };
 
@@ -116,9 +162,10 @@ export const ModelFields: React.FC<RowEditorProps> = ({ row, kind, disabled, idP
 
 /**
  * Whether the model thinks, how that is sent, and how deep (T, L). The depths
- * and the way of sending go away on a row that does not think.
+ * and the way of sending go away on a row that does not think. With `fetch`,
+ * the server can be asked of the model now.
  */
-export const ThinkingFields: React.FC<RowEditorProps> = ({ row, kind, disabled, idPrefix, onPatch, server }) => {
+export const ThinkingFields: React.FC<RowEditorProps & { fetch?: FactsFetch }> = ({ row, kind, disabled, idPrefix, onPatch, server, fetch }) => {
     const { t } = useTranslation();
     const thinking: Thinking = row.thinking ?? 'auto';
     const said = server?.thinking ?? null;
@@ -157,6 +204,7 @@ export const ThinkingFields: React.FC<RowEditorProps> = ({ row, kind, disabled, 
                     </>}>
                     <SelectMenu<Thinking> id={id('thinking')} value={thinking} options={thinkingOptions} disabled={disabled}
                         onChange={(value) => onPatch(value === 'auto' ? {} : { thinking: value }, value === 'auto' ? ['thinking'] : [])} />
+                    {fetch && <FetchLine fetch={fetch} disabled={disabled} />}
                 </RowField>
             )}
             {hasField(kind, 'thinking_wire') && wireOptions.length > 1 && thinks && (

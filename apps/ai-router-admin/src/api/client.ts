@@ -1,5 +1,5 @@
 import { adminRoutes } from './routes'
-import type { ActivityAnswer, ActivityQuery, ArbiterAnswer, BenchmarksAnswer, BundlesAnswer, CancelledBenchmark, DisabledAnswer, DisabledKind, DiscoverAnswer, DiscoverRequest, DocsAnswer, EndpointsAnswer, GpusAnswer, MadeToken, Policy, SavedEndpoints, StartedBenchmark, TokenAnswer, TokensAnswer, UnloadAnswer } from './types'
+import type { ActivityAnswer, ActivityQuery, ArbiterAnswer, BenchmarksAnswer, BundlesAnswer, CancelledBenchmark, DisabledAnswer, DisabledKind, DiscoverAnswer, DiscoverRequest, DocsAnswer, EndpointsAnswer, GpusAnswer, MadeToken, ModelFactsAnswer, ModelFactsRequest, Policy, SavedEndpoints, StartedBenchmark, TokenAnswer, TokensAnswer, UnloadAnswer } from './types'
 import type { AiEndpoint } from '@sskrc/ai-router-types/aiSettings'
 
 /**
@@ -52,6 +52,8 @@ export interface AdminApi {
   endpoints: (signal?: AbortSignal) => Promise<EndpointsAnswer>
   saveEndpoints: (rows: AiEndpoint[]) => Promise<SavedEndpoints>
   discoverModels: (request: DiscoverRequest) => Promise<DiscoverAnswer>
+  /** What the server says of one model now (its window, images, thinking, tools), asked on a press. */
+  modelFacts: (request: ModelFactsRequest) => Promise<ModelFactsAnswer>
   unloadEndpoint: (rowId: string) => Promise<UnloadAnswer>
   /** Give a row another id (its name in the API); the bundles and policies that name it follow. The table after it. */
   renameEndpoint: (from: string, to: string) => Promise<EndpointsAnswer>
@@ -128,6 +130,7 @@ export const adminApi = (token: string, fetcher: typeof fetch = (...args) => fet
         throw last
       }
     },
+    modelFacts: (request) => call('POST', adminRoutes.modelFacts, request),
     unloadEndpoint: (rowId) => call('POST', adminRoutes.unloadEndpoint, { row_id: rowId }),
     renameEndpoint: (from, to) => call('POST', adminRoutes.renameEndpoint, { from, to }),
     bundles: (signal) => call('GET', adminRoutes.bundles, undefined, signal),

@@ -13,6 +13,7 @@
 //! | `PUT /admin/endpoints` | `{rows}` replaces the table |
 //! | `GET`/`PUT /admin/bundles` | the bundles |
 //! | `POST /admin/models/discover` | `{service?, url, api_key?, row_id?}`: the models a server lists (`service` left out: the kinds are tried in turn and the answer says which) |
+//! | `POST /admin/models/facts` | `{service, url, model, api_key?, row_id?}`: what the server says of the model now (window, images, thinking, tools), for a row the liveness round has not heard |
 //! | `POST /admin/endpoints/unload` | `{row_id}`: asks the row's server to let go of its model |
 //! | `POST /admin/endpoints/rename` | `{from, to}`: gives a row another id (its name in the API), and the bundles, policies and results that name it |
 //! | `POST`/`GET`/`DELETE /admin/benchmarks` | starts a measurement of the rows, reads the latest results, stops the run (`benchmark`) |
@@ -31,7 +32,7 @@
 //! A secret leaves the router in one place: the answer that makes a token. A
 //! row's key is never in an answer: a row that has one shows `api_key: ""`, and
 //! sent back the same way it keeps its key (below). The key of a discovery
-//! (`api_key` of the body, or the saved key of `row_id`) goes to the URL asked and
+//! or of a model's facts (`api_key` of the body, or the saved key of `row_id`) goes to the URL asked and
 //! is in no answer and no log line (admin-models-discover-unload-2026-11-16.md).
 
 use crate::api::{ApiError, AppState, Principal};
@@ -68,6 +69,7 @@ pub fn routes() -> Router<AppState> {
         .route("/admin/endpoints", get(show_endpoints).put(replace_endpoints))
         .route("/admin/bundles", get(show_bundles).put(replace_bundles))
         .route("/admin/models/discover", post(discover_models))
+        .route("/admin/models/facts", post(model_facts))
         .route("/admin/endpoints/unload", post(unload_endpoint))
         .route("/admin/endpoints/rename", post(rename_endpoint))
         .route("/admin/benchmarks", get(show_benchmarks).post(start_benchmark).delete(stop_benchmark))
@@ -515,6 +517,41 @@ fn same_url(a: &str, b: &str) -> bool {
     a.trim().trim_end_matches('/') == b.trim().trim_end_matches('/')
 }
 
+/// The key a press of the admin asks a server with (a discovery, a model's
+/// facts): the body's `api_key`, else the saved key of `row_id` when the kind
+/// asked and the URL are that row's, else none. A key never goes to a URL it
+/// was not given for, and the environment's fallback key (`OPENAI_API_KEY`) is
+/// the saved row's only.
+struct AskKey {
+    written: Option<String>,
+    saved: Option<AiEndpoint>,
+    url: String,
+}
+
+impl AskKey {
+    /// `404 not_found`: `row_id` names no saved row.
+    async fn of(state: &AppState, api_key: Option<&str>, row_id: Option<&str>, url: &str) -> Result<Self, ApiError> {
+        let written = api_key.map(str::trim).filter(|key| !key.is_empty()).map(str::to_string);
+        let saved = match (&written, row_id) {
+            (None, Some(row_id)) => {
+                let rows = state.db.run(endpoints::load).await.map_err(|error| failed(error, "invalid_endpoints"))?;
+                Some(rows.into_iter().find(|row| row.id.as_deref() == Some(row_id)).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found"))?)
+            }
+            _ => None,
+        };
+        Ok(Self { written, saved, url: url.to_string() })
+    }
+
+    /// The key for a server of `provider`'s kind at the URL asked.
+    fn for_kind(&self, provider: LlmProvider) -> Option<String> {
+        match (&self.written, &self.saved) {
+            (Some(key), _) => Some(key.clone()),
+            (None, Some(row)) if row.service.trim() == provider.as_str() && same_url(&row.url, &self.url) => row.api_key_to_send(),
+            _ => None,
+        }
+    }
+}
+
 /// What a discovery says of a failure to read a list: the code, and the part of
 /// what happened that holds no key (`ListFailure`).
 fn discover_failed(failure: ListFailure) -> ApiError {
@@ -541,20 +578,7 @@ async fn discover_models(State(state): State<AppState>, body: Bytes) -> Result<J
         Some(service) => Some(LlmProvider::of(service).ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "invalid_service"))?),
         None => None,
     };
-    let written = request.api_key.as_deref().map(str::trim).filter(|key| !key.is_empty()).map(str::to_string);
-    let saved = match (&written, &request.row_id) {
-        (None, Some(row_id)) => {
-            let rows = state.db.run(endpoints::load).await.map_err(|error| failed(error, "invalid_endpoints"))?;
-            Some(rows.into_iter().find(|row| row.id.as_deref() == Some(row_id.as_str())).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found"))?)
-        }
-        _ => None,
-    };
-    // A key goes to the URL it was given for, and to the kind the saved row is.
-    let key_for = |provider: LlmProvider| match (&written, &saved) {
-        (Some(key), _) => Some(key.clone()),
-        (None, Some(row)) if row.service.trim() == provider.as_str() && same_url(&row.url, &request.url) => row.api_key_to_send(),
-        _ => None,
-    };
+    let keys = AskKey::of(&state, request.api_key.as_deref(), request.row_id.as_deref(), &request.url).await?;
     let providers: Vec<LlmProvider> = match named {
         Some(provider) => vec![provider],
         None => DISCOVER_ORDER.iter().filter_map(|service| LlmProvider::of(service)).collect(),
@@ -563,7 +587,7 @@ async fn discover_models(State(state): State<AppState>, body: Bytes) -> Result<J
     let mut failure: Option<ListFailure> = None;
     let mut found = None;
     for provider in providers {
-        let server = LlmServer::new(provider, &request.url, key_for(provider), &state.serving.http);
+        let server = LlmServer::new(provider, &request.url, keys.for_kind(provider), &state.serving.http);
         let left = DISCOVER_TIMEOUT.saturating_sub(started.elapsed());
         match tokio::time::timeout(left, server.list_models()).await {
             Err(_) => return Err(ApiError::new(StatusCode::GATEWAY_TIMEOUT, "discover_timeout")),
@@ -615,6 +639,78 @@ async fn discover_models(State(state): State<AppState>, body: Bytes) -> Result<J
         answer["note"] = json!(note);
     }
     Ok(Json(answer))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FactsRequest {
+    service: String,
+    url: String,
+    model: String,
+    /// The key to ask with, as a discovery's (`AskKey`).
+    #[serde(default)]
+    api_key: Option<String>,
+    #[serde(default)]
+    row_id: Option<String>,
+}
+
+/// `POST /admin/models/facts`: what the server at `url` says of `model` now
+/// (its window, images, thinking, tools), read as a row that leaves those
+/// fields empty reads it: the shape of a row's `status[].server`
+/// (model-thinking-fetch-2026-11-25.md). For a row the liveness round has not
+/// heard (not saved yet, or changed since), the admin screen asks on a press.
+///
+/// The server is asked as the round asks it, with no model pulled or loaded,
+/// and with a catalog of the press's own: a server the admin has just fixed is
+/// asked again and not read from a minute-old miss, and what a typed URL
+/// answers is not kept for the calls. Its list is asked too, so that a server
+/// that is down or refuses the key is told from one that says nothing of the
+/// model (an OpenAI-compatible server other than a llama-server says nothing
+/// of thinking): those fail with a discovery's codes. `listed` is whether
+/// the list names the model.
+async fn model_facts(State(state): State<AppState>, body: Bytes) -> Result<Json<Value>, ApiError> {
+    use llm_wire::llm::{LlmClient, LlmRow, ModelCatalog};
+    let request: FactsRequest = read_body(&body)?;
+    check_discover_url(&request.url)?;
+    let provider = LlmProvider::of(request.service.trim()).ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "invalid_service"))?;
+    let model = request.model.trim();
+    if model.is_empty() || model.len() > 512 {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_model"));
+    }
+    let keys = AskKey::of(&state, request.api_key.as_deref(), request.row_id.as_deref(), &request.url).await?;
+    let key = keys.for_kind(provider);
+    let row = LlmRow {
+        id: request.row_id.clone().unwrap_or_default(),
+        provider,
+        url: request.url.trim().to_string(),
+        api_key: key.clone(),
+        model: model.to_string(),
+        temperature: None,
+        context_length: None,
+        images: None,
+        thinking: None,
+        thinking_level: None,
+        thinking_levels: Vec::new(),
+        thinking_wire: None,
+    };
+    let catalog = ModelCatalog::new(crate::completion::NoPull).with_ollama_window(ai_router_core::config::ollama_window());
+    let server = LlmServer::new(provider, &request.url, key, &state.serving.http);
+    let client = LlmClient::new(&row, &state.serving.http);
+    let asked = async { tokio::join!(server.list_models(), client.facts_without_pull(&catalog)) };
+    let (list, facts) = tokio::time::timeout(DISCOVER_TIMEOUT, asked).await.map_err(|_| ApiError::new(StatusCode::GATEWAY_TIMEOUT, "discover_timeout"))?;
+    // An Ollama lists a model named without a tag as `:latest`.
+    let listed = list.map_err(discover_failed)?.models.iter().any(|listed| listed.id == model || !model.contains(':') && listed.id == format!("{model}:latest"));
+    let said = match facts {
+        Ok(facts) => client.abilities_of(Some(&facts), &catalog),
+        // The server answered its list: what fails is its word on the model (an Ollama that lacks it).
+        Err(_) if !listed => Default::default(),
+        Err(error) => {
+            let detail: String = if row.api_key.is_some() { error.split(": ").next().unwrap_or_default().to_string() } else { error };
+            return Err(ApiError::new(StatusCode::BAD_GATEWAY, "facts_failed").detail(detail.chars().take(300).collect::<String>()));
+        }
+    };
+    tracing::debug!(service = provider.as_str(), url = request.url.trim(), model, listed, thinking = ?said.thinking, "a server was asked of a model for the admin");
+    Ok(Json(json!({"context_length": said.window, "images": said.images, "thinking": said.thinking, "tools": said.tools, "listed": listed})))
 }
 
 // ---------------------------------------------------------- activity and the GPUs
@@ -798,7 +894,7 @@ mod tests {
     async fn only_an_admin_token_gets_in() {
         let env = Env::new(table());
         let app = env.token("app", APP);
-        for (method, path) in [("GET", "/admin/tokens"), ("POST", "/admin/tokens"), ("DELETE", "/admin/tokens/x"), ("PUT", "/admin/tokens/x/policy"), ("GET", "/admin/endpoints"), ("PUT", "/admin/endpoints"), ("GET", "/admin/bundles"), ("PUT", "/admin/bundles"), ("POST", "/admin/models/discover"), ("POST", "/admin/endpoints/unload"), ("POST", "/admin/endpoints/rename"), ("POST", "/admin/benchmarks"), ("GET", "/admin/benchmarks"), ("DELETE", "/admin/benchmarks"), ("GET", "/admin/docs"), ("GET", "/admin/activity"), ("GET", "/admin/gpus"), ("GET", "/admin/disabled"), ("PUT", "/admin/disabled"), ("PUT", "/admin/tokens/x/disabled")] {
+        for (method, path) in [("GET", "/admin/tokens"), ("POST", "/admin/tokens"), ("DELETE", "/admin/tokens/x"), ("PUT", "/admin/tokens/x/policy"), ("GET", "/admin/endpoints"), ("PUT", "/admin/endpoints"), ("GET", "/admin/bundles"), ("PUT", "/admin/bundles"), ("POST", "/admin/models/discover"), ("POST", "/admin/models/facts"), ("POST", "/admin/endpoints/unload"), ("POST", "/admin/endpoints/rename"), ("POST", "/admin/benchmarks"), ("GET", "/admin/benchmarks"), ("DELETE", "/admin/benchmarks"), ("GET", "/admin/docs"), ("GET", "/admin/activity"), ("GET", "/admin/gpus"), ("GET", "/admin/disabled"), ("PUT", "/admin/disabled"), ("PUT", "/admin/tokens/x/disabled")] {
             let answer = env.send(&app, method, path, &[], Some("application/json"), b"{}".to_vec()).await;
             assert_eq!((answer.status, answer.code().as_str()), (StatusCode::FORBIDDEN, "admin_required"), "{method} {path}");
         }
@@ -1150,6 +1246,96 @@ mod tests {
         let wrong = discover(&env, &admin, json!({"service": "openai", "url": other.url, "api_key": "WRONG-KEY-7f3a"})).await;
         assert_eq!(wrong.code(), "discover_refused");
         assert!(!wrong.text().contains("WRONG-KEY"));
+        assert!(!logs.text().contains("-7f3a"), "no key in the log: {}", logs.text());
+    }
+
+    /// A stand-in OpenAI-compatible server: `/v1/models` lists `models`, `/props` answers `props` (404 without), and
+    /// every request's `Authorization` is noted.
+    async fn openai_server(models: &[&str], props: Option<Value>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<Option<String>>>>) {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let noted = seen.clone();
+        let list = json!({"object": "list", "data": models.iter().map(|id| json!({"id": id, "object": "model"})).collect::<Vec<_>>()});
+        let app = axum::Router::new().fallback(move |uri: axum::http::Uri, headers: axum::http::HeaderMap| {
+            let (noted, list, props) = (noted.clone(), list.clone(), props.clone());
+            async move {
+                noted.lock().unwrap().push(headers.get("authorization").and_then(|value| value.to_str().ok()).map(str::to_string));
+                match (uri.path(), props) {
+                    ("/v1/models", _) => (StatusCode::OK, Json(list)),
+                    ("/props", Some(props)) => (StatusCode::OK, Json(props)),
+                    _ => (StatusCode::NOT_FOUND, Json(json!({"error": "not found"}))),
+                }
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (url, seen)
+    }
+
+    async fn facts(env: &Env, token: &str, body: Value) -> Answer {
+        env.post_json(token, "/admin/models/facts", &[], body).await
+    }
+
+    /// A press asks the server of the model now (model-thinking-fetch-2026-11-25.md): a llama-server says by its
+    /// template whether the model can stop thinking; a server that says nothing of thinking is told from one that
+    /// cannot be reached or refuses the key; a model the list does not name is said to be missing.
+    #[tokio::test]
+    async fn a_model_s_facts_are_asked_on_a_press() {
+        let env = Env::new(table());
+        let admin = env.token("admin", ADMIN);
+        let props = |template: &str| json!({"default_generation_settings": {"n_ctx": 8192, "params": {}}, "modalities": {"vision": true}, "chat_template": template, "chat_template_caps": {"supports_tools": true, "supports_tool_calls": true, "supports_system_role": true}});
+
+        let (switch, _) = openai_server(&["m"], Some(props("{%- if enable_thinking is defined -%}"))).await;
+        let said = facts(&env, &admin, json!({"service": "openai", "url": switch, "model": "m"})).await;
+        assert_eq!(said.status, StatusCode::OK, "{}", said.text());
+        assert_eq!(said.json(), json!({"context_length": 8192, "images": true, "thinking": "toggle", "tools": true, "listed": true}));
+
+        let (plain_template, _) = openai_server(&["m"], Some(props("{{ messages }}"))).await;
+        assert_eq!(facts(&env, &admin, json!({"service": "openai", "url": plain_template, "model": "m"})).await.json()["thinking"], "none");
+
+        // A server with no `/props` (vLLM, a hosted API) answers its list and says nothing of thinking: not a failure.
+        let (silent, _) = openai_server(&["m"], None).await;
+        let said = facts(&env, &admin, json!({"service": "openai", "url": silent, "model": "m"})).await;
+        assert_eq!(said.status, StatusCode::OK, "{}", said.text());
+        assert_eq!(said.json(), json!({"context_length": null, "images": null, "thinking": null, "tools": null, "listed": true}));
+        assert_eq!(facts(&env, &admin, json!({"service": "openai", "url": silent, "model": "other"})).await.json()["listed"], false);
+
+        // Nothing listens: a discovery's code, not a silence.
+        let gone = facts(&env, &admin, json!({"service": "openai", "url": "http://127.0.0.1:9/v1", "model": "m"})).await;
+        assert_eq!((gone.status, gone.code().as_str()), (StatusCode::BAD_GATEWAY, "discover_unreachable"));
+
+        assert_eq!(facts(&env, &admin, json!({"service": "openai", "url": silent, "model": " "})).await.code(), "invalid_model");
+        assert_eq!(facts(&env, &admin, json!({"service": "whisper", "url": silent, "model": "m"})).await.code(), "invalid_service");
+        assert_eq!(facts(&env, &admin, json!({"service": "openai", "url": "http://169.254.169.254/v1", "model": "m"})).await.code(), "invalid_url");
+        assert_eq!(facts(&env, &admin, json!({"service": "openai", "url": silent})).await.code(), "invalid_json");
+    }
+
+    /// A model's facts are asked with a discovery's key: the saved row's at its own URL, a typed one over it, none
+    /// elsewhere, and never in the answer or the log.
+    #[tokio::test]
+    async fn a_model_s_facts_are_asked_with_a_discovery_s_key() {
+        let logs = crate::testing::Logs::capture();
+        let mock = MockLlamaRouter::start(&[("qwen", "loaded")], "SAVED-KEY-7f3a").await;
+        let env = Env::new(json!([row_at(&mock.url, Some("SAVED-KEY-7f3a"), Some(true), "qwen")]));
+        let admin = env.token("admin", ADMIN);
+
+        // A model not saved yet, on the saved server: its key is the saved row's.
+        let said = facts(&env, &admin, json!({"service": "openai", "url": mock.url, "model": "qwen", "row_id": "row-qwen"})).await;
+        assert_eq!(said.status, StatusCode::OK, "{}", said.text());
+        assert_eq!(said.json()["listed"], true);
+        assert!(!said.text().contains("SAVED-KEY"));
+        assert_eq!(mock.seen().last().unwrap().authorization.as_deref(), Some("Bearer SAVED-KEY-7f3a"));
+
+        let (elsewhere, seen) = openai_server(&["qwen"], None).await;
+        assert_eq!(facts(&env, &admin, json!({"service": "openai", "url": elsewhere, "model": "qwen", "row_id": "row-qwen"})).await.status, StatusCode::OK);
+        assert!(seen.lock().unwrap().iter().all(Option::is_none), "no key went to a URL it was not given for");
+        assert_eq!(facts(&env, &admin, json!({"service": "openai", "url": elsewhere, "model": "qwen", "api_key": "TYPED-KEY-7f3a"})).await.status, StatusCode::OK);
+        assert!(seen.lock().unwrap().iter().any(|key| key.as_deref() == Some("Bearer TYPED-KEY-7f3a")));
+
+        let refused = facts(&env, &admin, json!({"service": "openai", "url": mock.url, "model": "qwen", "api_key": "WRONG-KEY-7f3a"})).await;
+        assert_eq!((refused.status, refused.code().as_str()), (StatusCode::BAD_GATEWAY, "discover_refused"));
+        assert!(!refused.text().contains("WRONG-KEY"));
+        assert_eq!(facts(&env, &admin, json!({"service": "openai", "url": mock.url, "model": "qwen", "row_id": "nobody"})).await.status, StatusCode::NOT_FOUND);
         assert!(!logs.text().contains("-7f3a"), "no key in the log: {}", logs.text());
     }
 

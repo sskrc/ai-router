@@ -4,7 +4,7 @@ import type { Bundle, TokenRow } from '../../../../api/types';
 import { SERVICE_KINDS, kindOf } from '../kinds';
 import type { BackendRow } from '../kinds';
 import {
-    applySelection, canUnloadRow, changeServerKind, discoverErrorKey, discoverRequestFor, filterModels, idMaker, idOf, isLocalAddress, isMixed, isUsableId, modelItems, modelsOf, renameInRows,
+    applySelection, canUnloadRow, changeServerKind, discoverErrorKey, discoverRequestFor, factsRequestFor, filterModels, idMaker, idOf, isLocalAddress, isMixed, isUsableId, modelItems, modelsOf, renameInRows,
     newServerRows, patchServer, referencesOf, removedRows, serversNeedingKey, serversOf, statusOfServer, suggestedGroup, takenIds, typedModels, withAll,
 } from '../serverModel';
 
@@ -203,8 +203,17 @@ describe('what is asked of the server for its models', () => {
         expect(discoverRequestFor(blank, serversOf(blank)[0], saved)).toBeUndefined();
     });
 
+    // model-thinking-fetch-2026-11-25.md: a model's facts are asked of its server as its list is, with the row's model.
+    it('asks a model\'s facts of the server as a discovery does, with the row\'s model', () => {
+        const rows = [strata('a'), strata('b', { id: undefined, model: ' new-model ' })];
+        const server = serversOf(rows)[0];
+        expect(factsRequestFor(rows, server, saved, rows[1])).toEqual({ service: 'openai', url: 'http://192.168.1.20:8080/v1', row_id: 's-a', model: 'new-model' });
+        expect(factsRequestFor(rows, server, saved, { ...rows[1], model: ' ' })).toBeUndefined();
+        expect(factsRequestFor([whisper], serversOf([whisper])[0], [], whisper)).toBeUndefined();
+    });
+
     it('words each code the router answers with, and any other', () => {
-        for (const code of ['invalid_url', 'discover_unreachable', 'discover_refused', 'discover_timeout', 'discover_unreadable']) {
+        for (const code of ['invalid_url', 'discover_unreachable', 'discover_refused', 'discover_timeout', 'discover_unreadable', 'invalid_model', 'facts_failed']) {
             expect(discoverErrorKey(new AdminApiError(502, code))).toBe(`admin.servers.discover.errors.${code}`);
         }
         expect(discoverErrorKey(new AdminApiError(0, 'unreachable'))).toBe('admin.servers.discover.errors.router_unreachable');

@@ -25,7 +25,7 @@ describe('the routes', () => {
   })
 
   it('are the ones the client builds', () => {
-    const built = [adminRoutes.tokens, adminRoutes.token('x'), adminRoutes.tokenPolicy('x'), adminRoutes.tokenDisabled('x'), adminRoutes.endpoints, adminRoutes.unloadEndpoint, adminRoutes.renameEndpoint, adminRoutes.discoverModels, adminRoutes.bundles, adminRoutes.arbiter, adminRoutes.benchmarks, adminRoutes.docs, adminRoutes.disabled].map((path) => path.replace(/\/x(\/|$)/, '/:id$1'))
+    const built = [adminRoutes.tokens, adminRoutes.token('x'), adminRoutes.tokenPolicy('x'), adminRoutes.tokenDisabled('x'), adminRoutes.endpoints, adminRoutes.unloadEndpoint, adminRoutes.renameEndpoint, adminRoutes.discoverModels, adminRoutes.modelFacts, adminRoutes.bundles, adminRoutes.arbiter, adminRoutes.benchmarks, adminRoutes.docs, adminRoutes.disabled].map((path) => path.replace(/\/x(\/|$)/, '/:id$1'))
     expect(built.sort()).toEqual([...ROUTE_PATTERNS].sort())
   })
 

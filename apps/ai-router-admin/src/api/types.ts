@@ -139,6 +139,24 @@ export interface DiscoverAnswer {
   note?: string
 }
 
+/**
+ * What `POST /admin/models/facts` asks: a discovery's server and key (`DiscoverRequest`, its kind named), and the
+ * model to ask it of.
+ */
+export interface ModelFactsRequest extends DiscoverRequest {
+  service: NonNullable<DiscoverRequest['service']>
+  model: string
+}
+
+/**
+ * What the server says of the model now, in a row's `server` shape (model-thinking-fetch-2026-11-25.md); each
+ * field null where it does not say (an OpenAI-compatible server other than a llama-server says nothing of thinking).
+ * `listed`: its model list names the model.
+ */
+export interface ModelFactsAnswer extends ServerSaid {
+  listed: boolean
+}
+
 /** `POST /admin/endpoints/unload`: `released: false` comes with `detail`, the reason in Japanese. */
 export interface UnloadAnswer {
   released: boolean

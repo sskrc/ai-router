@@ -1,6 +1,8 @@
+import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { PowerOff, Trash2 } from 'lucide-react'
-import type { ActivityEntry, RowStatus } from '../../../api/types'
+import type { AdminApi } from '../../../api/client'
+import type { ActivityEntry, ModelFactsAnswer, ModelFactsRequest, RowStatus } from '../../../api/types'
 import { KindMark } from '../../../kinds/KindMark'
 import { spanText } from '../../../utils/format'
 import { ModelFields, ThinkingFields } from '../../endpoints/editor/LlmFields'
@@ -11,6 +13,7 @@ import { hostOf } from '../../endpoints/editor/endpointRows'
 import { SERVICE_KINDS, hasField, kindOf } from '../../endpoints/editor/kinds'
 import type { BackendRow } from '../../endpoints/editor/kinds'
 import { modelName } from '../../endpoints/editor/serverModel'
+import { askKey, useAsk } from '../../endpoints/editor/useDiscover'
 import ApiNameField from './ApiNameField'
 import { OffBadge, OffButton } from './OffSwitch'
 import type { OffProps } from './OffSwitch'
@@ -20,8 +23,9 @@ import styles from './Pane.module.css'
 /**
  * One model of a chat server (the third level of the models tree, admin-tree-2026-11-22.md): its state, unload,
  * its latest failure and its own fields (id, name, context, temperature, thinking, parallel). A field left empty
- * shows what the server said of the model in the last round (model-facts-from-backend-2026-11-22.md). What the
- * server shares (address, key, GPU group, router mode) is on the server's pane.
+ * shows what the server said of the model in the last round (model-facts-from-backend-2026-11-22.md), or, once the
+ * admin has asked it on a press, what it said then (model-thinking-fetch-2026-11-25.md). What the server shares
+ * (address, key, GPU group, router mode) is on the server's pane.
  */
 const ModelPane: React.FC<{
   row: BackendRow
@@ -43,11 +47,20 @@ const ModelPane: React.FC<{
   onUnload: () => void
   onRemove: () => void
   onSelectServer: () => void
-}> = ({ row, status, disabled, unloadWay, unloadReady, failure, failuresKnown, now, onPatch, rename, off, onUnload, onRemove, onSelectServer }) => {
+  /** The way to ask the server of the model now; without it, no press is drawn. */
+  api?: AdminApi
+  /** The question for the row as it stands (`factsRequestFor`); none where it cannot be asked yet. */
+  factsRequest?: ModelFactsRequest
+}> = ({ row, status, disabled, unloadWay, unloadReady, failure, failuresKnown, now, onPatch, rename, off, onUnload, onRemove, onSelectServer, api, factsRequest }) => {
   const { t } = useTranslation()
+  const asked = useAsk(useCallback((request: ModelFactsRequest) => (api ? api.modelFacts(request) : Promise.reject(new Error('no api'))), [api]))
+  // An answer stands for the server, key and model it was asked of: once one of them changes, it is not shown.
+  const factsState = asked.state.phase !== 'idle' && factsRequest && asked.state.for === askKey(factsRequest) ? asked.state : { phase: 'idle' as const }
+  const fetched: ModelFactsAnswer | undefined = factsState.phase === 'done' ? factsState.answer : undefined
+  const fetch = api ? { ready: factsRequest !== undefined, state: factsState, run: () => { if (factsRequest) asked.run(factsRequest) } } : undefined
   const kind = kindOf(SERVICE_KINDS, row.service)
   const name = modelName(row) || t('admin.servers.model.noName')
-  const props = { row, kind, disabled, idPrefix: `model-${row.id ?? 'new'}`, onPatch, server: status?.server }
+  const props = { row, kind, disabled, idPrefix: `model-${row.id ?? 'new'}`, onPatch, server: fetched ?? status?.server }
   const showLoaded = status?.loaded !== undefined && status.loaded !== null && (Boolean(kind?.can_unload) || row.router_mode === true)
   const kindLabel = t(`admin.kinds.services.${row.service}.label`, row.service)
 
@@ -101,7 +114,7 @@ const ModelPane: React.FC<{
       )}
       {hasField(kind, 'thinking') && (
         <RowBlock title={t('rowEditor.blocks.thinking')}>
-          <ThinkingFields {...props} />
+          <ThinkingFields {...props} fetch={fetch} />
         </RowBlock>
       )}
       {hasField(kind, 'max_parallel') && (
