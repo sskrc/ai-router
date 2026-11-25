@@ -280,22 +280,55 @@ struct ReplaceEndpoints {
 
 /// The rows to keep: `rows` as read from the body (`raw` is what the body said
 /// of each, before it was read), with the keys of the rows that were sent back
-/// as they were shown. A row's key is kept when the body gives `api_key: ""`
-/// and the row of that id in `current` is still at the same URL (a key goes to
-/// the URL it was given for: a row moved to another one has to be given its key
-/// again). A key left out of the row is removed; a key written is the new key.
-fn keep_keys(mut rows: Vec<AiEndpoint>, raw: &[Value], current: &[AiEndpoint]) -> Vec<AiEndpoint> {
-    for (row, raw) in rows.iter_mut().zip(raw) {
+/// as they were shown (`api_key: ""`). A key belongs to its server (a kind at an
+/// address) and goes to the URL it was given for:
+///
+/// - the row of that id in `current`, still at the same URL, keeps its key;
+/// - else a row new to the server (a model added to it) takes the key the
+///   server's saved rows have (`current` rows of the same service at the same
+///   URL), when they have one key between them. The admin is not asked to type
+///   it again for each model (key-follows-server-2026-11-25.md).
+///
+/// A row sent back with no key to keep (moved to another address, or a server
+/// whose rows have different keys) refuses the table, naming the rows: the key
+/// is typed again rather than lost without a word. A key left out of the row
+/// is removed; a key written is the new key.
+fn keep_keys(mut rows: Vec<AiEndpoint>, raw: &[Value], current: &[AiEndpoint]) -> Result<Vec<AiEndpoint>, Error> {
+    let mut lost: Vec<String> = Vec::new();
+    for (index, (row, raw)) in rows.iter_mut().zip(raw).enumerate() {
         let sent_back = raw.get("api_key").and_then(Value::as_str).is_some_and(|key| key.trim().is_empty());
         if !sent_back {
             continue;
         }
-        let before = current.iter().find(|before| before.id.is_some() && before.id == row.id);
-        if let Some(before) = before.filter(|before| before.url == row.url) {
-            row.api_key = before.api_key.clone();
+        let own = current
+            .iter()
+            .find(|before| before.id.is_some() && before.id == row.id && same_url(&before.url, &row.url))
+            .and_then(|before| before.api_key.clone());
+        match own.or_else(|| server_key(current, row)) {
+            Some(key) => row.api_key = Some(key),
+            None => lost.push(format!("row {index} ({})", row.id.as_deref().unwrap_or("-"))),
         }
     }
-    rows
+    if lost.is_empty() {
+        Ok(rows)
+    } else {
+        Err(Error::Invalid(format!(
+            "{} sent api_key \"\" (keep the saved key), but no saved row of the same kind at that URL has one key to give: give the key",
+            lost.join(", ")
+        )))
+    }
+}
+
+/// The key of the server `row` is on: the one key the saved rows of the same
+/// service at the same URL have. None for no key there, or more than one.
+fn server_key(current: &[AiEndpoint], row: &AiEndpoint) -> Option<String> {
+    let mut keys = current
+        .iter()
+        .filter(|before| before.service == row.service && same_url(&before.url, &row.url))
+        .filter_map(|before| before.api_key.as_deref())
+        .filter(|key| !key.trim().is_empty());
+    let first = keys.next()?;
+    keys.all(|key| key == first).then(|| first.to_string())
 }
 
 async fn replace_endpoints(State(state): State<AppState>, body: Bytes) -> Result<Json<Value>, ApiError> {
@@ -305,7 +338,7 @@ async fn replace_endpoints(State(state): State<AppState>, body: Bytes) -> Result
         .db
         .run(move |db: &Db| {
             let current = endpoints::load(db)?;
-            let rows = keep_keys(endpoints::parse(&text)?, &request.rows, &current);
+            let rows = keep_keys(endpoints::parse(&text)?, &request.rows, &current)?;
             let imported = endpoints::replace(db, &rows)?;
             let lost = bundles::lost_members(&bundles::load(db)?, &rows);
             Ok((imported, lost, rows))
@@ -979,12 +1012,54 @@ mod tests {
         assert_eq!(stored[0].api_key.as_deref(), Some("NEW-KEY"), "a key written is the new key");
         assert_eq!(stored[1].api_key, None, "a key left out is removed");
 
-        // The first row moves to another URL and is sent back with its blank key: the key does not follow.
+        // The first row moves to another URL and is sent back with its blank key: the key does not follow, and
+        // the table is refused rather than saved without it.
         let mut rows = env.get(&admin, "/admin/endpoints").await.json()["rows"].clone();
         rows[0]["url"] = json!("http://10.0.0.9:11434");
+        let refused = put(&env, &admin, "/admin/endpoints", json!({"rows": rows})).await;
+        assert_eq!((refused.status, refused.code().as_str()), (StatusCode::BAD_REQUEST, "invalid_endpoints"), "{}", refused.text());
+        assert!(refused.json()["error"]["detail"].as_str().unwrap().contains("row 0 (local)"));
+        assert!(!refused.text().contains("NEW-KEY"));
+        assert_eq!(crate::endpoints::load(&env.db).unwrap()[0].api_key.as_deref(), Some("NEW-KEY"), "nothing changed");
+        // A trailing slash is the same address.
+        let mut rows = env.get(&admin, "/admin/endpoints").await.json()["rows"].clone();
+        rows[0]["url"] = json!("http://127.0.0.1:11434/");
+        assert_eq!(put(&env, &admin, "/admin/endpoints", json!({"rows": rows})).await.status, StatusCode::OK);
+        assert_eq!(crate::endpoints::load(&env.db).unwrap()[0].api_key.as_deref(), Some("NEW-KEY"));
+    }
+
+    /// A model added to a server whose key is saved takes the server's key: the
+    /// admin does not type it for each model (key-follows-server-2026-11-25.md).
+    /// Not across kinds or addresses, and not when the server's rows have
+    /// different keys (then the table is refused, naming the row).
+    #[tokio::test]
+    async fn a_model_added_to_a_server_takes_its_saved_key() {
+        let env = Env::new(table());
+        let admin = env.token("admin", ADMIN);
+        let mut rows = env.get(&admin, "/admin/endpoints").await.json()["rows"].as_array().unwrap().clone();
+        rows.push(json!({"service": "ollama", "url": "http://127.0.0.1:11434/", "model": "qwen3", "id": "qwen", "group": "gpu1", "api_key": ""}));
         let saved = put(&env, &admin, "/admin/endpoints", json!({"rows": rows})).await;
-        assert_eq!(saved.status, StatusCode::OK);
-        assert_eq!(crate::endpoints::load(&env.db).unwrap()[0].api_key, None);
+        assert_eq!(saved.status, StatusCode::OK, "{}", saved.text());
+        assert!(!saved.text().contains("UPSTREAM-KEY"));
+        let stored = crate::endpoints::load(&env.db).unwrap();
+        assert_eq!(stored.iter().find(|row| row.id.as_deref() == Some("qwen")).unwrap().api_key.as_deref(), Some("UPSTREAM-KEY"));
+
+        let refused = |rows: Vec<Value>| {
+            let (env, admin) = (&env, admin.clone());
+            async move { put(env, &admin, "/admin/endpoints", json!({"rows": rows})).await }
+        };
+        let mut other_kind = rows.clone();
+        other_kind.push(json!({"service": "openai", "url": "http://127.0.0.1:11434", "model": "x", "id": "x", "group": "gpu1", "api_key": ""}));
+        assert_eq!(refused(other_kind).await.code(), "invalid_endpoints", "another kind at the address is another server");
+
+        // Two keys at one address (two accounts): which one is not guessed.
+        let mut two = env.get(&admin, "/admin/endpoints").await.json()["rows"].as_array().unwrap().clone();
+        two.push(json!({"service": "openai", "url": "https://x.example.com/v1", "model": "gemma4-b", "id": "cloud-b", "group": "cloud", "api_key": "OTHER-KEY"}));
+        assert_eq!(put(&env, &admin, "/admin/endpoints", json!({"rows": two.clone()})).await.status, StatusCode::OK);
+        two.push(json!({"service": "openai", "url": "https://x.example.com/v1", "model": "gemma4-c", "id": "cloud-c", "group": "cloud", "api_key": ""}));
+        let answer = refused(two).await;
+        assert_eq!(answer.code(), "invalid_endpoints");
+        assert!(answer.json()["error"]["detail"].as_str().unwrap().contains("(cloud-c)"));
     }
 
     #[tokio::test]

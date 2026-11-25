@@ -56,7 +56,7 @@ curl -sS -X POST $AI_ROUTER_URL/admin/tokens -H "Authorization: Bearer $AI_ROUTE
 - **LLM の行 (`ollama`・`openai`・`anthropic`・`strata`) は 1 行 = 1 モデル**です。同じ URL にモデルごとの行を並べます。
 - 取り込みは厳密です: 形の違う行・知らない種類・URL のない行・同じ id の行が 1 つでもあれば、行の番号を挙げて断り (`400 invalid_endpoints`)、表は変わりません。空の表も断ります。id の無い行には、`service`・`url`・`model` から決まる id を付けます。
 - **行の id は、API でのモデルの名前**です (`GET /v1/models` の `id`、要求の `model`)。管理画面は、新しい行の id をモデルの名前から作ります (`/` などは `-` に。ほかの行か束と重なれば `-<GPU グループ>`、`-2`…)。id を替えるのは `PUT` でなく `rename` で: `PUT` で id を書き換えると、別の行として扱われ、鍵が残らず、束からも抜けます。
-- **鍵の扱い**: `PUT` で行の `api_key` が `""` なら、同じ id・同じ URL の今の行の鍵を残します。欄が無ければ鍵を消します。文字があれば、それが新しい鍵です。URL を変えた行は、`""` でも鍵を引き継ぎません (鍵はもらった URL にだけ送るため)。`GET` の表示のまま送れば、鍵は変わりません。
+- **鍵の扱い**: 鍵はサーバー (種類と URL の組) のものです。`PUT` で行の `api_key` が `""` なら、同じ id・同じ URL (末尾の `/` は見ない) の今の行の鍵を残します。そういう行が無い (サーバーに足したモデルの行) なら、同じ種類・同じ URL の保存済みの行の鍵を使います ([key-follows-server-2026-11-25.md](../AI/prs/key-follows-server-2026-11-25.md))。どちらでも鍵が決まらない行 (URL を変えた行。鍵はもらった URL にだけ送るため。または、同じ URL の行どうしで鍵が違う) は、行の番号と id を `error.detail` に挙げて表ごと断ります (`400 invalid_endpoints`。鍵を黙って落とさない)。欄が無ければ鍵を消します。文字があれば、それが新しい鍵です。`GET` の表示のまま送れば、鍵は変わりません。
 - `reach` は URL から決まります: `this_machine` (ループバック)・`other_node` (私的なアドレス・ローカルの名前)・`hosted_api` (公開アドレス)。`liveness` は `up`・`down`・`unknown`。`error` は、鍵のある行では `": "` より前だけ (`HTTP 401 Unauthorized`)。
 - `tts-wrapper`・`triposr`・`hyperflow` の行は、URL が私的なアドレスでなければ設定の検査が `needs_private_address` で断ります。鍵は `X-API-Key` で、その行の URL にだけ送ります ([ai-router.md の「別の機械のエンジン」](../ai-router.md#別の機械のエンジン-tts-wrappertriposrhyperflow))。
 

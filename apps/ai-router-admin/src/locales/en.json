@@ -704,7 +704,7 @@
     },
     "servers": {
       "mixedGroup": "The models of this server are on different GPUs. Choosing one here sets them all.",
-      "keyNeeded": "The saved key does not carry over to a model you added or to a changed URL. Type the key again.",
+      "keyNeeded": "The saved key does not carry over to a server whose URL changed (a key goes only to the URL it was given for). Type the key.",
       "keyNeededPlaceholder": "Type the key again",
       "keyNeededBar": "Before saving, a server needs its key typed again.",
       "models": {

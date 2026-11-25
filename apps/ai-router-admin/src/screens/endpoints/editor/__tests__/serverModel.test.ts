@@ -213,13 +213,17 @@ describe('what is asked of the server for its models', () => {
     });
 });
 
-describe('a key the router holds does not follow a new row', () => {
-    it('needs typing again for a server whose rows were added or moved, and not for one saved as it was', () => {
+describe('a key the router holds follows its server, not a move', () => {
+    it('needs nothing typed for a model added to a server whose key is saved, and typing again for a server moved', () => {
         const saved = [strata('a')];
         const added = [strata('a'), strata('b', { id: 'new-b' })];
-        expect([...serversNeedingKey(added, serversOf(added), saved)]).toEqual(['s-a']);
+        expect(serversNeedingKey(added, serversOf(added), saved).size).toBe(0);
+        const slash = [strata('a', { url: `${strata('a').url}/` })];
+        expect(serversNeedingKey(slash, serversOf(slash), saved).size).toBe(0);
         const moved = [strata('a', { url: 'http://192.168.1.21:8080/v1' })];
         expect([...serversNeedingKey(moved, serversOf(moved), saved)]).toEqual(['s-a']);
+        const movedWithNew = [strata('a', { url: 'http://192.168.1.21:8080/v1' }), strata('b', { id: 'new-b', url: 'http://192.168.1.21:8080/v1' })];
+        expect([...serversNeedingKey(movedWithNew, serversOf(movedWithNew), saved)]).toEqual(['s-a']);
         expect(serversNeedingKey(saved, serversOf(saved), saved).size).toBe(0);
         const typed = [strata('a', { api_key: 'sk-new' }), strata('b', { id: 'new-b', api_key: 'sk-new' })];
         expect(serversNeedingKey(typed, serversOf(typed), saved).size).toBe(0);

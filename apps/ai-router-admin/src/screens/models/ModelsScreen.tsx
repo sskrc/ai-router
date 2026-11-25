@@ -153,7 +153,7 @@ const ModelsScreen: React.FC = () => {
       const left = previous.filter((row) => !row.id || !gone.has(row.id))
       return isChanged(left, next) ? left : undefined
     })
-    const canUndo = removed.length === 0 || undoable(removed)
+    const canUndo = removed.length === 0 || undoable(removed, next)
     const warn = warnOf(answer)
     say(warn ? `${message} ${warn}` : message, canUndo ? { label: t('admin.models.undo'), run: () => void undo(before) } : undefined, warn ? 'warn' : undefined)
     setReview(undefined)

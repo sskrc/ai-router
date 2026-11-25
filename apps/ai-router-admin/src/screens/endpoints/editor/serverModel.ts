@@ -276,17 +276,19 @@ export function discoverErrorKey(error: AdminApiError): string {
 }
 
 /**
- * The servers whose new or moved rows would lose the key: a row sent back as `""` keeps the key only when the
- * router already holds a row of that id at that very address (`keep_keys`). A model added to a server whose key is
- * saved, or a server moved to another address, has to be given the key again.
+ * The servers whose rows would lose the key: a row sent back as `""` keeps the key the router holds for its row of
+ * that id at that address, or else takes the key of its server, the saved rows of the same kind at the same address
+ * (`keep_keys`, key-follows-server-2026-11-25.md). A model added to a server whose key is saved needs nothing typed;
+ * a server moved to another address has to be given the key again (a key goes to the address it was given for).
  */
 export function serversNeedingKey(rows: readonly BackendRow[], servers: readonly Server[], saved: readonly BackendRow[]): Set<string> {
     const need = new Set<string>();
     for (const server of servers) {
         const lost = rowsOf(rows, server).some((row) => {
             if (row.api_key !== '') return false;
-            const before = saved.find((one) => one.id !== undefined && one.id === row.id);
-            return !before || before.url !== row.url;
+            const own = saved.some((one) => one.id !== undefined && one.id === row.id && normalUrl(one.url) === normalUrl(row.url));
+            const serverHasKey = saved.some((one) => one.service === row.service && normalUrl(one.url) === normalUrl(row.url) && one.api_key === '');
+            return !own && !serverHasKey;
         });
         if (lost) need.add(server.key);
     }
