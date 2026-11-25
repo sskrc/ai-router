@@ -457,7 +457,8 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
     // An Anthropic row that takes the system messages in their place is sent
     // them there, and every thought; any other has the ones said joined to its
     // `system` (`anthropic_wire::Notes`).
-    let wire = row.wire();
+    // What the model was found to do when tried fills what the row leaves empty (model-checks-2026-11-25.md).
+    let wire = state.liveness.checks().fill(row.wire());
     let in_place = row.provider == LlmProvider::Anthropic && (serving.system_in_place)(&wire);
     request.settle_system(in_place);
     attach_thinking(&mut request, &row, picked.keeps_thinking);

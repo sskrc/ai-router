@@ -1,5 +1,5 @@
 import type { GpuGroupSnapshot, LeaseClass } from '@sskrc/ai-router-types/arbiter'
-import type { AiEndpoint, ThinkingSupport } from '@sskrc/ai-router-types/aiSettings'
+import type { AiEndpoint, ThinkingSupport, ThinkingWire } from '@sskrc/ai-router-types/aiSettings'
 
 /**
  * What the admin API says (router/src/admin.rs). The policy is
@@ -98,6 +98,8 @@ export interface RowStatus {
   problem?: Problem | null
   /** An LLM row's server's word; null until a round hears it, absent from a router before 2026-11-22. */
   server?: ServerSaid | null
+  /** What was found when the admin tried the model (`POST /admin/models/check`), kept by the router. */
+  checked?: Checked | null
 }
 
 export interface EndpointsAnswer {
@@ -139,22 +141,31 @@ export interface DiscoverAnswer {
   note?: string
 }
 
-/**
- * What `POST /admin/models/facts` asks: a discovery's server and key (`DiscoverRequest`, its kind named), and the
- * model to ask it of.
- */
-export interface ModelFactsRequest extends DiscoverRequest {
-  service: NonNullable<DiscoverRequest['service']>
-  model: string
+/** What `POST /admin/models/check` tries of a model (model-checks-2026-11-25.md). */
+export type ModelCheckPart = 'thinking' | 'images' | 'context'
+
+/** What one call of a try began with: thoughts apart, thoughts written in the answer (`<think>`), the answer, a refusal. */
+export type TryReply = 'thought' | 'in_content' | 'plain' | 'refused'
+
+/** One way of telling the model, tried on and off (`wire` null: the family's one way, Ollama's `think`). */
+export interface WireTry {
+  wire: ThinkingWire | null
+  on: TryReply
+  off: TryReply
+  detail?: string
 }
 
-/**
- * What the server says of the model now, in a row's `server` shape (model-thinking-fetch-2026-11-25.md); each
- * field null where it does not say (an OpenAI-compatible server other than a llama-server says nothing of thinking).
- * `listed`: its model list names the model.
- */
-export interface ModelFactsAnswer extends ServerSaid {
-  listed: boolean
+/** What was found when the model was tried; each part null until it is. `checked_at`: milliseconds since the epoch. */
+export interface Checked {
+  thinking: { support: ThinkingSupport; wire: ThinkingWire | null; in_content: boolean; tries: WireTry[]; checked_at: number } | null
+  images: { supported: boolean; answer: string; checked_at: number } | null
+  context: { tokens: number; checked_at: number } | null
+}
+
+/** `POST /admin/models/check`'s answer: what this trial found, and all that is kept of the model. */
+export interface ModelCheckAnswer {
+  found: { part: ModelCheckPart } & Record<string, unknown>
+  checked: Checked | null
 }
 
 /** `POST /admin/endpoints/unload`: `released: false` comes with `detail`, the reason in Japanese. */

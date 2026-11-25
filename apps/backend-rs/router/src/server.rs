@@ -24,6 +24,7 @@ pub async fn serve(config: Config) -> Result<()> {
     prepare_converters(&config);
     let clients = Clients::new().map_err(Error::Invalid)?;
     let liveness = Arc::new(Liveness::default());
+    liveness.set_checks(crate::model_checks::load(&db)?);
     // The web search's SearXNG, asked through the client of the services that are not AI services.
     let search = crate::search::Search::of(&config.search, clients.support.clone());
     if search.is_none() {

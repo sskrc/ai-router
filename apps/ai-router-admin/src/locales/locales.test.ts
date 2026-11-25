@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { AI_SERVICE_TRAITS } from '@sskrc/ai-router-types/aiSettings'
 import { ERROR_CODES, REASON_CODES } from '../components/errorText'
-import { DISCOVER_ERROR_CODES } from '../screens/endpoints/editor/serverModel'
+import { CHECK_ERROR_CODES, DISCOVER_ERROR_CODES } from '../screens/endpoints/editor/serverModel'
 import { PROBLEM_CODES } from '../api/types'
 import { TABS } from '../hashTab'
 import { DOC_PAGES, GLOSSARY } from '../screens/docs/glossary'
@@ -80,6 +80,8 @@ describe('the words of the screen', () => {
       'rowEditor.url.hintPrivate',
       'rowEditor.limits.maxDurationVideo',
       ...DISCOVER_ERROR_CODES.map((code) => `admin.servers.discover.errors.${code}`),
+      ...CHECK_ERROR_CODES.map((code) => `rowEditor.check.errors.${code}`),
+      ...['thought', 'in_content', 'plain', 'refused'].map((reply) => `rowEditor.check.thinking.reply.${reply}`),
       ...['router_unreachable', 'not_allowed', 'other'].map((code) => `admin.servers.discover.errors.${code}`),
       ...AI_SERVICE_TRAITS.flatMap((kind) => kind.thinking_wires).map((wire) => `rowEditor.thinkingWire.${wire}`),
       ...AI_SERVICE_TRAITS.filter((kind) => kind.thinking_wires.length > 0).map((kind) => `rowEditor.thinkingWire.hint.${kind.service}`),

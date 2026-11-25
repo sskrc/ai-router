@@ -757,9 +757,7 @@
           "discover_unreadable": "応答をモデル一覧として解析できませんでした。URL が別のサーバーを指していないか、種類 (OpenAI 互換・Anthropic・Ollama) が合っているか確認してください。",
           "router_unreachable": "AI-Router に接続できません。",
           "not_allowed": "このトークンにはモデルを取得する権限がありません。",
-          "other": "モデルを取得できませんでした。下のメッセージを確認してください。",
-          "invalid_model": "モデル名がありません。モデル名を入れてから取得してください。",
-          "facts_failed": "サーバーはモデルの一覧を返しましたが、このモデルについて答えませんでした。下のメッセージを確認してください。"
+          "other": "モデルを取得できませんでした。下のメッセージを確認してください。"
         }
       },
       "routerMode": {
@@ -1111,7 +1109,11 @@
       "admin": "手入力",
       "serverSays": "サーバーの値: {{value}}",
       "reset": "サーバーの値に戻す",
-      "serverValue": "サーバーの値 ({{value}})"
+      "serverValue": "サーバーの値 ({{value}})",
+      "checked": "試した結果",
+      "checkedValue": "試した結果 ({{value}})",
+      "checkedSays": "試した結果: {{value}}",
+      "resetChecked": "試した結果に戻す"
     },
     "images": {
       "auto": "自動",
@@ -1156,13 +1158,46 @@
       "allowedModels": "選択可能なモデル id をカンマか空白区切りで入力。空ならサーバーの既定モデルのみ。",
       "allowedModelsPlaceholder": "UVR-MDX-NET-Inst_HQ_3"
     },
-    "fetch": {
-      "button": "サーバーに問い合わせる",
-      "loading": "サーバーに問い合わせ中 (最大 30 秒)…",
-      "needServer": "サーバーの URL とモデル名があると取得できます。",
-      "said": "サーバーの答え: {{value}}。「自動」のままならこの値を使います。",
-      "silent": "サーバーは Thinking について答えませんでした。OpenAI 互換では llama-server だけが答えます (ルーターモードでは読み込まれているモデルだけ)。下から手で選んでください。",
-      "notListed": "サーバーのモデル一覧にこのモデルが見つかりません。モデル名を確かめてください (一覧が長いと途中で切れます)。"
+    "check": {
+      "button": "実際に試す",
+      "again": "もう一度試す",
+      "cost": "モデルを読み込んで呼び出します (数十秒〜数分)。",
+      "saveFirst": "保存してから試せます (AI-Router は保存した行で試します)。",
+      "loading": "モデルを呼び出して試しています…",
+      "at": "{{when}} に試しました",
+      "never": "まだ試していません。",
+      "thinking": {
+        "result": "結果: {{support}}",
+        "resultWire": "結果: {{support}} (送り方 {{wire}})",
+        "inContent": "考えが本文に <think> で混じっています。AI-Router は本文の考えを分けないので、サーバー側で考えを分けて返す設定にしてください (llama-server なら --reasoning-format)。",
+        "wire": "送り方",
+        "on": "オン",
+        "off": "オフ",
+        "oneWay": "(この種類の 1 つの方法)",
+        "reply": {
+          "thought": "考えた",
+          "in_content": "本文に考え",
+          "plain": "考えず",
+          "refused": "断られた"
+        }
+      },
+      "images": {
+        "read": "結果: 画像を読めました (答え: {{answer}})",
+        "unread": "結果: 画像を読めませんでした (答え: {{answer}})"
+      },
+      "context": {
+        "result": "結果: {{tokens}} トークン (読み込んだあとのサーバーの値)"
+      },
+      "errors": {
+        "check_failed": "モデルの呼び出しに失敗しました。下のメッセージを確認してください。",
+        "check_timeout": "10 分以内に終わりませんでした (読み込みや順番待ちが長い)。",
+        "check_empty": "モデルが何も答えませんでした。",
+        "check_unsaid": "読み込んだあとも、サーバーがコンテキスト長を返しませんでした。手で入力してください。",
+        "not_llm": "この行はモデルの行ではありません。",
+        "not_found": "保存された行が見つかりません。保存してから試してください。",
+        "model_busy": "GPU が空かず、順番が来ませんでした。しばらくして試してください。",
+        "rows_busy": "このモデルを使っている処理が多く、順番が来ませんでした。"
+      }
     }
   }
 }

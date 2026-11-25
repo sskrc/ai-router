@@ -8,9 +8,10 @@ import { SERVICE_KINDS, kindOf } from '../../../endpoints/editor/kinds';
 import { serversOf } from '../../../endpoints/editor/serverModel';
 import { AdminApiError } from '../../../../api/client';
 import type { AdminApi } from '../../../../api/client';
-import type { ModelFactsAnswer, RowStatus } from '../../../../api/types';
+import type { Checked, RowStatus } from '../../../../api/types';
 import { ThinkingFields } from '../../../endpoints/editor/LlmFields';
-import type { FactsFetch } from '../../../endpoints/editor/LlmFields';
+import type { CheckPress } from '../../../endpoints/editor/LlmFields';
+import { askKey } from '../../../endpoints/editor/useDiscover';
 
 // The per-kind field rules of the models tree's panes (admin-tree-2026-11-22.md), moved from the old server card.
 
@@ -219,35 +220,56 @@ describe('ModelPane', () => {
         expect(drawModel(row, { failuresKnown: true, now: 120_000, failure: { at: 0, token_name: null, route: '/v1/chat/completions', row_id: 'm', model: null, status: 502, took_ms: 1, waited_ms: null, error: { code: 'upstream_error', message: 'x' } } })).toContain('admin.models.failureAt');
     });
 
-    // model-thinking-fetch-2026-11-25.md: the thinking field has a press that asks the server of the model now.
-    it('draws the press that asks the server of the model, held back until the row can be asked', () => {
+    // model-checks-2026-11-25.md: the model is tried by calling it, and what was found is kept and shown.
+    const checked: Checked = {
+        thinking: { support: 'toggle', wire: 'chat_template_kwargs', in_content: false, checked_at: 0, tries: [
+            { wire: 'reasoning_effort', on: 'thought', off: 'thought' },
+            { wire: 'chat_template_kwargs', on: 'thought', off: 'plain' },
+            { wire: 'chat_template_effort', on: 'refused', off: 'refused', detail: 'HTTP 400' },
+        ] },
+        images: { supported: true, answer: 'Red.', checked_at: 0 },
+        context: { tokens: 16384, checked_at: 0 },
+    };
+
+    it('draws the trials, held back until the row is saved as drawn', () => {
         const api = {} as AdminApi;
-        expect(drawModel(row)).not.toContain('rowEditor.fetch.button');
+        expect(drawModel(row)).not.toContain('rowEditor.check.button');
         const waiting = drawModel(row, { api });
-        expect(waiting).toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*rowEditor\.fetch\.button/);
-        expect(waiting).toContain('rowEditor.fetch.needServer');
-        const ready = drawModel(row, { api, factsRequest: { service: 'openai', url: row.url, model: 'qwen3-8b' } });
-        expect(ready).toContain('rowEditor.fetch.button');
-        expect(ready).not.toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*rowEditor\.fetch\.button/);
-        expect(ready).not.toContain('rowEditor.fetch.needServer');
+        expect(waiting.match(/rowEditor\.check\.button/g)).toHaveLength(3);
+        expect(waiting).toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*rowEditor\.check\.button/);
+        expect(waiting).toContain('rowEditor.check.saveFirst');
+        expect(waiting).toContain('rowEditor.check.never');
+        const ready = drawModel(row, { api, checkReady: true });
+        expect(ready).not.toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*rowEditor\.check\.button/);
+        expect(ready).toContain('rowEditor.check.cost');
     });
 
-    it('says what the server answered of the model\'s thinking, that it said nothing, that it lacks the model, or why it failed', () => {
+    it('shows what was found, each way of telling the model on and off, and reads it before the server', () => {
+        const said = status({ id: 'm', service: 'openai', checked, server: { context_length: 8192, images: false, thinking: 'none', tools: null } });
+        const html = drawModel(row, { api: {} as AdminApi, checkReady: true, status: said });
+        expect(html).toContain('rowEditor.check.thinking.resultWire');
+        expect(html).toContain('rowEditor.check.thinking.reply.thought');
+        expect(html).toContain('rowEditor.check.thinking.reply.refused');
+        expect(html).toContain('rowEditor.check.images.read');
+        expect(html).toContain('rowEditor.check.context.result');
+        expect(html).toContain('rowEditor.check.again');
+        expect(html).toContain('rowEditor.source.checked');
+        expect(html).toContain('value="16384"');
+        expect(html).not.toContain('rowEditor.check.thinking.inContent');
+        const tags = status({ id: 'm', service: 'openai', checked: { ...checked, thinking: { ...checked.thinking!, in_content: true } } });
+        expect(drawModel(row, { api: {} as AdminApi, status: tags })).toContain('rowEditor.check.thinking.inContent');
+    });
+
+    it('says a trial is running, and why one failed', () => {
         const kind = kindOf(SERVICE_KINDS, 'openai');
-        const draw = (state: FactsFetch['state']) => renderToStaticMarkup(
-            <ThinkingFields row={row} kind={kind} disabled={false} idPrefix="t" onPatch={() => undefined} fetch={{ ready: true, state, run: () => undefined }} />,
+        const draw = (state: CheckPress['state']) => renderToStaticMarkup(
+            <ThinkingFields row={row} kind={kind} disabled={false} idPrefix="t" onPatch={() => undefined} check={{ ready: true, state, run: () => undefined }} />,
         );
-        const answer = (patch: Partial<ModelFactsAnswer>): ModelFactsAnswer => ({ context_length: null, images: null, thinking: null, tools: null, listed: true, ...patch });
-        expect(draw({ phase: 'loading', for: '' })).toContain('rowEditor.fetch.loading');
-        expect(draw({ phase: 'done', for: '', answer: answer({ thinking: 'toggle' }) })).toContain('rowEditor.fetch.said');
-        expect(draw({ phase: 'done', for: '', answer: answer({}) })).toContain('rowEditor.fetch.silent');
-        // Not in the list, the server's word is still shown: a plain llama-server says of its one model whatever its name.
-        const unlisted = draw({ phase: 'done', for: '', answer: answer({ listed: false, thinking: 'toggle' }) });
-        expect(unlisted).toContain('rowEditor.fetch.notListed');
-        expect(unlisted).toContain('rowEditor.fetch.said');
-        const failed = draw({ phase: 'failed', for: '', error: new AdminApiError(502, 'discover_refused', 'HTTP 401 Unauthorized') });
-        expect(failed).toContain('admin.servers.discover.errors.discover_refused');
-        expect(failed).toContain('HTTP 401 Unauthorized');
+        expect(draw({ phase: 'loading', for: askKey('thinking') })).toContain('rowEditor.check.loading');
+        expect(draw({ phase: 'loading', for: askKey('images') })).not.toContain('rowEditor.check.loading');
+        const failed = draw({ phase: 'failed', for: askKey('thinking'), error: new AdminApiError(502, 'check_failed', 'HTTP 500 boom') });
+        expect(failed).toContain('rowEditor.check.errors.check_failed');
+        expect(failed).toContain('HTTP 500 boom');
     });
 
     // R1 added three ways of sending how deeply a model thinks; each is chosen from the model's own fields and explained there.

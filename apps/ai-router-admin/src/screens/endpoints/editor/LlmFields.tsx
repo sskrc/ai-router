@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Download, LoaderCircle, TriangleAlert } from 'lucide-react';
+import type { TFunction } from 'i18next';
+import { FlaskConical, LoaderCircle, TriangleAlert } from 'lucide-react';
 import SelectMenu from '../../../components/SelectMenu';
 import type { SelectMenuOption } from '../../../components/SelectMenu';
 import RowField from '../../../components/RowField';
@@ -8,72 +9,109 @@ import { hasField } from './kinds';
 import type { ThinkingLevel, ThinkingSupport, ThinkingWire } from '@sskrc/ai-router-types/aiSettings';
 import { triOptions, triState } from './rowEditor';
 import type { RowEditorProps } from './rowEditor';
-import { discoverErrorKey } from './serverModel';
+import { checkErrorKey } from './serverModel';
+import { askKey } from './useDiscover';
 import type { AskState } from './useDiscover';
-import type { ModelFactsAnswer } from '../../../api/types';
+import type { Checked, ModelCheckAnswer, ModelCheckPart } from '../../../api/types';
 import styles from './LlmFields.module.css';
 
+/** Where a value the row leaves to others comes from: a trial of the model (model-checks-2026-11-25.md), or its server. */
+type From = 'checked' | 'server';
+
 /**
- * Where a field's value comes from (model-facts-from-backend-2026-11-22.md): the server, where the row leaves the
- * field empty and the server says it; the admin, where the row has it, which wins over the server, with the way
- * back to the server's value. Nothing where neither says.
+ * Where a field's value comes from (model-facts-from-backend-2026-11-22.md): what was found when the model was
+ * tried, or the server, where the row leaves the field empty; the admin, where the row has it, which wins over
+ * both, with the way back to theirs. Nothing where none says.
  */
-const Source: React.FC<{ written: boolean; said: string | null; disabled: boolean; onReset: () => void }> = ({ written, said, disabled, onReset }) => {
+const Source: React.FC<{ written: boolean; said: string | null; from: From; disabled: boolean; onReset: () => void }> = ({ written, said, from, disabled, onReset }) => {
     const { t } = useTranslation();
     if (!written && said === null) return null;
-    if (!written) return <span className={styles.source}><span className={styles.fromServer}>{t('rowEditor.source.server')}</span></span>;
+    const label = from === 'checked' ? t('rowEditor.source.checked') : t('rowEditor.source.server');
+    if (!written) return <span className={styles.source}><span className={styles.fromServer}>{label}</span></span>;
     return (
         <span className={styles.source}>
             <span className={styles.byAdmin}>{t('rowEditor.source.admin')}</span>
             {said !== null && (
                 <>
-                    <span>{t('rowEditor.source.serverSays', { value: said })}</span>
-                    <button type="button" className={styles.reset} disabled={disabled} onClick={onReset}>{t('rowEditor.source.reset')}</button>
+                    <span>{from === 'checked' ? t('rowEditor.source.checkedSays', { value: said }) : t('rowEditor.source.serverSays', { value: said })}</span>
+                    <button type="button" className={styles.reset} disabled={disabled} onClick={onReset}>{from === 'checked' ? t('rowEditor.source.resetChecked') : t('rowEditor.source.reset')}</button>
                 </>
             )}
         </span>
     );
 };
 
+/** The label of the option that leaves the field to others: what they say, or the field's own `auto`. */
+const autoLabel = (t: TFunction, said: string | null, from: From, plain: string): string =>
+    said === null ? plain : from === 'checked' ? t('rowEditor.source.checkedValue', { value: said }) : t('rowEditor.source.serverValue', { value: said });
+
 /**
- * Asking the server of the model now, on a press (model-thinking-fetch-2026-11-25.md): the liveness round hears a
- * row only once it is saved, and a minute later. The answer is what the row's `server` shows until the row's server,
- * key or model changes; it is not written to the row.
+ * Trying the model by calling it (`POST /admin/models/check`, model-checks-2026-11-25.md): the router loads it,
+ * calls it, and keeps what it found, which is read from then on where the row leaves the field empty.
  */
-export interface FactsFetch {
-    /** The server can be asked: it has an address, the kind lists models, and the row names a model. */
+export interface CheckPress {
+    /** The row is saved as drawn: the router tries the saved row. */
     ready: boolean;
-    /** The question for the row as it stands now (`idle` where the last was asked of another server or model). */
-    state: AskState<ModelFactsAnswer>;
-    run: () => void;
+    /** The latest trial; `for` is the part it tried (`askKey(part)`). */
+    state: AskState<ModelCheckAnswer>;
+    run: (part: ModelCheckPart) => void;
 }
 
-/** The press and what came of it, under the thinking field. */
-const FetchLine: React.FC<{ fetch: FactsFetch; disabled: boolean }> = ({ fetch, disabled }) => {
+/** A part's press, when it was last tried, and what is happening or went wrong; `children` is what was found. */
+const CheckLine: React.FC<{ part: ModelCheckPart; check: CheckPress; disabled: boolean; checkedAt: number | undefined; children?: React.ReactNode }> = ({ part, check, disabled, checkedAt, children }) => {
     const { t } = useTranslation();
-    const { state } = fetch;
-    const answer = state.phase === 'done' ? state.answer : undefined;
+    const mine = check.state.phase !== 'idle' && check.state.for === askKey(part);
+    const busy = check.state.phase === 'loading';
     return (
-        <div className={styles.fetch}>
-            <button type="button" className="ui-outline-action" disabled={disabled || !fetch.ready || state.phase === 'loading'} onClick={fetch.run}>
-                <Download size={14} aria-hidden="true" /> {t('rowEditor.fetch.button')}
-            </button>
-            {!fetch.ready && <span className="ui-field-hint">{t('rowEditor.fetch.needServer')}</span>}
-            {state.phase === 'loading' && (
-                <span className={styles.fetchNote} role="status"><LoaderCircle size={14} className={styles.spin} aria-hidden="true" /> {t('rowEditor.fetch.loading')}</span>
+        <div className={styles.check}>
+            {children}
+            <div className={styles.checkBar}>
+                <button type="button" className="ui-outline-action" disabled={disabled || !check.ready || busy} onClick={() => check.run(part)}>
+                    <FlaskConical size={14} aria-hidden="true" /> {t(checkedAt === undefined ? 'rowEditor.check.button' : 'rowEditor.check.again')}
+                </button>
+                <span className="ui-field-hint">
+                    {checkedAt === undefined ? t('rowEditor.check.never') : t('rowEditor.check.at', { when: new Date(checkedAt).toLocaleString() })}{' '}
+                    {check.ready ? t('rowEditor.check.cost') : t('rowEditor.check.saveFirst')}
+                </span>
+            </div>
+            {mine && check.state.phase === 'loading' && (
+                <span className={styles.checkNote} role="status"><LoaderCircle size={14} className={styles.spin} aria-hidden="true" /> {t('rowEditor.check.loading')}</span>
             )}
-            {answer && !answer.listed && <span className={styles.fetchWarn} role="status">{t('rowEditor.fetch.notListed')}</span>}
-            {answer && answer.thinking === null && <span className={styles.fetchNote} role="status">{t('rowEditor.fetch.silent')}</span>}
-            {answer && answer.thinking !== null && (
-                <span className={styles.fetchNote} role="status">{t('rowEditor.fetch.said', { value: t(`rowEditor.thinking.${answer.thinking}`) })}</span>
-            )}
-            {state.phase === 'failed' && (
-                <span className={styles.fetchWarn} role="alert">
-                    <TriangleAlert size={14} aria-hidden="true" /> {t(discoverErrorKey(state.error))}
-                    {state.error.detail && <code className={styles.detail}>{state.error.detail}</code>}
+            {mine && check.state.phase === 'failed' && (
+                <span className={styles.checkWarn} role="alert">
+                    <TriangleAlert size={14} aria-hidden="true" /> {t(checkErrorKey(check.state.error))}
+                    {check.state.error.detail && <code className={styles.detail}>{check.state.error.detail}</code>}
                 </span>
             )}
         </div>
+    );
+};
+
+/** What trying the model's thinking found: how it thinks and the way that does it, and each way on and off. */
+const ThinkingFound: React.FC<{ found: NonNullable<Checked['thinking']> }> = ({ found }) => {
+    const { t } = useTranslation();
+    const support = t(`rowEditor.thinking.${found.support}`);
+    return (
+        <>
+            <span className={styles.checkNote}>{found.wire ? t('rowEditor.check.thinking.resultWire', { support, wire: found.wire }) : t('rowEditor.check.thinking.result', { support })}</span>
+            {found.in_content && <span className={styles.checkWarn} role="status"><TriangleAlert size={14} aria-hidden="true" /> {t('rowEditor.check.thinking.inContent')}</span>}
+            <div className={styles.triesBox}>
+            <table className={styles.tries}>
+                <thead>
+                    <tr><th scope="col">{t('rowEditor.check.thinking.wire')}</th><th scope="col">{t('rowEditor.check.thinking.on')}</th><th scope="col">{t('rowEditor.check.thinking.off')}</th></tr>
+                </thead>
+                <tbody>
+                    {found.tries.map((one) => (
+                        <tr key={one.wire ?? 'one'} className={one.wire === found.wire ? styles.chosen : undefined} title={one.detail}>
+                            <td className={styles.mono}>{one.wire ?? t('rowEditor.check.thinking.oneWay')}</td>
+                            <td>{t(`rowEditor.check.thinking.reply.${one.on}`)}</td>
+                            <td>{t(`rowEditor.check.thinking.reply.${one.off}`)}</td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+            </div>
+        </>
     );
 };
 
@@ -88,11 +126,17 @@ type Level = ThinkingLevel;
  * admin writes wins over it. Whether the model calls tools is the server's
  * alone: shown, not written.
  */
-export const ModelFields: React.FC<RowEditorProps> = ({ row, kind, disabled, idPrefix, onPatch, server }) => {
+export const ModelFields: React.FC<RowEditorProps & { check?: CheckPress }> = ({ row, kind, disabled, idPrefix, onPatch, server, checked, check }) => {
     const { t } = useTranslation();
     const id = (field: string) => `${idPrefix}-${field}`;
-    const saidImages = server?.images ?? null;
-    const saidWindow = server?.context_length ?? null;
+    // What a trial found comes before what the server says (model-checks-2026-11-25.md). An Ollama's window is the
+    // router's own `num_ctx`, which its calls ask for whatever was found.
+    const triedImages = checked?.images?.supported ?? null;
+    const imagesFrom: From = triedImages !== null ? 'checked' : 'server';
+    const saidImages = triedImages ?? server?.images ?? null;
+    const triedWindow = row.service === 'ollama' ? null : checked?.context?.tokens ?? null;
+    const windowFrom: From = triedWindow !== null ? 'checked' : 'server';
+    const saidWindow = triedWindow ?? server?.context_length ?? null;
     const saidTools = server?.tools ?? null;
     const yesNo = (value: boolean) => t(value ? 'rowEditor.images.on' : 'rowEditor.images.off');
     // What is typed in the window while it has focus: emptied, it stays empty to type in (the row's value is
@@ -120,16 +164,23 @@ export const ModelFields: React.FC<RowEditorProps> = ({ row, kind, disabled, idP
                 <RowField label={t('rowEditor.fields.images')} htmlFor={id('images')}
                     hint={<>
                         {t('rowEditor.images.hint')}{' '}
-                        <Source written={row.images !== undefined} said={saidImages === null ? null : yesNo(saidImages)} disabled={disabled} onReset={() => onPatch({}, ['images'])} />
+                        <Source written={row.images !== undefined} said={saidImages === null ? null : yesNo(saidImages)} from={imagesFrom} disabled={disabled} onReset={() => onPatch({}, ['images'])} />
                     </>}>
                     <SelectMenu id={id('images')} value={triState(row.images)}
-                        options={triOptions(t, 'images', saidImages === null ? t('rowEditor.images.auto') : t('rowEditor.source.serverValue', { value: yesNo(saidImages) }))} disabled={disabled}
+                        options={triOptions(t, 'images', autoLabel(t, saidImages === null ? null : yesNo(saidImages), imagesFrom, t('rowEditor.images.auto')))} disabled={disabled}
                         onChange={(value) => onPatch(value === 'auto' ? {} : { images: value === 'on' }, value === 'auto' ? ['images'] : [])} />
+                    {check && (
+                        <CheckLine part="images" check={check} disabled={disabled} checkedAt={checked?.images?.checked_at}>
+                            {checked?.images && (
+                                <span className={styles.checkNote}>{t(checked.images.supported ? 'rowEditor.check.images.read' : 'rowEditor.check.images.unread', { answer: checked.images.answer })}</span>
+                            )}
+                        </CheckLine>
+                    )}
                 </RowField>
             )}
             {hasField(kind, 'context_length') && (
                 <RowField label={t('rowEditor.fields.contextLength')} htmlFor={id('ctx')}
-                    hint={<Source written={row.context_length !== undefined} said={saidWindow === null ? null : saidWindow.toLocaleString()} disabled={disabled} onReset={() => onPatch({}, ['context_length'])} />}>
+                    hint={<Source written={row.context_length !== undefined} said={saidWindow === null ? null : saidWindow.toLocaleString()} from={windowFrom} disabled={disabled} onReset={() => onPatch({}, ['context_length'])} />}>
                     {/* The server's window is the field's value while the row leaves it empty: editing it writes the row's. */}
                     <input id={id('ctx')} type="text" inputMode="numeric" className="ui-input" disabled={disabled}
                         value={typedWindow ?? row.context_length ?? saidWindow ?? ''}
@@ -142,6 +193,11 @@ export const ModelFields: React.FC<RowEditorProps> = ({ row, kind, disabled, idP
                             const ok = Number.isFinite(tokens) && tokens > 0;
                             onPatch(ok ? { context_length: tokens } : {}, ok ? [] : ['context_length']);
                         }} />
+                    {check && (
+                        <CheckLine part="context" check={check} disabled={disabled} checkedAt={checked?.context?.checked_at}>
+                            {checked?.context && <span className={styles.checkNote}>{t('rowEditor.check.context.result', { tokens: checked.context.tokens.toLocaleString() })}</span>}
+                        </CheckLine>
+                    )}
                 </RowField>
             )}
             {hasField(kind, 'model') && saidTools !== null && (
@@ -162,16 +218,19 @@ export const ModelFields: React.FC<RowEditorProps> = ({ row, kind, disabled, idP
 
 /**
  * Whether the model thinks, how that is sent, and how deep (T, L). The depths
- * and the way of sending go away on a row that does not think. With `fetch`,
- * the server can be asked of the model now.
+ * and the way of sending go away on a row that does not think. With `check`,
+ * the model can be tried: each way of telling it, on and off.
  */
-export const ThinkingFields: React.FC<RowEditorProps & { fetch?: FactsFetch }> = ({ row, kind, disabled, idPrefix, onPatch, server, fetch }) => {
+export const ThinkingFields: React.FC<RowEditorProps & { check?: CheckPress }> = ({ row, kind, disabled, idPrefix, onPatch, server, checked, check }) => {
     const { t } = useTranslation();
     const thinking: Thinking = row.thinking ?? 'auto';
-    const said = server?.thinking ?? null;
+    const tried = checked?.thinking ?? null;
+    const from: From = tried ? 'checked' : 'server';
+    const said = tried?.support ?? server?.thinking ?? null;
     const effectiveThinking = thinking === 'auto' ? said : thinking;
+    const effectiveWire = row.thinking_wire ?? tried?.wire ?? null;
     const thinkingOptions: SelectMenuOption<Thinking>[] = [
-        { value: 'auto', label: said === null ? t('rowEditor.thinking.auto') : t('rowEditor.source.serverValue', { value: t(`rowEditor.thinking.${said}`) }) },
+        { value: 'auto', label: autoLabel(t, said === null ? null : t(`rowEditor.thinking.${said}`), from, t('rowEditor.thinking.auto')) },
         { value: 'toggle', label: t('rowEditor.thinking.toggle'), meta: t('rowEditor.thinking.toggleMeta') },
         { value: 'always', label: t('rowEditor.thinking.always'), meta: t('rowEditor.thinking.alwaysMeta') },
         { value: 'none', label: t('rowEditor.thinking.none'), meta: t('rowEditor.thinking.noneMeta') },
@@ -179,7 +238,7 @@ export const ThinkingFields: React.FC<RowEditorProps & { fetch?: FactsFetch }> =
     // The depths the family's API takes, shallow to deep, as the API spells
     // them (thinking-levels-all-2026-10-24.md); none on a way of saying it
     // that has no depth.
-    const familyLevels: readonly Level[] = row.thinking_wire === 'chat_template_kwargs' ? [] : kind?.thinking_levels ?? [];
+    const familyLevels: readonly Level[] = effectiveWire === 'chat_template_kwargs' ? [] : kind?.thinking_levels ?? [];
     const levelOptions: SelectMenuOption<Level | 'default'>[] = [
         { value: 'default', label: t('rowEditor.thinkingLevel.default') },
         ...familyLevels.map((level) => ({ value: level, label: level })),
@@ -187,7 +246,7 @@ export const ThinkingFields: React.FC<RowEditorProps & { fetch?: FactsFetch }> =
     // `auto` is the field left out: the router picks the way from what the server answers. The others are listed
     // with what each sends, so a way is chosen by what it does and not by its name.
     const wireOptions: SelectMenuOption<ThinkingWire | 'auto'>[] = [
-        { value: 'auto', label: t('rowEditor.thinkingWire.auto'), meta: t('rowEditor.thinkingWire.autoMeta') },
+        { value: 'auto', label: tried?.wire ? t('rowEditor.source.checkedValue', { value: tried.wire }) : t('rowEditor.thinkingWire.auto'), meta: t('rowEditor.thinkingWire.autoMeta') },
         ...(kind?.thinking_wires ?? []).map((wire) => ({ value: wire, label: wire, meta: t(`rowEditor.thinkingWire.${wire}`) })),
     ];
     const id = (field: string) => `${idPrefix}-${field}`;
@@ -200,11 +259,15 @@ export const ThinkingFields: React.FC<RowEditorProps & { fetch?: FactsFetch }> =
                 <RowField label={t('rowEditor.fields.thinking')} htmlFor={id('thinking')}
                     hint={<>
                         {t(`rowEditor.thinking.hint.${effectiveThinking ?? 'unknown'}`)}{' '}
-                        <Source written={row.thinking !== undefined} said={said === null ? null : t(`rowEditor.thinking.${said}`)} disabled={disabled} onReset={() => onPatch({}, ['thinking'])} />
+                        <Source written={row.thinking !== undefined} said={said === null ? null : t(`rowEditor.thinking.${said}`)} from={from} disabled={disabled} onReset={() => onPatch({}, ['thinking'])} />
                     </>}>
                     <SelectMenu<Thinking> id={id('thinking')} value={thinking} options={thinkingOptions} disabled={disabled}
                         onChange={(value) => onPatch(value === 'auto' ? {} : { thinking: value }, value === 'auto' ? ['thinking'] : [])} />
-                    {fetch && <FetchLine fetch={fetch} disabled={disabled} />}
+                    {check && (
+                        <CheckLine part="thinking" check={check} disabled={disabled} checkedAt={tried?.checked_at}>
+                            {tried && <ThinkingFound found={tried} />}
+                        </CheckLine>
+                    )}
                 </RowField>
             )}
             {hasField(kind, 'thinking_wire') && wireOptions.length > 1 && thinks && (

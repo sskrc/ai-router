@@ -50,6 +50,7 @@ pub mod mesh_job;
 pub mod models;
 pub mod openai_wire;
 pub mod policy;
+pub mod model_checks;
 pub mod row_facts;
 pub mod search;
 pub mod server;

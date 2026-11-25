@@ -92,3 +92,26 @@ CREATE TABLE benchmarks (
     -- Seconds since the epoch.
     measured_at INTEGER NOT NULL
 ) WITHOUT ROWID;
+
+-- What a model was found to do when the admin tried it (`model_checks`,
+-- model-checks-2026-11-25.md), by its kind, its server's URL (no slash at its
+-- end) and its name; no key. Each part is kept when it is tried, with when:
+-- how it thinks (`thinking`: toggle, always or none; `thinking_wire`, the way
+-- that does it; `thinking_tries`, each way tried on and off, as JSON), whether
+-- it reads an image (`images`, with what it answered), the window it ran in
+-- once loaded (`context_length`). A row that leaves these empty is read by them.
+CREATE TABLE model_checks (
+    service        TEXT NOT NULL,
+    url            TEXT NOT NULL,
+    model          TEXT NOT NULL,
+    thinking       TEXT,
+    thinking_wire  TEXT,
+    thinking_tries TEXT,
+    thinking_at    INTEGER,
+    images         INTEGER,
+    images_answer  TEXT,
+    images_at      INTEGER,
+    context_length INTEGER,
+    context_at     INTEGER,
+    PRIMARY KEY (service, url, model)
+) WITHOUT ROWID;

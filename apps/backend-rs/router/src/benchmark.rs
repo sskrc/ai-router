@@ -43,7 +43,7 @@
 //! row it stopped at and those it had not reached keep their last result, if they had one.
 
 mod grades;
-mod measure;
+pub(crate) mod measure;
 mod samples;
 mod store;
 #[cfg(test)]

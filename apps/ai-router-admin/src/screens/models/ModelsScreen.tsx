@@ -13,7 +13,7 @@ import RemovalDialog from '../endpoints/editor/RemovalDialog'
 import UnloadDialog from '../endpoints/editor/UnloadDialog'
 import { groupsOf, rowName } from '../endpoints/editor/endpointRows'
 import { SERVICE_KINDS, kindOf } from '../endpoints/editor/kinds'
-import { canUnloadRow, factsRequestFor, modelName, referencesOf, removedRows, renameInRows, serverLabel, serversNeedingKey, serversOf, takenIds } from '../endpoints/editor/serverModel'
+import { canCheckRow, canUnloadRow, modelName, referencesOf, removedRows, renameInRows, serverLabel, serversNeedingKey, serversOf, takenIds } from '../endpoints/editor/serverModel'
 import type { RemovalReference } from '../endpoints/editor/serverModel'
 import { isChanged, statusesById } from '../endpoints/endpointsDraft'
 import AddModelWizard from './AddModelWizard'
@@ -307,7 +307,7 @@ const ModelsScreen: React.FC = () => {
           onRemove={() => void removeRows([row])}
           onSelectServer={() => place.group && place.server && setSelection({ kind: 'server', group: place.group.name, server: place.server.server.key })}
           api={api}
-          factsRequest={factsRequestFor(rows, place.server.server, saved, row)}
+          checkReady={canCheckRow(row, saved)}
         />
       )
     }

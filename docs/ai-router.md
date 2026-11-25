@@ -120,6 +120,11 @@ gpu_index = 0             # nvidia-smi の番号。その GPU の memory.total �
   ALTER TABLE tokens ADD COLUMN disabled_at INTEGER;
   CREATE TABLE disabled (kind TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (kind, name)) WITHOUT ROWID;
   ```
+- **`router.db` の形** (2026-11-25、[model-checks-2026-11-25.md](AI/prs/model-checks-2026-11-25.md)): モデルを実際に試した結果の表 `model_checks` が増えたので、スキーマが替わっています。前の形の `router.db` は開くときに止まります。作り直すか、残すなら、サーバーを止めて `router.db` を写してから、次の 1 文を流します (試験で、1 つ前の形にこれを流したものが今の形として開き、流さないものは止まることを確かめました。移すコードはありません):
+
+  ```sql
+  CREATE TABLE model_checks (service TEXT NOT NULL, url TEXT NOT NULL, model TEXT NOT NULL, thinking TEXT, thinking_wire TEXT, thinking_tries TEXT, thinking_at INTEGER, images INTEGER, images_answer TEXT, images_at INTEGER, context_length INTEGER, context_at INTEGER, PRIMARY KEY (service, url, model)) WITHOUT ROWID;
+  ```
 - ルーター自身は、環境変数を読みません。`ai-router-core` の HTTP のクライアント (`http::Clients`) も、環境の proxy (`HTTP_PROXY`・`HTTPS_PROXY`・`ALL_PROXY`・`NO_PROXY`) を読みません (2026-11-08 まで、HTTP のライブラリが自分で読んでいました。[ai-router-no-proxy-2026-11-08.md](AI/prs/ai-router-no-proxy-2026-11-08.md))。proxy を通すのは、モデルが選んだ URL を取りに行く要求だけで、それは要求ごとに立てる検査する中継です。ルーターのユニットに proxy の変数を置かないでください。変換用の子 (ffmpeg・画像の子・高解像度化) から隠す場所も、この `data_dir` と `hide_paths` (絶対パスの配列。同じ機械の隣のアプリのデータ・マウント・保管場所など。セットアップは書かず、`AI_ROUTER_EXTRA_TOML` に書く。子が要る場所は隠さず、ログに出す) を `ai_router_core::converter_sandbox::hide_data_dir_from_converters` に渡します (環境変数 `AI_ROUTER_DATA_DIR` の別の値と食い違うことはありません。ユニットの `AI_ROUTER_DATA_DIR` は、`ai-router-core` の作業用ファイルの場所 (`scratch::work_dir`) だけに使います)。
 
 ## CORS
@@ -828,7 +833,7 @@ VOICEVOX・COEIROINK のラッパー (`tts-wrapper`)・TripoSR (`triposr`)・Hyp
 
 ### 管理の API
 
-管理の API (`/admin/tokens`・`/admin/endpoints`・`/admin/bundles`・`/admin/disabled`・`/admin/arbiter`・`/admin/activity`・`/admin/gpus`、`benchmarks`、`models/discover`・`models/facts`・`endpoints/unload`・`endpoints/rename`・`docs`) は [api/admin-api.md](api/admin-api.md) にまとめました。方針の `admin` が `true` のトークンだけが呼べます。管理のトークンは `token create` で、方針に `"admin": true` を書いて作ります。アプリには付けません。
+管理の API (`/admin/tokens`・`/admin/endpoints`・`/admin/bundles`・`/admin/disabled`・`/admin/arbiter`・`/admin/activity`・`/admin/gpus`、`benchmarks`、`models/discover`・`models/check`・`endpoints/unload`・`endpoints/rename`・`docs`) は [api/admin-api.md](api/admin-api.md) にまとめました。方針の `admin` が `true` のトークンだけが呼べます。管理のトークンは `token create` で、方針に `"admin": true` を書いて作ります。アプリには付けません。
 
 ## 管理画面
 

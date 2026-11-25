@@ -250,7 +250,7 @@ pub async fn measure_row(state: &AppState, row: &AiEndpoint, cancel: &Cancellati
 }
 
 /// What the arbiter's table says of the model: whether it is loaded now, and how many uses hold it.
-fn in_table(state: &AppState, row: &AiEndpoint) -> Option<usize> {
+pub(crate) fn in_table(state: &AppState, row: &AiEndpoint) -> Option<usize> {
     let key = endpoint_key(row);
     state.serving.gpu.snapshot().into_iter().filter(|group| group.group == key.group).flat_map(|group| group.models).find(|held| held.service == key.service && held.model == key.model).map(|held| held.users)
 }
@@ -328,7 +328,7 @@ async fn take_turn(state: &AppState, row: &AiEndpoint, family: Family, cancel: &
 /// The arbiter's table forgets the model only when it has gone: an LLM server says so (`LlmServer::release`: Ollama, a
 /// llama-server in router mode); a service that is asked to unload is taken to have, as the arbiter does when it evicts one;
 /// a model with no way to go (a single-model llama-server, a hosted API, YuE2-Turbo) is left, and the table keeps it.
-async fn let_go(state: &AppState, row: &AiEndpoint, was_loaded: bool) {
+pub(crate) async fn let_go(state: &AppState, row: &AiEndpoint, was_loaded: bool) {
     if was_loaded || !row_takes_gpu(row) || in_table(state, row).is_none_or(|users| users > 0) {
         return;
     }
@@ -384,7 +384,7 @@ async fn llm(state: &AppState, row: &AiEndpoint, cancel: &CancellationToken) -> 
     let serving = &state.serving;
     let model = llm_models(std::slice::from_ref(row)).into_iter().next().ok_or_else(|| Fail::new("internal", "LLM の行を読めませんでした。"))?;
     let client = |max_tokens: u64| {
-        LlmClient::new(&model.wire(), &serving.http).with_thinking(ThinkingAsk::Least).with_options(CallOptions { max_tokens: Some(max_tokens), ..CallOptions::default() })
+        LlmClient::new(&state.liveness.checks().fill(model.wire()), &serving.http).with_thinking(ThinkingAsk::Least).with_options(CallOptions { max_tokens: Some(max_tokens), ..CallOptions::default() })
     };
     let messages = || vec![json!({"role": "user", "content": LLM_PROMPT})];
     // One token first, dropped: the model is loaded outside the clock.

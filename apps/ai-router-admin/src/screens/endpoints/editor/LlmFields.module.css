@@ -67,17 +67,24 @@
   color: var(--text-primary);
 }
 
-/* The press that asks the server of the model now, and what came of it (model-thinking-fetch-2026-11-25.md). */
-.fetch {
+/* Trying the model by calling it, and what was found (model-checks-2026-11-25.md). */
+.check {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.checkBar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2) var(--space-3);
-  margin-top: var(--space-2);
 }
 
-.fetchNote,
-.fetchWarn {
+.checkNote,
+.checkWarn {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
@@ -86,7 +93,7 @@
   color: var(--text-secondary);
 }
 
-.fetchWarn {
+.checkWarn {
   color: var(--warning);
 }
 
@@ -95,11 +102,43 @@
   overflow-wrap: anywhere;
 }
 
-.spin {
-  animation: fetch-spin 1s linear infinite;
+/* The ways tried: each on one line, scrolled inside its own box where the column is narrow. */
+.triesBox {
+  max-width: 100%;
+  overflow-x: auto;
 }
 
-@keyframes fetch-spin {
+.tries {
+  border-collapse: collapse;
+  white-space: nowrap;
+  font-size: var(--text-1);
+  color: var(--text-primary);
+}
+
+.tries th,
+.tries td {
+  padding: var(--space-1) var(--space-3) var(--space-1) 0;
+  text-align: left;
+  font-weight: normal;
+}
+
+.tries th {
+  color: var(--text-secondary);
+}
+
+.chosen td {
+  font-weight: 600;
+}
+
+.mono {
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+.spin {
+  animation: check-spin 1s linear infinite;
+}
+
+@keyframes check-spin {
   to {
     transform: rotate(360deg);
   }

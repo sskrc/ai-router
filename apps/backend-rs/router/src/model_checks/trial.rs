@@ -1,0 +1,340 @@
+//! Trying a model by calling it (model-checks-2026-11-25.md): its thinking, each way of telling it on and off;
+//! an image; the window it runs in once loaded. The calls take the row's turn as the outside's calls take it (its
+//! slot, and its model on the GPU group), and a model the trial loaded is let go after, as the benchmark does.
+
+use super::{ContextCheck, ImagesCheck, Reply, ThinkingCheck, WireTry};
+use crate::api::{ApiError, AppState};
+use crate::completion::NoPull;
+use ai_router_core::arbiter::gpu::LeaseClass;
+use ai_router_core::thinking::{refusal_names_thinking, ThinkingAsk, ThinkingSupport, ThinkingWire};
+use ai_router_core::config::{llm_models, AiEndpoint, LlmModel};
+use ai_router_core::llm_slots::Caller;
+use axum::http::StatusCode;
+use llm_wire::llm::{LlmClient, LlmRow, ModelCatalog, ReplySink};
+use llm_wire::llm_call::CallOptions;
+use serde_json::{json, Value};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Notify;
+
+/// What to try.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Part {
+    Thinking,
+    Images,
+    Context,
+}
+
+/// What a trial found.
+pub enum Found {
+    Thinking(ThinkingCheck),
+    Images(ImagesCheck),
+    Context(ContextCheck),
+}
+
+/// How long a trial may take in all, the model's load and the wait for its turn included.
+const TRIAL_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// The most tokens a try's reply may have: a try stops at the reply's first words, and an image's answer is a word
+/// (a model that always thinks thinks first).
+const THINKING_TOKENS: u64 = 256;
+const IMAGE_TOKENS: u64 = 1024;
+
+/// What a try of thinking asks: a question with a short answer.
+const THINKING_PROMPT: &str = "What is 2 + 3? Reply with the number only.";
+
+/// A 64×64 PNG of one red (220, 20, 20), and what it is asked.
+const RED_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAT0lEQVR42u3PQQkAAAgEsAtx/ZMZxgi+hcEKLNO+FgEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQGBywKqxUDxqh7TUQAAAABJRU5ErkJggg==";
+const IMAGE_PROMPT: &str = "What color is this image? Answer with one word.";
+
+fn failed(code: &'static str, detail: String) -> ApiError {
+    ApiError::new(StatusCode::BAD_GATEWAY, code).detail(detail)
+}
+
+/// What a server said, with the row's key taken out wherever it is (a server may echo a header) and cut short.
+fn said(error: &str, row: &LlmRow) -> String {
+    let mut text = error.to_string();
+    if let Some(key) = row.api_key.as_deref().filter(|key| key.len() >= 4) {
+        text = text.replace(key, "***");
+    }
+    text.chars().take(300).collect()
+}
+
+/// Try `part` of the saved row `row`: take its turn, call it, let the model go if the trial loaded it.
+pub async fn run(state: &AppState, row: &AiEndpoint, part: Part) -> Result<Found, ApiError> {
+    let model = llm_models(std::slice::from_ref(row)).into_iter().next().ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "not_llm"))?;
+    let was_loaded = crate::benchmark::measure::in_table(state, row).is_some();
+    let trial = async {
+        let serving = &state.serving;
+        let _slot = serving.take_slot(&model, Caller::of("admin-check", None), |_| {}).await?;
+        let _held = serving.take_model(&model, LeaseClass::UserJob, false).await?;
+        // What was found of the model before stands for what this trial does not try (how it thinks, for the image).
+        let row = state.liveness.checks().fill(model.wire());
+        match part {
+            Part::Thinking => thinking(state, &row).await.map(Found::Thinking),
+            Part::Images => images(state, &row).await.map(Found::Images),
+            Part::Context => context(state, &model, &row).await.map(Found::Context),
+        }
+    };
+    let found = tokio::time::timeout(TRIAL_TIMEOUT, trial).await.unwrap_or_else(|_| Err(ApiError::new(StatusCode::GATEWAY_TIMEOUT, "check_timeout")));
+    crate::benchmark::measure::let_go(state, row, was_loaded).await;
+    found
+}
+
+/// A catalog of the trial's own: what a server refused in one try is not carried to the next, nor to the calls.
+fn catalog() -> ModelCatalog<NoPull> {
+    ModelCatalog::new(NoPull).with_ollama_window(ai_router_core::config::ollama_window())
+}
+
+/// Where a try's reply goes: its first words are enough to tell whether it began with thoughts.
+struct FirstWords {
+    thinking: String,
+    content: String,
+    seen: Arc<Notify>,
+}
+
+impl FirstWords {
+    fn verdict(&self) -> Option<Reply> {
+        if !self.thinking.trim().is_empty() {
+            return Some(Reply::Thought);
+        }
+        let content = self.content.trim_start();
+        if content.is_empty() || "<think".starts_with(content) {
+            return None;
+        }
+        Some(if content.starts_with("<think") { Reply::InContent } else { Reply::Plain })
+    }
+}
+
+impl ReplySink for FirstWords {
+    async fn content(&mut self, text: &str) {
+        self.content.push_str(text);
+        if self.verdict().is_some() {
+            self.seen.notify_one();
+        }
+    }
+
+    async fn thinking(&mut self, text: &str) {
+        self.thinking.push_str(text);
+        if self.verdict().is_some() {
+            self.seen.notify_one();
+        }
+    }
+}
+
+/// One call with the thinking `ask`ed on the way `wire`, stopped at its first words. `Err`: the call failed for
+/// another reason than the way of telling it.
+async fn one_try(state: &AppState, row: &LlmRow, wire: Option<ThinkingWire>, ask: ThinkingAsk) -> Result<(Reply, Option<String>), ApiError> {
+    let tried = LlmRow { thinking: Some(ThinkingSupport::Toggle), thinking_wire: wire, thinking_level: None, thinking_levels: Vec::new(), ..row.clone() };
+    let catalog = catalog();
+    let client = LlmClient::new(&tried, &state.serving.http).with_thinking(ask).with_options(CallOptions { max_tokens: Some(THINKING_TOKENS), ..CallOptions::default() });
+    let seen = Arc::new(Notify::new());
+    let mut sink = FirstWords { thinking: String::new(), content: String::new(), seen: seen.clone() };
+    let messages = vec![json!({"role": "user", "content": THINKING_PROMPT})];
+    match client.chat(&catalog, messages, None, true, &mut sink, async move { seen.notified().await }).await {
+        // The call refused the field and was sent again without it.
+        Ok(_) if catalog.refuses_thinking(&tried.id) => Ok((Reply::Refused, None)),
+        Ok(_) => Ok((sink.verdict().unwrap_or(Reply::Plain), None)),
+        Err(error) if refusal_names_thinking(&error) => Ok((Reply::Refused, Some(said(&error, row)))),
+        Err(error) => Err(failed("check_failed", said(&error, row))),
+    }
+}
+
+/// Each way of telling the model, on and off, in the family's order (the one way for an Ollama).
+async fn thinking(state: &AppState, row: &LlmRow) -> Result<ThinkingCheck, ApiError> {
+    let wires: Vec<Option<ThinkingWire>> = match row.provider.thinking_wires() {
+        [] => vec![None],
+        wires => wires.iter().copied().map(Some).collect(),
+    };
+    let mut tries = Vec::new();
+    for wire in wires {
+        let (on, on_said) = one_try(state, row, wire, ThinkingAsk::On).await?;
+        let (off, off_said) = one_try(state, row, wire, ThinkingAsk::Off).await?;
+        tries.push(WireTry { wire, on, off, detail: on_said.or(off_said) });
+    }
+    Ok(ThinkingCheck::from_tries(tries, crate::util::now_ms()))
+}
+
+/// Whether an answer names the red the image is.
+fn says_red(answer: &str) -> bool {
+    let lower = answer.to_lowercase();
+    ["red", "crimson", "scarlet", "赤", "レッド", "紅"].iter().any(|word| lower.contains(word))
+}
+
+/// The red image, asked what color it is, thinking the least the model can.
+async fn images(state: &AppState, row: &LlmRow) -> Result<ImagesCheck, ApiError> {
+    let client = LlmClient::new(row, &state.serving.http).with_thinking(ThinkingAsk::Least).with_options(CallOptions { max_tokens: Some(IMAGE_TOKENS), ..CallOptions::default() });
+    let messages = vec![json!({"role": "user", "content": IMAGE_PROMPT, "images": [RED_PNG]})];
+    let checked_at = crate::util::now_ms();
+    match client.chat(&catalog(), messages, None, false, &mut (), std::future::pending()).await {
+        Ok(reply) => {
+            let answer: String = reply.content.trim().chars().take(200).collect();
+            if answer.is_empty() {
+                return Err(failed("check_empty", "モデルが何も答えませんでした (考えだけで上限に達した可能性があります)。".to_string()));
+            }
+            Ok(ImagesCheck { supported: says_red(&answer), answer, checked_at })
+        }
+        // The server refused the image (a model with no projector, a family that takes none): it does not read one.
+        Err(error) if error.to_ascii_lowercase().contains("http 4") => Ok(ImagesCheck { supported: false, answer: said(&error, row), checked_at }),
+        Err(error) => Err(failed("check_failed", said(&error, row))),
+    }
+}
+
+/// The window the server runs the model in once it is loaded: one token is asked first so that it is, and the
+/// server is then asked as a call asks it, the row leaving the window to it.
+async fn context(state: &AppState, model: &LlmModel, row: &LlmRow) -> Result<ContextCheck, ApiError> {
+    let catalog = catalog();
+    let warm = LlmClient::new(row, &state.serving.http).with_thinking(ThinkingAsk::Least).with_options(CallOptions { max_tokens: Some(1), ..CallOptions::default() });
+    warm.chat(&catalog, vec![json!({"role": "user", "content": "Hi"})], None, false, &mut (), std::future::pending()).await.map_err(|error| failed("check_failed", said(&error, row)))?;
+    let unstated = LlmRow { context_length: None, ..model.wire() };
+    let client = LlmClient::new(&unstated, &state.serving.http);
+    let facts = client.facts_without_pull(&catalog).await.map_err(|error| failed("check_failed", said(&error, row)))?;
+    let tokens = client.abilities_of(Some(&facts), &catalog).window.ok_or_else(|| failed("check_unsaid", "読み込んだあとも、サーバーはモデルの窓を言いませんでした。".to_string()))?;
+    Ok(ContextCheck { tokens, checked_at: crate::util::now_ms() })
+}
+
+/// What a trial found, as the answer of `POST /admin/models/check` adds it.
+pub fn found_json(found: &Found) -> Value {
+    match found {
+        Found::Thinking(check) => json!({"part": "thinking", "support": check.support, "wire": check.wire, "in_content": check.in_content(), "tries": check.tries}),
+        Found::Images(check) => json!({"part": "images", "supported": check.supported, "answer": check.answer}),
+        Found::Context(check) => json!({"part": "context", "tokens": check.tokens}),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Env;
+    use std::sync::Mutex;
+
+    /// A stand-in llama-server: it thinks (in `reasoning_content`) unless told not to by `enable_thinking: false`,
+    /// or by `reasoning_effort: "none"` when it `heeds_effort`; it reads an image when `sees`, and refuses one
+    /// otherwise; `/props` says a 16k slot and, wrongly, no vision and a template with no switch. Every chat body
+    /// is noted.
+    async fn llama(sees: bool, heeds_effort: bool) -> (String, Arc<Mutex<Vec<Value>>>) {
+        let bodies = Arc::new(Mutex::new(Vec::new()));
+        let noted = bodies.clone();
+        let app = axum::Router::new().fallback(move |uri: axum::http::Uri, body: axum::body::Bytes| {
+            let noted = noted.clone();
+            async move {
+                use axum::response::IntoResponse;
+                let json_answer = |value: Value| ([("content-type", "application/json")], value.to_string()).into_response();
+                match uri.path() {
+                    "/v1/models" => json_answer(json!({"object": "list", "data": [{"id": "m", "object": "model"}]})),
+                    "/props" => json_answer(json!({"default_generation_settings": {"n_ctx": 16384, "params": {}}, "modalities": {"vision": false}, "chat_template": "{{ messages }}"})),
+                    "/v1/chat/completions" => {
+                        let body: Value = serde_json::from_slice(&body).unwrap();
+                        noted.lock().unwrap().push(body.clone());
+                        let thinks = body["chat_template_kwargs"]["enable_thinking"] != json!(false) && !(heeds_effort && body["reasoning_effort"] == json!("none"));
+                        let image = body["messages"].as_array().unwrap().iter().any(|message| message["content"].as_array().is_some_and(|parts| parts.iter().any(|part| part["type"] == "image_url")));
+                        if image && !sees {
+                            return (StatusCode::BAD_REQUEST, [("content-type", "application/json")], json!({"error": {"message": "image input is not supported - hint: you may need to provide the mmproj"}}).to_string()).into_response();
+                        }
+                        let answer = if image { "Red." } else { "5" };
+                        if body["stream"] == json!(true) {
+                            let mut events = String::new();
+                            if thinks {
+                                events.push_str(&format!("data: {}\n\n", json!({"choices": [{"index": 0, "delta": {"reasoning_content": "Two plus three."}, "finish_reason": null}]})));
+                            }
+                            events.push_str(&format!("data: {}\n\n", json!({"choices": [{"index": 0, "delta": {"content": answer}, "finish_reason": null}]})));
+                            events.push_str(&format!("data: {}\n\ndata: [DONE]\n\n", json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})));
+                            ([("content-type", "text/event-stream")], events).into_response()
+                        } else {
+                            json_answer(json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": answer}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 3, "completion_tokens": 1}}))
+                        }
+                    }
+                    _ => (StatusCode::NOT_FOUND, "{}").into_response(),
+                }
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (url, bodies)
+    }
+
+    const ADMIN: &str = r#"{"admin": true, "models": ["*"], "services": ["llm"]}"#;
+
+    async fn check(env: &Env, token: &str, part: &str) -> crate::testing::Answer {
+        env.post_json(token, "/admin/models/check", &[], json!({"row_id": "m", "part": part})).await
+    }
+
+    /// The model is called, not asked of: its thinking is tried on each way, on and off, and the first way that
+    /// turns it on and off is the one; the red image is answered red; the window is the loaded model's. What was
+    /// found is kept, shown with the row, and read by `/v1/models` over what the server says (here, no images).
+    #[tokio::test]
+    async fn a_model_is_tried_and_what_was_found_is_kept_and_read() {
+        let (url, bodies) = llama(true, true).await;
+        let env = Env::new(json!([{"service": "openai", "url": url, "model": "m", "id": "m", "group": "gpu1"}]));
+        let admin = env.token("admin", ADMIN);
+
+        let thinking = check(&env, &admin, "thinking").await;
+        assert_eq!(thinking.status, StatusCode::OK, "{}", thinking.text());
+        let found = &thinking.json()["found"];
+        assert_eq!((found["support"].clone(), found["wire"].clone(), found["in_content"].clone()), (json!("toggle"), json!("reasoning_effort"), json!(false)));
+        let tries = found["tries"].as_array().unwrap();
+        assert_eq!(tries.len(), 4, "each way of the family: {found}");
+        assert_eq!((tries[0]["on"].clone(), tries[0]["off"].clone()), (json!("thought"), json!("plain")));
+        assert_eq!(bodies.lock().unwrap().len(), 8, "on and off for each way");
+
+        let images = check(&env, &admin, "images").await;
+        assert_eq!(images.json()["found"], json!({"part": "images", "supported": true, "answer": "Red."}), "{}", images.text());
+        let context = check(&env, &admin, "context").await;
+        assert_eq!(context.json()["found"], json!({"part": "context", "tokens": 16384}), "{}", context.text());
+
+        let kept = crate::model_checks::load(&env.db).unwrap();
+        assert!(kept.of(&LlmRow { id: String::new(), provider: llm_wire::llm::LlmProvider::OpenAi, url: format!("{url}/"), api_key: None, model: "m".into(), temperature: None, context_length: None, images: None, thinking: None, thinking_level: None, thinking_levels: Vec::new(), thinking_wire: None }).is_some());
+        let shown = env.get(&admin, "/admin/endpoints").await.json();
+        let checked = &shown["status"][0]["checked"];
+        assert_eq!((checked["thinking"]["support"].clone(), checked["images"]["supported"].clone(), checked["context"]["tokens"].clone()), (json!("toggle"), json!(true), json!(16384)));
+        let models = env.get(&admin, "/v1/models").await.json();
+        let entry = models["data"].as_array().unwrap().iter().find(|entry| entry["id"] == "m").unwrap().clone();
+        assert_eq!((entry["thinking"].clone(), entry["images"].clone(), entry["context_length"].clone()), (json!("toggle"), json!(true), json!(16384)), "{entry}");
+    }
+
+    /// A server that refuses the image: the model does not read one. A row that is not saved, or not an LLM's, is
+    /// not tried.
+    #[tokio::test]
+    async fn a_refused_image_is_no_image_and_only_a_saved_llm_row_is_tried() {
+        let (url, _) = llama(false, true).await;
+        let env = Env::new(json!([{"service": "openai", "url": url, "model": "m", "id": "m", "group": "gpu1"}, {"service": "yomitoku", "url": "http://127.0.0.1:1", "id": "ocr", "group": "gpu2"}]));
+        let admin = env.token("admin", ADMIN);
+        let images = check(&env, &admin, "images").await;
+        assert_eq!(images.status, StatusCode::OK, "{}", images.text());
+        assert_eq!(images.json()["found"]["supported"], false);
+        assert!(images.json()["found"]["answer"].as_str().unwrap().contains("mmproj"));
+        assert_eq!(env.post_json(&admin, "/admin/models/check", &[], json!({"row_id": "nobody", "part": "images"})).await.status, StatusCode::NOT_FOUND);
+        assert_eq!(env.post_json(&admin, "/admin/models/check", &[], json!({"row_id": "ocr", "part": "images"})).await.code(), "not_llm");
+        assert_eq!(env.post_json(&admin, "/admin/models/check", &[], json!({"row_id": "m", "part": "music"})).await.code(), "invalid_json");
+    }
+
+    #[test]
+    fn a_reply_is_told_by_its_first_words() {
+        let words = |thinking: &str, content: &str| FirstWords { thinking: thinking.into(), content: content.into(), seen: Arc::new(Notify::new()) }.verdict();
+        assert_eq!(words("Let me", ""), Some(Reply::Thought));
+        assert_eq!(words("", "  <thi"), None, "it may yet be a tag");
+        assert_eq!(words("", "<think>\nThe user"), Some(Reply::InContent));
+        assert_eq!(words("", "5"), Some(Reply::Plain));
+        assert_eq!(words("", ""), None);
+        assert!(says_red("Red.") && says_red("赤") && !says_red("Blue"));
+    }
+
+    /// The way found is the way the calls take: a server that does not heed `reasoning_effort` (the family's first
+    /// way) and does `enable_thinking` is told by `enable_thinking`, though its `/props` shows no switch, and a call
+    /// that asks for no thinking says so that way.
+    #[tokio::test]
+    async fn a_call_tells_the_model_the_way_found() {
+        let (url, bodies) = llama(true, false).await;
+        let env = Env::new(json!([{"service": "openai", "url": url, "model": "m", "id": "m", "group": "gpu1"}]));
+        let admin = env.token("admin", ADMIN);
+        let found = check(&env, &admin, "thinking").await.json()["found"].clone();
+        assert_eq!((found["support"].clone(), found["wire"].clone()), (json!("toggle"), json!("chat_template_kwargs")), "{found}");
+        let app = env.token("app", r#"{"models": ["*"], "services": ["llm"]}"#);
+        let answer = env.post_json(&app, "/v1/chat/completions", &[], json!({"model": "m", "messages": [{"role": "user", "content": "hi"}], "reasoning_effort": "none"})).await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
+        let sent = bodies.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(sent["chat_template_kwargs"], json!({"enable_thinking": false}), "{sent}");
+    }
+}

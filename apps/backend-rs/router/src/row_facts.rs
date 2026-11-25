@@ -120,6 +120,9 @@ pub async fn warm(probes: &Probes, rows: &[AiEndpoint], reach: impl Fn(&LlmModel
 /// calls read it.
 pub struct Heard<'a> {
     register: Arc<Register>,
+    /// What the models were found to do when tried, which fills what a row leaves empty before what its server
+    /// said is read (model-checks-2026-11-25.md).
+    checks: Arc<crate::model_checks::Checks>,
     http: &'a LlmHttp,
     catalog: &'a ModelCatalog<NoPull>,
 }
@@ -127,17 +130,24 @@ pub struct Heard<'a> {
 impl<'a> Heard<'a> {
     /// The last round, read for a request to `state`.
     pub fn of(state: &'a AppState) -> Self {
-        Self { register: state.liveness.row_facts(), http: &state.serving.http, catalog: &state.serving.catalog }
+        Self { register: state.liveness.row_facts(), checks: state.liveness.checks(), http: &state.serving.http, catalog: &state.serving.catalog }
     }
 
-    /// What `row` offers: what its server said in the last round, read with
-    /// its row of the table by the rule its calls follow; the table's alone
-    /// for a row the round did not hear. No server is asked. The one place
-    /// `/v1/models`, `capabilities` and the compatible API's check of images
-    /// take a row's from.
+    /// What `row` offers: its row of the table, what was found when its model
+    /// was tried where the row leaves a field empty (`model_checks`), and what
+    /// its server said in the last round, read by the rule its calls follow;
+    /// the row and the trial alone for a row the round did not hear. No server
+    /// is asked. The one place `/v1/models`, `capabilities` and the compatible
+    /// API's check of images take a row's from.
     pub fn abilities(&self, row: &LlmModel) -> Abilities {
         let wire = row.wire();
-        LlmClient::new(&wire, self.http).abilities_of(self.register.facts(&wire), self.catalog)
+        let facts = self.register.facts(&wire);
+        LlmClient::new(&self.checks.fill(wire.clone()), self.http).abilities_of(facts, self.catalog)
+    }
+
+    /// What was found of `row`'s model when the admin tried it.
+    pub fn checked(&self, row: &LlmModel) -> Option<&crate::model_checks::Checked> {
+        self.checks.of(&row.wire())
     }
 
     /// What `row` would offer if the admin left its window, images and
@@ -161,7 +171,7 @@ impl Heard<'static> {
     pub fn testing(register: Register) -> Self {
         static HTTP: std::sync::LazyLock<LlmHttp> = std::sync::LazyLock::new(|| ai_router_core::http::Clients::new().unwrap().llm());
         static CATALOG: std::sync::LazyLock<ModelCatalog<NoPull>> = std::sync::LazyLock::new(ModelCatalog::default);
-        Self { register: Arc::new(register), http: &HTTP, catalog: &CATALOG }
+        Self { register: Arc::new(register), checks: Default::default(), http: &HTTP, catalog: &CATALOG }
     }
 }
 

@@ -1,0 +1,332 @@
+//! What a model was found to do when the admin tried it (model-checks-2026-11-25.md): whether it thinks, and
+//! which way of telling it does turn its thoughts on and off; whether it reads an image; the window it runs in
+//! once loaded. Found by calling the model (`trial`), not by what its server says of it while it rests, kept in `router.db` (`model_checks`) by the kind, the
+//! URL and the model, and read by every answer that says what a row offers and by the calls (`fill`).
+//!
+//! A row's own field wins; where the row leaves it empty, what was found when tried; where nothing was tried,
+//! what the server says (`row_facts`). A key is not part of what is kept: what a model does is the model's.
+
+pub mod trial;
+
+use crate::db::Db;
+use crate::error::Result;
+use ai_router_core::thinking::{ThinkingSupport, ThinkingWire};
+use llm_wire::llm::{LlmProvider, LlmRow};
+use rusqlite::params;
+#[cfg(test)]
+use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+/// What a model is kept under: its kind, its server's URL without a slash at its end, and its name.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Key {
+    pub service: String,
+    pub url: String,
+    pub model: String,
+}
+
+impl Key {
+    pub fn new(provider: LlmProvider, url: &str, model: &str) -> Self {
+        Self { service: provider.as_str().to_string(), url: url.trim().trim_end_matches('/').to_string(), model: model.trim().to_string() }
+    }
+
+    pub fn of(row: &LlmRow) -> Self {
+        Self::new(row.provider, &row.url, &row.model)
+    }
+}
+
+/// What one call of a try came back with, by what its reply began with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reply {
+    /// It began with thoughts, apart from the answer (`reasoning_content`, a thinking block, Ollama's `thinking`).
+    Thought,
+    /// It began with thoughts written into the answer (`<think>`): the server does not part them, and the router
+    /// does not either, so they reach the caller as the answer.
+    InContent,
+    /// It began with the answer.
+    Plain,
+    /// The server refused the way of telling it (an error that names thinking).
+    Refused,
+}
+
+impl Reply {
+    fn thinks(self) -> bool {
+        matches!(self, Self::Thought | Self::InContent)
+    }
+}
+
+/// One way of telling the model, tried on and off. `wire` is none for a family with one way (Ollama's `think`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireTry {
+    pub wire: Option<ThinkingWire>,
+    pub on: Reply,
+    pub off: Reply,
+    /// What a refusal said (the status line and the server's words, no key).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// What trying the model's thinking found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThinkingCheck {
+    pub support: ThinkingSupport,
+    /// The way that does it: for `toggle`, the first (in the family's order) that turns the thoughts on and off;
+    /// for `always`, the first that the server takes; none for `none`, and for a family with one way.
+    pub wire: Option<ThinkingWire>,
+    pub tries: Vec<WireTry>,
+    /// Milliseconds since the epoch.
+    pub checked_at: i64,
+}
+
+impl ThinkingCheck {
+    /// What the tries say: the first way that turns the thoughts on and off is a switch; else one on which the
+    /// model always thinks; else it does not think.
+    pub fn from_tries(tries: Vec<WireTry>, checked_at: i64) -> Self {
+        let toggles = tries.iter().find(|one| one.on.thinks() && one.off == Reply::Plain);
+        let always = tries.iter().find(|one| one.on.thinks() && one.off != Reply::Refused);
+        let (support, wire) = match (toggles, always) {
+            (Some(one), _) => (ThinkingSupport::Toggle, one.wire),
+            (None, Some(one)) => (ThinkingSupport::Always, one.wire),
+            (None, None) => (ThinkingSupport::Unsupported, None),
+        };
+        Self { support, wire, tries, checked_at }
+    }
+
+    /// The model's thoughts come written into the answer on the way chosen: the server should part them
+    /// (llama-server's `--reasoning-format`).
+    pub fn in_content(&self) -> bool {
+        self.tries.iter().any(|one| one.wire == self.wire && (one.on == Reply::InContent || one.off == Reply::InContent))
+    }
+}
+
+/// What trying the model with an image found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImagesCheck {
+    pub supported: bool,
+    /// What the model answered to the image (cut short), or why it was refused.
+    pub answer: String,
+    pub checked_at: i64,
+}
+
+/// The window the model's server ran it in once it was loaded (a llama-server's slot, the model's own window
+/// for a hosted API; for an Ollama, the `num_ctx` the router asks of it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContextCheck {
+    pub tokens: u64,
+    pub checked_at: i64,
+}
+
+/// What was found of one model; each part when it was tried.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Checked {
+    pub thinking: Option<ThinkingCheck>,
+    pub images: Option<ImagesCheck>,
+    pub context: Option<ContextCheck>,
+}
+
+/// Every model tried, as `router.db` holds them; the router keeps a copy in memory (`Liveness::checks`).
+#[derive(Debug, Clone, Default)]
+pub struct Checks(HashMap<Key, Checked>);
+
+impl Checks {
+    /// What was found of the model a row calls.
+    pub fn of(&self, row: &LlmRow) -> Option<&Checked> {
+        self.0.get(&Key::of(row))
+    }
+
+    /// The row as its calls take it: the fields it leaves empty (how the model thinks and the way of telling it,
+    /// images, the window) from what was found when the model was tried. What the row says wins. An Ollama's
+    /// window is not filled: it is what the router asks of it (`num_ctx`), and a row that states one asks for it.
+    pub fn fill(&self, mut row: LlmRow) -> LlmRow {
+        let Some(checked) = self.of(&row) else { return row };
+        if let Some(thinking) = &checked.thinking {
+            row.thinking = row.thinking.or(Some(thinking.support));
+            if row.thinking_wire.is_none() && row.provider.thinking_wires().iter().any(|wire| Some(*wire) == thinking.wire) {
+                row.thinking_wire = thinking.wire;
+            }
+        }
+        if let Some(images) = &checked.images {
+            row.images = row.images.or(Some(images.supported));
+        }
+        if let Some(context) = checked.context.filter(|_| row.provider != LlmProvider::Ollama) {
+            row.context_length = row.context_length.or(Some(context.tokens));
+        }
+        row
+    }
+
+    #[cfg(test)]
+    pub fn with(entries: impl IntoIterator<Item = (Key, Checked)>) -> Self {
+        Self(entries.into_iter().collect())
+    }
+}
+
+fn wire_text(wire: Option<ThinkingWire>) -> Option<String> {
+    wire.and_then(|wire| serde_json::to_value(wire).ok()).and_then(|value: serde_json::Value| value.as_str().map(str::to_string))
+}
+
+fn parsed<T: serde::de::DeserializeOwned>(text: Option<String>) -> Option<T> {
+    text.and_then(|text| serde_json::from_value(serde_json::Value::String(text)).ok())
+}
+
+/// Every model tried.
+pub fn load(db: &Db) -> Result<Checks> {
+    db.with(|conn| {
+        let mut stmt = conn.prepare("SELECT service, url, model, thinking, thinking_wire, thinking_tries, thinking_at, images, images_answer, images_at, context_length, context_at FROM model_checks")?;
+        let rows = stmt.query_map([], |row| {
+            let key = Key { service: row.get(0)?, url: row.get(1)?, model: row.get(2)? };
+            let support: Option<ThinkingSupport> = parsed(row.get(3)?);
+            let wire: Option<ThinkingWire> = parsed(row.get(4)?);
+            let tries: Vec<WireTry> = row.get::<_, Option<String>>(5)?.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+            let thinking_at: Option<i64> = row.get(6)?;
+            let images: Option<bool> = row.get(7)?;
+            let answer: Option<String> = row.get(8)?;
+            let images_at: Option<i64> = row.get(9)?;
+            let tokens: Option<i64> = row.get(10)?;
+            let context_at: Option<i64> = row.get(11)?;
+            let context = tokens.zip(context_at).map(|(tokens, checked_at)| ContextCheck { tokens: tokens.max(0) as u64, checked_at });
+            let thinking = support.zip(thinking_at).map(|(support, checked_at)| ThinkingCheck { support, wire, tries, checked_at });
+            let images = images.zip(images_at).map(|(supported, checked_at)| ImagesCheck { supported, answer: answer.unwrap_or_default(), checked_at });
+            Ok((key, Checked { thinking, images, context }))
+        })?;
+        Ok(Checks(rows.collect::<rusqlite::Result<_>>()?))
+    })
+}
+
+/// Keep what trying the model's thinking found, over what was found before; its images stay.
+pub fn save_thinking(db: &Db, key: &Key, check: &ThinkingCheck) -> Result<()> {
+    let support = serde_json::to_value(check.support).ok().and_then(|value| value.as_str().map(str::to_string));
+    let tries = serde_json::to_string(&check.tries).unwrap_or_else(|_| "[]".to_string());
+    db.with(|conn| {
+        conn.execute(
+            "INSERT INTO model_checks (service, url, model, thinking, thinking_wire, thinking_tries, thinking_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT (service, url, model) DO UPDATE SET thinking = excluded.thinking, thinking_wire = excluded.thinking_wire, thinking_tries = excluded.thinking_tries, thinking_at = excluded.thinking_at",
+            params![key.service, key.url, key.model, support, wire_text(check.wire), tries, check.checked_at],
+        )?;
+        Ok(())
+    })
+}
+
+/// Keep what trying the model with an image found, over what was found before; its thinking stays.
+pub fn save_images(db: &Db, key: &Key, check: &ImagesCheck) -> Result<()> {
+    db.with(|conn| {
+        conn.execute(
+            "INSERT INTO model_checks (service, url, model, images, images_answer, images_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT (service, url, model) DO UPDATE SET images = excluded.images, images_answer = excluded.images_answer, images_at = excluded.images_at",
+            params![key.service, key.url, key.model, check.supported, check.answer, check.checked_at],
+        )?;
+        Ok(())
+    })
+}
+
+/// Keep the window the model was found to run in, over what was found before.
+pub fn save_context(db: &Db, key: &Key, check: &ContextCheck) -> Result<()> {
+    db.with(|conn| {
+        conn.execute(
+            "INSERT INTO model_checks (service, url, model, context_length, context_at) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (service, url, model) DO UPDATE SET context_length = excluded.context_length, context_at = excluded.context_at",
+            params![key.service, key.url, key.model, check.tokens as i64, check.checked_at],
+        )?;
+        Ok(())
+    })
+}
+
+/// Whether anything was kept of the model (the tests').
+#[cfg(test)]
+pub fn kept(db: &Db, key: &Key) -> bool {
+    db.with(|conn| Ok(conn.query_row("SELECT 1 FROM model_checks WHERE service = ?1 AND url = ?2 AND model = ?3", params![key.service, key.url, key.model], |_| Ok(())).optional()?.is_some())).unwrap()
+}
+
+/// What was found of a row's model, as the admin's table shows it beside the row (`status[].checked`).
+pub fn checked_json(checked: &Checked) -> serde_json::Value {
+    serde_json::json!({
+        "thinking": checked.thinking.as_ref().map(|check| serde_json::json!({
+            "support": check.support,
+            "wire": check.wire,
+            "in_content": check.in_content(),
+            "tries": check.tries,
+            "checked_at": check.checked_at,
+        })),
+        "images": checked.images.as_ref().map(|check| serde_json::json!({
+            "supported": check.supported,
+            "answer": check.answer,
+            "checked_at": check.checked_at,
+        })),
+        "context": checked.context.map(|check| serde_json::json!({
+            "tokens": check.tokens,
+            "checked_at": check.checked_at,
+        })),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ThinkingWire::{ChatTemplateKwargs, ReasoningEffort};
+
+    fn tried(wire: Option<ThinkingWire>, on: Reply, off: Reply) -> WireTry {
+        WireTry { wire, on, off, detail: None }
+    }
+
+    /// The first way that turns the thoughts on and off is the one; a model that thinks either way always
+    /// thinks; one that never does does not.
+    #[test]
+    fn the_tries_say_how_the_model_thinks() {
+        let check = ThinkingCheck::from_tries(vec![tried(Some(ReasoningEffort), Reply::Thought, Reply::Thought), tried(Some(ChatTemplateKwargs), Reply::Thought, Reply::Plain)], 1);
+        assert_eq!((check.support, check.wire), (ThinkingSupport::Toggle, Some(ChatTemplateKwargs)));
+        let always = ThinkingCheck::from_tries(vec![tried(Some(ReasoningEffort), Reply::Thought, Reply::Thought)], 1);
+        assert_eq!((always.support, always.wire), (ThinkingSupport::Always, Some(ReasoningEffort)));
+        let refused = ThinkingCheck::from_tries(vec![tried(Some(ReasoningEffort), Reply::Thought, Reply::Refused)], 1);
+        assert_eq!(refused.support, ThinkingSupport::Unsupported, "a way the server refuses is no way");
+        let never = ThinkingCheck::from_tries(vec![tried(None, Reply::Plain, Reply::Plain)], 1);
+        assert_eq!((never.support, never.wire), (ThinkingSupport::Unsupported, None));
+        let tags = ThinkingCheck::from_tries(vec![tried(Some(ChatTemplateKwargs), Reply::InContent, Reply::Plain)], 1);
+        assert_eq!(tags.support, ThinkingSupport::Toggle);
+        assert!(tags.in_content(), "thoughts in the answer are said");
+    }
+
+    /// What was found is kept by the model, each part over its own, and fills only what a row leaves empty.
+    #[test]
+    fn what_was_found_is_kept_and_fills_what_the_row_leaves_empty() {
+        let db = Db::open_in_memory();
+        let key = Key::new(LlmProvider::OpenAi, "http://127.0.0.1:8080/v1/", " qwen ");
+        assert_eq!(key, Key::new(LlmProvider::OpenAi, "http://127.0.0.1:8080/v1", "qwen"));
+        let thinking = ThinkingCheck::from_tries(vec![tried(Some(ChatTemplateKwargs), Reply::Thought, Reply::Plain)], 10);
+        save_thinking(&db, &key, &thinking).unwrap();
+        save_images(&db, &key, &ImagesCheck { supported: false, answer: "blue".into(), checked_at: 11 }).unwrap();
+        save_images(&db, &key, &ImagesCheck { supported: true, answer: "red".into(), checked_at: 12 }).unwrap();
+        save_context(&db, &key, &ContextCheck { tokens: 16384, checked_at: 13 }).unwrap();
+        let checks = load(&db).unwrap();
+        let row = LlmRow {
+            id: "r".into(),
+            provider: LlmProvider::OpenAi,
+            url: "http://127.0.0.1:8080/v1".into(),
+            api_key: Some("k".into()),
+            model: "qwen".into(),
+            temperature: None,
+            context_length: None,
+            images: None,
+            thinking: None,
+            thinking_level: None,
+            thinking_levels: Vec::new(),
+            thinking_wire: None,
+        };
+        let found = checks.of(&row).unwrap();
+        assert_eq!(found.thinking.as_ref(), Some(&thinking), "the images' save left the thinking as it was");
+        assert_eq!(found.images.as_ref().map(|images| (images.supported, images.answer.as_str())), Some((true, "red")));
+        let filled = checks.fill(row.clone());
+        assert_eq!((filled.thinking, filled.thinking_wire, filled.images, filled.context_length), (Some(ThinkingSupport::Toggle), Some(ChatTemplateKwargs), Some(true), Some(16384)));
+        assert_eq!(checks.fill(LlmRow { context_length: Some(4096), ..row.clone() }).context_length, Some(4096), "the row's window wins");
+        let written = checks.fill(LlmRow { thinking: Some(ThinkingSupport::Unsupported), images: Some(false), thinking_wire: Some(ReasoningEffort), ..row.clone() });
+        assert_eq!((written.thinking, written.thinking_wire, written.images), (Some(ThinkingSupport::Unsupported), Some(ReasoningEffort), Some(false)), "the row's own wins");
+        let other = checks.fill(LlmRow { model: "other".into(), ..row.clone() });
+        assert_eq!((other.thinking, other.images), (None, None), "another model is not this one");
+        assert!(kept(&db, &key));
+        // An Ollama's window is what the router asks of it: what was found does not take its place.
+        let ollama = Key::new(LlmProvider::Ollama, "http://127.0.0.1:11434", "m");
+        save_context(&db, &ollama, &ContextCheck { tokens: 131072, checked_at: 1 }).unwrap();
+        let ollama_row = LlmRow { provider: LlmProvider::Ollama, url: "http://127.0.0.1:11434".into(), model: "m".into(), ..row };
+        assert_eq!(load(&db).unwrap().fill(ollama_row).context_length, None);
+    }
+}

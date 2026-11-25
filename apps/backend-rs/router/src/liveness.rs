@@ -85,6 +85,9 @@ pub struct Liveness {
     /// What the servers of the LLM rows that answered said of their models
     /// (`row_facts`), found in the same round.
     row_facts: RwLock<Arc<crate::row_facts::Register>>,
+    /// What the models were found to do when the admin tried them (`model_checks`): a copy of `router.db`'s,
+    /// read at the start and again after each trial.
+    checks: RwLock<Arc<crate::model_checks::Checks>>,
     /// The servers this router is itself in the middle of a held request to (TripoSR's
     /// `POST /generate`), by URL, with how many: an engine that answers its status only between
     /// inferences is not down while we wait for it ([`Liveness::hold`]).
@@ -167,6 +170,16 @@ impl Liveness {
     /// What the LLM rows' servers said of their models in the last round.
     pub fn row_facts(&self) -> Arc<crate::row_facts::Register> {
         self.row_facts.read().clone()
+    }
+
+    /// What the models were found to do when tried (`model_checks`).
+    pub fn checks(&self) -> Arc<crate::model_checks::Checks> {
+        self.checks.read().clone()
+    }
+
+    /// Take `checks` as what the models were found to do (read from `router.db`).
+    pub fn set_checks(&self, checks: crate::model_checks::Checks) {
+        *self.checks.write() = Arc::new(checks);
     }
 
     /// The tests' round: the LLM rows' servers said `register`.

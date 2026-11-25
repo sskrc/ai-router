@@ -757,9 +757,7 @@
           "discover_unreadable": "The server's answer could not be read as a list of models. Check that the URL does not point at another server or page, and that the kind (OpenAI-compatible, Anthropic, Ollama) is right.",
           "router_unreachable": "Cannot reach AI-Router.",
           "not_allowed": "This token is not allowed to fetch models.",
-          "other": "Could not fetch the models. Try again, or read the message below.",
-          "invalid_model": "No model name. Enter one, then fetch.",
-          "facts_failed": "The server listed its models but did not answer about this one. See the message below."
+          "other": "Could not fetch the models. Try again, or read the message below."
         }
       },
       "routerMode": {
@@ -1111,7 +1109,11 @@
       "admin": "Set by hand",
       "serverSays": "Server says: {{value}}",
       "reset": "Use the server value",
-      "serverValue": "Server value ({{value}})"
+      "serverValue": "Server value ({{value}})",
+      "checked": "Tried",
+      "checkedValue": "Tried ({{value}})",
+      "checkedSays": "Tried: {{value}}",
+      "resetChecked": "Use the tried value"
     },
     "images": {
       "auto": "Automatic",
@@ -1156,13 +1158,46 @@
       "allowedModels": "The ids of the models users may choose, separated by commas or spaces. Empty: only the server's default model.",
       "allowedModelsPlaceholder": "UVR-MDX-NET-Inst_HQ_3"
     },
-    "fetch": {
-      "button": "Ask the server",
-      "loading": "Asking the server (up to 30 seconds)…",
-      "needServer": "Needs the server's URL and a model name.",
-      "said": "The server says: {{value}}. Left on \"Auto\", this value is used.",
-      "silent": "The server said nothing about thinking. Among OpenAI-compatible servers only llama-server says it (in router mode, only for a loaded model). Choose below by hand.",
-      "notListed": "This model was not found in the server's model list. Check the model name (a long list is cut short)."
+    "check": {
+      "button": "Try it",
+      "again": "Try again",
+      "cost": "Loads the model and calls it (seconds to minutes).",
+      "saveFirst": "Save first (AI-Router tries the saved row).",
+      "loading": "Calling the model…",
+      "at": "Tried {{when}}",
+      "never": "Not tried yet.",
+      "thinking": {
+        "result": "Result: {{support}}",
+        "resultWire": "Result: {{support}} (sent as {{wire}})",
+        "inContent": "The thoughts come inside the answer as <think>. AI-Router does not split them out of the answer: have the server return them apart (llama-server: --reasoning-format).",
+        "wire": "Sent as",
+        "on": "On",
+        "off": "Off",
+        "oneWay": "(the kind's one way)",
+        "reply": {
+          "thought": "Thought",
+          "in_content": "Thoughts in answer",
+          "plain": "Did not think",
+          "refused": "Refused"
+        }
+      },
+      "images": {
+        "read": "Result: read the image (answer: {{answer}})",
+        "unread": "Result: did not read the image (answer: {{answer}})"
+      },
+      "context": {
+        "result": "Result: {{tokens}} tokens (the server's value once loaded)"
+      },
+      "errors": {
+        "check_failed": "Calling the model failed. See the message below.",
+        "check_timeout": "Did not finish within 10 minutes (a long load or wait).",
+        "check_empty": "The model answered nothing.",
+        "check_unsaid": "Even once loaded, the server did not say the context length. Enter it by hand.",
+        "not_llm": "This row is not a model's.",
+        "not_found": "The saved row was not found. Save, then try.",
+        "model_busy": "The GPU did not come free. Try again later.",
+        "rows_busy": "Too many calls are using this model; its turn did not come."
+      }
     }
   }
 }

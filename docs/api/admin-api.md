@@ -155,22 +155,23 @@ POST /admin/models/discover
 - `context_length`・`images` は、一覧がそのモデルについて言う窓と画像 (`meta.n_ctx`・vLLM の `max_model_len`・Anthropic の `max_input_tokens`・router mode の起動引数、`architecture.input_modalities`・Anthropic の `capabilities.image_input`)。言わなければ欄ごと出ません。管理画面はモデルを選ぶときにこれを並べ、表には書きません (空の欄はサーバーの値になる)。一覧のほかには何も尋ねません (Ollama の `/api/show`・モデルごとの `/props` は、保存のあとの巡回が読む)。
 - 誤り: `400 invalid_service` (種類が `openai`・`anthropic`・`strata`・`ollama` でない)・`400 invalid_url` (`error.detail` に理由。`http`・`https` 以外・ユーザー名とパスワード・`?` と `#`・リンクローカルのアドレスは断る)・`404 not_found` (`row_id` の行が無い)・`502 discover_unreachable`・`discover_refused`・`discover_unreadable` (サーバーに届かない・断られた・答えが読めない。`detail` つき)・`504 discover_timeout` (全体で 30 秒)。鍵は答えにもログにも出ません。`api_key` が無く `row_id` があるとき、保存済みの鍵を使うのは、種類と URL がその行と同じときだけです。
 
-### 6.1.1 `POST /admin/models/facts` (実装済み)
+### 6.1.1 `POST /admin/models/check` (実装済み)
 
-1 つのモデルについて、サーバーが**今**言うこと (窓・画像・思考・道具) を尋ねます。管理画面のモデルの「Thinking」の欄にある「サーバーに問い合わせる」が使います。巡回 (`GET /admin/endpoints` の `status[].server`) は保存した行を 1 分ごとに聞くだけなので、保存前の行・URL やモデルを変えた行には、まだ値がありません。その行を、押したときに聞くためのものです。記録は [model-thinking-fetch-2026-11-25.md](../AI/prs/model-thinking-fetch-2026-11-25.md)。
+保存した行のモデルを**実際に呼んで**、Thinking・画像入力・コンテキスト長を確かめ、結果を `router.db` (`model_checks`) に保存します。管理画面のモデルの Thinking・画像入力・コンテキスト長の欄にある「実際に試す」が使います。記録は [model-checks-2026-11-25.md](../AI/prs/model-checks-2026-11-25.md)。
 
 ```
-POST /admin/models/facts
-{"service": "openai" | "anthropic" | "strata" | "ollama", "url": "<サーバーの URL>", "model": "<モデルの名前>", "api_key"?: "<鍵>", "row_id"?: "<保存済みの行の id>"}
-→ 200 {"context_length": <トークン> | null, "images": true | false | null, "thinking": "toggle" | "always" | "none" | null, "tools": true | false | null, "listed": true | false}
+POST /admin/models/check   {"row_id": "<保存済みの行の id>", "part": "thinking" | "images" | "context"}
+→ 200 {"found": {"part": "<part>", …今回わかったこと}, "checked": Checked}
 ```
 
-- 答えの形は `status[].server` と同じで、行がその欄を空にしたときに読まれる値です (`listed` だけが増えます)。表には書きません。
-- 鍵の決まりは §6.1 と同じです (`api_key`、なければ種類と URL が同じときだけ `row_id` の行の保存済みの鍵)。鍵は答えにもログにも出ません。
-- 尋ね方は巡回と同じで、モデルを pull も読み込みもしません (Ollama の `/api/show`・llama-server の `/props` (`autoload=false`)・Anthropic の `/v1/models/{model}`、それぞれの一覧)。巡回や呼び出しが使う 1 分の控えは使わず、毎回聞きます。
-- `thinking` が言えるのは、Ollama (`thinking` の能力)・llama-server (テンプレートが `enable_thinking` を取るか)・Anthropic と Strata (決まった値) です。**OpenAI 互換のうち llama-server 以外 (vLLM・公開の API など) は何も言わず `null`** です。llama.cpp のルーターモードでは、読み込まれていないモデルのテンプレートは読めないので `null` です。どのサーバーも、選べる深さ (Effort) は言いません。
-- 一覧も同時に尋ね、届かない・断られたサーバーを「何も言わない」サーバーと分けます。`listed` は一覧にそのモデルがあるか (Ollama のタグなしの名前は `:latest` と同じとみなす)。一覧にないモデルでも、サーバーが言えばその値を返します (単体の llama-server の `/props` はモデル名を問わず自分の 1 つのモデルのこと、長い一覧は途中で切れる)。言わなければ `null` です (Ollama が持たないモデルなど)。
-- 誤り: `400 invalid_service`・`invalid_url`・`invalid_model` (モデル名が空)・`invalid_json`、`404 not_found` (`row_id` の行が無い)、`502 discover_unreachable`・`discover_refused`・`discover_unreadable` (一覧で分かった失敗。§6.1 と同じ)・`502 facts_failed` (一覧にはあるのに、そのモデルについて答えなかった。`detail` つき)、`504 discover_timeout` (全体で 30 秒)。
+- `thinking`: 種類の送り方ごと (OpenAI 互換は `reasoning_effort`・`chat_template_kwargs`・`chat_template_effort`・`reasoning_budget`、Anthropic は `disabled`・`between_tools`・`budget_tokens`、Strata は `disabled`・`budget_tokens`、Ollama は `think` の 1 つ) に、「考えて」「考えないで」の 2 回呼びます。返りの最初の部分が考え (`reasoning_content`・thinking ブロック・Ollama の `thinking`) か、本文の先頭の `<think>` か、答えかを見て、そこで止めます。`found`: `{"support": "toggle" | "always" | "none", "wire": <送り方> | null, "in_content": bool, "tries": [{"wire", "on", "off", "detail"?}]}`。`on`・`off` は `thought` (考えた)・`in_content` (本文に `<think>` で考えた)・`plain` (考えなかった)・`refused` (その送り方を断られた)。オンで考えてオフで考えない最初の送り方があれば `toggle` とその送り方、どれでも考えるなら `always`、どれでも考えないなら `none`。`in_content` が真なら、AI-Router は本文の考えを分けないので、サーバーが考えを分けて返すように設定します (llama-server なら `--reasoning-format`)。
+- `images`: 64×64 の赤一色の PNG を付けて「何色か 1 語で」と聞きます。答えに赤があれば読めた、別の色・断られた (4xx) なら読めない。`found`: `{"supported": bool, "answer": "<答えか、断られた理由>"}`。
+- `context`: モデルを読み込んだあと (1 トークンだけ呼ぶ)、サーバーが言う窓を読みます (llama-server はそのモデルの `/props` の `n_ctx`、ルーターモードでも読み込まれているので読める)。`found`: `{"tokens": <トークン>}`。
+- `Checked` は、そのモデルについて保存してある全部: `{"thinking": {"support", "wire", "in_content", "tries", "checked_at"} | null, "images": {"supported", "answer", "checked_at"} | null, "context": {"tokens", "checked_at"} | null}` (`checked_at` はミリ秒)。`GET /admin/endpoints` の `status[].checked` も同じ形です。
+- 保存は種類・URL (末尾の `/` を除く)・モデル名ごとで、鍵は含みません。試した部分だけ上書きします。
+- **読み方**: 行がその欄を空にしていると、`/v1/models`・`/v1/capabilities`・呼び出しは「行 → 試した結果 → サーバーの申告」の順に読みます。呼び出しは、試した送り方で Thinking のオン・オフを送り、試した窓で使用量を数えます。ルーターモードで読み込まれていないモデルでも、保存した値を使います。ただし Ollama の窓は AI-Router が決めて送る `num_ctx` なので、試した窓は保存して見せるだけで、呼び出しには使いません。
+- 試すときはモデルを GPU に読み込みます。外からの呼び出しと同じ順番待ち (行のスロット・GPU グループ。優先度は `user_job`) を通り、試すために読み込んだモデルは終わったら下ろします (ベンチマークと同じ)。全体で 10 分まで。
+- 誤り: `400 not_llm` (モデルの行でない)・`invalid_json`、`404 not_found` (行が保存されていない)、`502 check_failed` (呼び出しが失敗。`detail` つき、鍵は伏せる)・`check_empty` (答えが空)・`check_unsaid` (読み込んでも窓を言わない)、`503 model_busy`・`rows_busy` (順番が来ない)、`504 check_timeout`。
 
 ### 6.2 `POST /admin/endpoints/unload` (R1。実装済み)
 
