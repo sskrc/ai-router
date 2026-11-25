@@ -2,7 +2,7 @@
 //! an image; the window it runs in once loaded. The calls take the row's turn as the outside's calls take it (its
 //! slot, and its model on the GPU group), and a model the trial loaded is let go after, as the benchmark does.
 
-use super::{ContextCheck, ImagesCheck, Reply, ThinkingCheck, WireTry};
+use super::{ContextCheck, EffortCheck, ImagesCheck, LevelTry, Reply, ThinkingCheck, WireTry};
 use crate::api::{ApiError, AppState};
 use crate::completion::NoPull;
 use ai_router_core::arbiter::gpu::LeaseClass;
@@ -24,6 +24,7 @@ pub enum Part {
     Thinking,
     Images,
     Context,
+    Effort,
 }
 
 /// What a trial found.
@@ -31,6 +32,7 @@ pub enum Found {
     Thinking(ThinkingCheck),
     Images(ImagesCheck),
     Context(ContextCheck),
+    Effort(EffortCheck),
 }
 
 /// How long a trial may take in all, the model's load and the wait for its turn included.
@@ -82,6 +84,7 @@ pub async fn run(state: &AppState, row: &AiEndpoint, part: Part) -> Result<Found
             Part::Thinking => thinking(state, &row).await.map(Found::Thinking),
             Part::Images => images(state, &row).await.map(Found::Images),
             Part::Context => context(state, &model, &row).await.map(Found::Context),
+            Part::Effort => effort(state, &row).await.map(Found::Effort),
         }
     };
     let found = tokio::time::timeout(TRIAL_TIMEOUT, trial).await.unwrap_or_else(|_| Err(ApiError::new(StatusCode::GATEWAY_TIMEOUT, "check_timeout")));
@@ -163,6 +166,72 @@ async fn thinking(state: &AppState, row: &LlmRow) -> Result<ThinkingCheck, ApiEr
     Ok(ThinkingCheck::from_tries(tries, crate::util::now_ms()))
 }
 
+/// What a try of the depths asks: a question that takes many steps, so that a model thinks past the shallow
+/// depths' budgets (llama-server's `--reasoning-effort-budget`, a budget of tokens) where it is let.
+const EFFORT_PROMPT: &str = "How many integers n with 1 <= n <= 300 make n*n + n + 41 a prime number? Check each one. Reply with the number only.";
+
+/// How many pieces of thought a try of a depth counts before it stops: past the shallow budgets, short of a long
+/// wait on a slow GPU.
+const EFFORT_CAP: u64 = 1500;
+
+/// Where a try of a depth's reply goes: its thoughts counted, piece by piece, to the cap (thoughts written into
+/// the answer as `<think>` count until `</think>`).
+struct Counted {
+    thinking: u64,
+    content: String,
+    cap: Arc<Notify>,
+}
+
+impl ReplySink for Counted {
+    async fn content(&mut self, text: &str) {
+        self.content.push_str(text);
+        let open = self.content.trim_start().starts_with("<think") && !self.content.contains("</think>");
+        if open {
+            self.thinking += 1;
+        }
+        if !open || self.thinking >= EFFORT_CAP {
+            self.cap.notify_one();
+        }
+    }
+
+    async fn thinking(&mut self, text: &str) {
+        if !text.is_empty() {
+            self.thinking += 1;
+        }
+        if self.thinking >= EFFORT_CAP {
+            self.cap.notify_one();
+        }
+    }
+}
+
+/// Each depth the way of telling the model carries (the way its thinking was found to take, else the row's), asked
+/// for with the long question: whether the server takes it, and how much the model thinks. The model must be
+/// known to think (its thinking tried, or the row saying so).
+async fn effort(state: &AppState, row: &LlmRow) -> Result<EffortCheck, ApiError> {
+    if !matches!(row.thinking, Some(ThinkingSupport::Toggle | ThinkingSupport::Always)) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "effort_needs_thinking"));
+    }
+    let wire = row.thinking_wire.or_else(|| row.provider.thinking_wires().first().copied());
+    let mut tries = Vec::new();
+    for &level in row.provider.levels_on(wire) {
+        let tried = LlmRow { thinking_wire: wire, thinking_level: Some(level), thinking_levels: vec![level], ..row.clone() };
+        let catalog = catalog();
+        let client = LlmClient::new(&tried, &state.serving.http).with_thinking(ThinkingAsk::On).with_thinking_level(Some(level)).with_options(CallOptions { max_tokens: Some(CALL_TOKENS), ..CallOptions::default() });
+        let cap = Arc::new(Notify::new());
+        let mut sink = Counted { thinking: 0, content: String::new(), cap: cap.clone() };
+        let messages = vec![json!({"role": "user", "content": EFFORT_PROMPT})];
+        let outcome = client.chat(&catalog, messages, None, true, &mut sink, async move { cap.notified().await }).await;
+        let refused = catalog.refused_levels(&tried.id).contains(&level) || catalog.refuses_thinking(&tried.id);
+        tries.push(match outcome {
+            Ok(_) if refused => LevelTry { level, taken: false, thinking: 0, detail: None },
+            Ok(_) => LevelTry { level, taken: true, thinking: sink.thinking, detail: None },
+            Err(error) if refusal_names_thinking(&error) => LevelTry { level, taken: false, thinking: 0, detail: Some(said(&error, row)) },
+            Err(error) => return Err(failed("check_failed", said(&error, row))),
+        });
+    }
+    Ok(EffortCheck::from_tries(wire, tries, crate::util::now_ms()))
+}
+
 /// Whether an answer names a color by one of `words`: a word of its own in English (not "shared" for red), anywhere
 /// in Japanese or Chinese, which have no spaces.
 fn names(answer: &str, words: &[&str]) -> bool {
@@ -240,6 +309,7 @@ pub fn found_json(found: &Found) -> Value {
         Found::Thinking(check) => json!({"part": "thinking", "support": check.support, "wire": check.wire, "in_content": check.in_content(), "tries": check.tries}),
         Found::Images(check) => json!({"part": "images", "supported": check.supported, "answer": check.answer}),
         Found::Context(check) => json!({"part": "context", "tokens": check.tokens}),
+        Found::Effort(check) => json!({"part": "effort", "wire": check.wire, "levels": check.levels, "tries": check.tries}),
     }
 }
 
@@ -275,6 +345,14 @@ mod tests {
                             // As llama.cpp answers it: a 500, not a 4xx.
                             return (StatusCode::INTERNAL_SERVER_ERROR, [("content-type", "application/json")], json!({"error": {"code": 500, "message": "image input is not supported - hint: if this is unexpected, you may need to provide the mmproj", "type": "server_error"}}).to_string()).into_response();
                         }
+                        // Thoughts by the depth asked, as a server with budgets of tokens (`--reasoning-effort-budget`) gives them.
+                        let pieces = match body["reasoning_effort"].as_str() {
+                            Some("minimal") => 5,
+                            Some("low") => 20,
+                            Some("medium") => 60,
+                            Some("high") | Some("xhigh") => 200,
+                            _ => 1,
+                        };
                         let answer = match image_url.as_deref() {
                             Some(url) if url.ends_with(RED_PNG) => "Red.",
                             Some(_) => "Blue.",
@@ -283,7 +361,9 @@ mod tests {
                         if body["stream"] == json!(true) {
                             let mut events = String::new();
                             if thinks {
-                                events.push_str(&format!("data: {}\n\n", json!({"choices": [{"index": 0, "delta": {"reasoning_content": "Two plus three."}, "finish_reason": null}]})));
+                                for _ in 0..pieces {
+                                    events.push_str(&format!("data: {}\n\n", json!({"choices": [{"index": 0, "delta": {"reasoning_content": "Hm. "}, "finish_reason": null}]})));
+                                }
                             }
                             events.push_str(&format!("data: {}\n\n", json!({"choices": [{"index": 0, "delta": {"content": answer}, "finish_reason": null}]})));
                             events.push_str(&format!("data: {}\n\ndata: [DONE]\n\n", json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})));
@@ -331,6 +411,11 @@ mod tests {
         let context = check(&env, &admin, "context").await;
         assert_eq!(context.json()["found"], json!({"part": "context", "tokens": 16384}), "{}", context.text());
 
+        let effort = check(&env, &admin, "effort").await;
+        let found = &effort.json()["found"];
+        assert_eq!(found["levels"], json!(["minimal", "low", "medium", "high", "xhigh"]), "{}", effort.text());
+        assert_eq!(found["tries"][0]["thinking"], 5);
+
         let kept = crate::model_checks::load(&env.db).unwrap();
         assert!(kept.of(&LlmRow { id: String::new(), provider: llm_wire::llm::LlmProvider::OpenAi, url: format!("{url}/"), api_key: None, model: "m".into(), temperature: None, context_length: None, images: None, thinking: None, thinking_level: None, thinking_levels: Vec::new(), thinking_wire: None }).is_some());
         let shown = env.get(&admin, "/admin/endpoints").await.json();
@@ -339,6 +424,7 @@ mod tests {
         let models = env.get(&admin, "/v1/models").await.json();
         let entry = models["data"].as_array().unwrap().iter().find(|entry| entry["id"] == "m").unwrap().clone();
         assert_eq!((entry["thinking"].clone(), entry["images"].clone(), entry["context_length"].clone()), (json!("toggle"), json!(true), json!(16384)), "{entry}");
+        assert_eq!(entry["thinking_levels"], json!(["minimal", "low", "medium", "high", "xhigh"]), "the depths found are offered: {entry}");
     }
 
     /// A server that refuses the image: the model does not read one. A row that is not saved, or not an LLM's, is
@@ -355,6 +441,7 @@ mod tests {
         assert_eq!(env.post_json(&admin, "/admin/models/check", &[], json!({"row_id": "nobody", "part": "images"})).await.status, StatusCode::NOT_FOUND);
         assert_eq!(env.post_json(&admin, "/admin/models/check", &[], json!({"row_id": "ocr", "part": "images"})).await.code(), "not_llm");
         assert_eq!(env.post_json(&admin, "/admin/models/check", &[], json!({"row_id": "m", "part": "music"})).await.code(), "invalid_json");
+        assert_eq!(check(&env, &admin, "effort").await.code(), "effort_needs_thinking", "its thinking is not known yet");
     }
 
     #[test]

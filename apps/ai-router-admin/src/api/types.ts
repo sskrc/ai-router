@@ -1,5 +1,5 @@
 import type { GpuGroupSnapshot, LeaseClass } from '@sskrc/ai-router-types/arbiter'
-import type { AiEndpoint, ThinkingSupport, ThinkingWire } from '@sskrc/ai-router-types/aiSettings'
+import type { AiEndpoint, ThinkingLevel, ThinkingSupport, ThinkingWire } from '@sskrc/ai-router-types/aiSettings'
 
 /**
  * What the admin API says (router/src/admin.rs). The policy is
@@ -142,7 +142,7 @@ export interface DiscoverAnswer {
 }
 
 /** What `POST /admin/models/check` tries of a model (model-checks-2026-11-25.md). */
-export type ModelCheckPart = 'thinking' | 'images' | 'context'
+export type ModelCheckPart = 'thinking' | 'effort' | 'images' | 'context'
 
 /** What one call of a try began with: thoughts apart, thoughts written in the answer (`<think>`), the answer, a refusal. */
 export type TryReply = 'thought' | 'in_content' | 'plain' | 'refused'
@@ -160,6 +160,8 @@ export interface Checked {
   thinking: { support: ThinkingSupport; wire: ThinkingWire | null; in_content: boolean; tries: WireTry[]; checked_at: number } | null
   images: { supported: boolean; answer: string; checked_at: number } | null
   context: { tokens: number; checked_at: number } | null
+  /** The depths that change how much the model thinks (`levels`; none: the depth changes nothing), each asked for. */
+  effort?: { wire: ThinkingWire | null; levels: ThinkingLevel[]; tries: { level: ThinkingLevel; taken: boolean; thinking: number; detail?: string }[]; checked_at: number } | null
 }
 
 /** `POST /admin/models/check`'s answer: what this trial found, and all that is kept of the model. */

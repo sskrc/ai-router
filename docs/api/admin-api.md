@@ -160,14 +160,15 @@ POST /admin/models/discover
 保存した行のモデルを**実際に呼んで**、Thinking・画像入力・コンテキスト長を確かめ、結果を `router.db` (`model_checks`) に保存します。管理画面のモデルの Thinking・画像入力・コンテキスト長の欄にある「実際に試す」が使います。記録は [model-checks-2026-11-25.md](../AI/prs/model-checks-2026-11-25.md)。
 
 ```
-POST /admin/models/check   {"row_id": "<保存済みの行の id>", "part": "thinking" | "images" | "context"}
+POST /admin/models/check   {"row_id": "<保存済みの行の id>", "part": "thinking" | "effort" | "images" | "context"}
 → 200 {"found": {"part": "<part>", …今回わかったこと}, "checked": Checked}
 ```
 
 - `thinking`: 種類の送り方ごと (OpenAI 互換は `reasoning_effort`・`chat_template_kwargs`・`chat_template_effort`・`reasoning_budget`、Anthropic は `disabled`・`between_tools`・`budget_tokens`、Strata は `disabled`・`budget_tokens`、Ollama は `think` の 1 つ) に、「考えて」「考えないで」の 2 回呼びます。返りの最初の部分が考え (`reasoning_content`・thinking ブロック・Ollama の `thinking`) か、本文の先頭の `<think>` か、答えかを見て、そこで止めます。`found`: `{"support": "toggle" | "always" | "none", "wire": <送り方> | null, "in_content": bool, "tries": [{"wire", "on", "off", "detail"?}]}`。`on`・`off` は `thought` (考えた)・`in_content` (本文に `<think>` で考えた)・`plain` (考えなかった)・`refused` (その送り方を断られた)。オンで考えてオフで考えない最初の送り方があれば `toggle` とその送り方、どれでも考えるなら `always` (送り方は保存しない)、どれでも考えないなら `none`。問いは段を踏む計算問題です (必要なときだけ考えるモデルにも考えさせるため)。`in_content` が真なら、AI-Router は本文の考えを分けないので、サーバーが考えを分けて返すように設定します (llama-server なら `--reasoning-format`)。
+- `effort`: Thinking を試して考えるモデルと分かっていること (行が書いていてもよい) が要ります (無ければ `400 effort_needs_thinking`)。見つかった送り方 (なければ行の・種類の先頭) が運べる深さ (OpenAI 互換の `reasoning_effort` なら `minimal`〜`xhigh`、Anthropic は `low`〜`max`、Strata は `low`〜`high`。`chat_template_kwargs` は深さを運ばない) を 1 つずつ付けて、段の多い問いを聞き、考えの断片 (ほぼ 1 トークン) を 1,500 まで数えて止めます。サーバーが受け付けた深さのうち、いちばん浅いものの量がいちばん深いものの 6 割未満なら「深さで考える量が変わる」として、受け付けた深さを選べるものにします。変わらない (サーバーが深さを無視する) なら選べる深さは無し。`found`: `{"wire", "levels": [<選べる深さ>], "tries": [{"level", "taken", "thinking", "detail"?}]}`。行の `thinking_levels` が空なら、`/v1/models`・`/v1/capabilities` の `thinking_levels` と呼び出しはこの `levels` を使います。
 - `images`: 64×64 の赤一色と青一色の PNG を 1 枚ずつ付けて「何色か 1 語で」と聞きます。両方を正しく答えたら読めた、どちらかを違えた・断られた (4xx) なら読めない。`found`: `{"supported": bool, "answer": "<赤への答え> / <青への答え>"}` (断られたときは理由)。
 - `context`: 短く呼んでモデルを読み込んだあと、読み込まれたモデル自身の `/props` の `n_ctx` を読みます (ルーターモードは `/props?model=`。一覧が言う窓より先)。`/props` の無いサーバーは、呼び出しと同じ読み方の値 (Ollama は AI-Router が送る `num_ctx`、公開の API はモデルの窓)。`found`: `{"tokens": <トークン>}`。
-- `Checked` は、そのモデルについて保存してある全部: `{"thinking": {"support", "wire", "in_content", "tries", "checked_at"} | null, "images": {"supported", "answer", "checked_at"} | null, "context": {"tokens", "checked_at"} | null}` (`checked_at` はミリ秒)。`GET /admin/endpoints` の `status[].checked` も同じ形です。
+- `Checked` は、そのモデルについて保存してある全部: `{"thinking": {"support", "wire", "in_content", "tries", "checked_at"} | null, "effort": {"wire", "levels", "tries", "checked_at"} | null, "images": {"supported", "answer", "checked_at"} | null, "context": {"tokens", "checked_at"} | null}` (`checked_at` はミリ秒)。`GET /admin/endpoints` の `status[].checked` も同じ形です。
 - 保存は種類・URL (末尾の `/` を除く)・モデル名ごとで、鍵は含みません。試した部分だけ上書きします。
 - **読み方**: 行がその欄を空にしていると、`/v1/models`・`/v1/capabilities`・呼び出しは「行 → 試した結果 → サーバーの申告」の順に読みます。呼び出しは、試した送り方で Thinking のオン・オフを送り、試した窓で使用量を数えます。ルーターモードで読み込まれていないモデルでも、保存した値を使います。ただし Ollama の窓は AI-Router が決めて送る `num_ctx` なので、試した窓は保存して見せるだけで、呼び出しには使いません。
 - 試すときはモデルを GPU に読み込みます。外からの呼び出しと同じ順番待ち (行のスロット・GPU グループ。優先度は `user_job`) を通り、試すために読み込んだモデルは終わったら下ろします (ベンチマークと同じ)。全体で 10 分まで。

@@ -314,7 +314,7 @@ export function canCheckRow(row: BackendRow, saved: readonly BackendRow[]): bool
 }
 
 /** The sentence a failed trial is worded by, from the router's code. */
-export const CHECK_ERROR_CODES = ['check_failed', 'check_timeout', 'check_empty', 'check_unsaid', 'not_llm', 'not_found', 'model_busy', 'rows_busy'] as const;
+export const CHECK_ERROR_CODES = ['check_failed', 'check_timeout', 'check_empty', 'check_unsaid', 'effort_needs_thinking', 'not_llm', 'not_found', 'model_busy', 'rows_busy'] as const;
 
 export function checkErrorKey(error: AdminApiError): string {
     if ((CHECK_ERROR_CODES as readonly string[]).includes(error.code)) return `rowEditor.check.errors.${error.code}`;

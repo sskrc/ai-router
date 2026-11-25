@@ -653,8 +653,8 @@ struct CheckRequest {
 }
 
 /// `POST /admin/models/check`: try the saved row `row_id`'s model by calling it (model-checks-2026-11-25.md):
-/// `thinking` (each way of telling it, on and off), `images` (a red image, asked its color) or `context` (the
-/// window its server runs it in once loaded). The model is loaded for it, in the row's turn, and let go after
+/// `thinking` (each way of telling it, on and off), `effort` (each depth, and how much it thinks), `images` (a
+/// red and a blue image, asked their colors) or `context` (the window its server runs it in once loaded). The model is loaded for it, in the row's turn, and let go after
 /// when the trial loaded it. What was found is kept by the model's kind, URL and name (`model_checks`) and read
 /// from then on wherever the row leaves the field empty. The answer: what this trial found, and all that is
 /// kept of the model.
@@ -673,6 +673,7 @@ async fn check_model(State(state): State<AppState>, body: Bytes) -> Result<Json<
                 trial::Found::Thinking(check) => model_checks::save_thinking(db, &key, check)?,
                 trial::Found::Images(check) => model_checks::save_images(db, &key, check)?,
                 trial::Found::Context(check) => model_checks::save_context(db, &key, check)?,
+                trial::Found::Effort(check) => model_checks::save_effort(db, &key, check)?,
             }
             Ok((found, model_checks::load(db)?))
         })

@@ -1196,7 +1196,18 @@
         "not_llm": "This row is not a model's.",
         "not_found": "The saved row was not found. Save, then try.",
         "model_busy": "The GPU did not come free. Try again later.",
-        "rows_busy": "Too many calls are using this model; its turn did not come."
+        "rows_busy": "Too many calls are using this model; its turn did not come.",
+        "effort_needs_thinking": "Try Thinking first (the effort is tried once the model is known to think)."
+      },
+      "effort": {
+        "result": "Result: the effort changes how much it thinks (choosable: {{levels}})",
+        "unchanged": "Result: the effort does not change how much it thinks, so none is offered.",
+        "noneLevels": "none",
+        "level": "Effort",
+        "taken": "Taken",
+        "amount": "Thought (about tokens, up to 1,500)",
+        "yes": "Taken",
+        "no": "Refused"
       }
     }
   }

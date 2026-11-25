@@ -1,6 +1,6 @@
 //! What a model was found to do when the admin tried it (model-checks-2026-11-25.md): whether it thinks, and
-//! which way of telling it does turn its thoughts on and off; whether it reads an image; the window it runs in
-//! once loaded. Found by calling the model (`trial`), not by what its server says of it while it rests, kept in `router.db` (`model_checks`) by the kind, the
+//! which way of telling it does turn its thoughts on and off, and which depths (Effort) change how much it thinks;
+//! whether it reads an image; the window it runs in once loaded. Found by calling the model (`trial`), not by what its server says of it while it rests, kept in `router.db` (`model_checks`) by the kind, the
 //! URL and the model, and read by every answer that says what a row offers and by the calls (`fill`).
 //!
 //! A row's own field wins; where the row leaves it empty, what was found when tried; where nothing was tried,
@@ -10,7 +10,7 @@ pub mod trial;
 
 use crate::db::Db;
 use crate::error::Result;
-use ai_router_core::thinking::{ThinkingSupport, ThinkingWire};
+use ai_router_core::thinking::{ThinkingLevel, ThinkingSupport, ThinkingWire};
 use llm_wire::llm::{LlmProvider, LlmRow};
 use rusqlite::params;
 #[cfg(test)]
@@ -120,12 +120,53 @@ pub struct ContextCheck {
     pub checked_at: i64,
 }
 
+/// One depth, asked for: whether the server took it, and how much the model thought (the pieces of its thoughts
+/// as they came, about a token each, up to the trial's cap).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LevelTry {
+    pub level: ThinkingLevel,
+    pub taken: bool,
+    pub thinking: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// What trying the depths found, on the way of telling the model its thinking found (`wire`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EffortCheck {
+    pub wire: Option<ThinkingWire>,
+    /// The depths a caller may choose: those the server took, when the depth changes how much the model thinks;
+    /// none when it does not (the server ignores it), or the way carries none.
+    pub levels: Vec<ThinkingLevel>,
+    pub tries: Vec<LevelTry>,
+    pub checked_at: i64,
+}
+
+impl EffortCheck {
+    /// The shallowest depth taken must make the model think less than this share of the deepest's for the depths
+    /// to count as changing anything: what one question's thoughts vary by alone stays above it.
+    const CHANGES_BELOW: f64 = 0.6;
+
+    /// What the tries say: the depths the server took, when the shallowest of them thought clearly less than the
+    /// deepest; else none.
+    pub fn from_tries(wire: Option<ThinkingWire>, tries: Vec<LevelTry>, checked_at: i64) -> Self {
+        let taken: Vec<&LevelTry> = tries.iter().filter(|one| one.taken).collect();
+        let changes = match (taken.first(), taken.last()) {
+            (Some(shallow), Some(deep)) if taken.len() >= 2 => (shallow.thinking as f64) < Self::CHANGES_BELOW * deep.thinking as f64,
+            _ => false,
+        };
+        let levels = if changes { taken.iter().map(|one| one.level).collect() } else { Vec::new() };
+        Self { wire, levels, tries, checked_at }
+    }
+}
+
 /// What was found of one model; each part when it was tried.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Checked {
     pub thinking: Option<ThinkingCheck>,
     pub images: Option<ImagesCheck>,
     pub context: Option<ContextCheck>,
+    pub effort: Option<EffortCheck>,
 }
 
 /// Every model tried, as `router.db` holds them; the router keeps a copy in memory (`Liveness::checks`).
@@ -139,7 +180,7 @@ impl Checks {
     }
 
     /// The row as its calls take it: the fields it leaves empty (how the model thinks and the way of telling it,
-    /// images, the window) from what was found when the model was tried. What the row says wins. An Ollama's
+    /// the depths a caller may choose, images, the window) from what was found when the model was tried. What the row says wins. An Ollama's
     /// window is not filled: it is what the router asks of it (`num_ctx`), and a row that states one asks for it.
     pub fn fill(&self, mut row: LlmRow) -> LlmRow {
         let Some(checked) = self.of(&row) else { return row };
@@ -147,6 +188,11 @@ impl Checks {
             row.thinking = row.thinking.or(Some(thinking.support));
             if row.thinking_wire.is_none() && row.provider.thinking_wires().iter().any(|wire| Some(*wire) == thinking.wire) {
                 row.thinking_wire = thinking.wire;
+            }
+        }
+        if let Some(effort) = &checked.effort {
+            if row.thinking_levels.is_empty() {
+                row.thinking_levels = effort.levels.clone();
             }
         }
         if let Some(images) = &checked.images {
@@ -175,7 +221,7 @@ fn parsed<T: serde::de::DeserializeOwned>(text: Option<String>) -> Option<T> {
 /// Every model tried.
 pub fn load(db: &Db) -> Result<Checks> {
     db.with(|conn| {
-        let mut stmt = conn.prepare("SELECT service, url, model, thinking, thinking_wire, thinking_tries, thinking_at, images, images_answer, images_at, context_length, context_at FROM model_checks")?;
+        let mut stmt = conn.prepare("SELECT service, url, model, thinking, thinking_wire, thinking_tries, thinking_at, images, images_answer, images_at, context_length, context_at, effort_wire, effort_levels, effort_tries, effort_at FROM model_checks")?;
         let rows = stmt.query_map([], |row| {
             let key = Key { service: row.get(0)?, url: row.get(1)?, model: row.get(2)? };
             let support: Option<ThinkingSupport> = parsed(row.get(3)?);
@@ -188,9 +234,13 @@ pub fn load(db: &Db) -> Result<Checks> {
             let tokens: Option<i64> = row.get(10)?;
             let context_at: Option<i64> = row.get(11)?;
             let context = tokens.zip(context_at).map(|(tokens, checked_at)| ContextCheck { tokens: tokens.max(0) as u64, checked_at });
+            let effort_wire: Option<ThinkingWire> = parsed(row.get(12)?);
+            let effort_levels: Vec<ThinkingLevel> = row.get::<_, Option<String>>(13)?.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+            let effort_tries: Vec<LevelTry> = row.get::<_, Option<String>>(14)?.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+            let effort = row.get::<_, Option<i64>>(15)?.map(|checked_at| EffortCheck { wire: effort_wire, levels: effort_levels, tries: effort_tries, checked_at });
             let thinking = support.zip(thinking_at).map(|(support, checked_at)| ThinkingCheck { support, wire, tries, checked_at });
             let images = images.zip(images_at).map(|(supported, checked_at)| ImagesCheck { supported, answer: answer.unwrap_or_default(), checked_at });
-            Ok((key, Checked { thinking, images, context }))
+            Ok((key, Checked { thinking, images, context, effort }))
         })?;
         Ok(Checks(rows.collect::<rusqlite::Result<_>>()?))
     })
@@ -234,6 +284,20 @@ pub fn save_context(db: &Db, key: &Key, check: &ContextCheck) -> Result<()> {
     })
 }
 
+/// Keep what trying the depths found, over what was found before.
+pub fn save_effort(db: &Db, key: &Key, check: &EffortCheck) -> Result<()> {
+    let levels = serde_json::to_string(&check.levels).unwrap_or_else(|_| "[]".to_string());
+    let tries = serde_json::to_string(&check.tries).unwrap_or_else(|_| "[]".to_string());
+    db.with(|conn| {
+        conn.execute(
+            "INSERT INTO model_checks (service, url, model, effort_wire, effort_levels, effort_tries, effort_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT (service, url, model) DO UPDATE SET effort_wire = excluded.effort_wire, effort_levels = excluded.effort_levels, effort_tries = excluded.effort_tries, effort_at = excluded.effort_at",
+            params![key.service, key.url, key.model, wire_text(check.wire), levels, tries, check.checked_at],
+        )?;
+        Ok(())
+    })
+}
+
 /// Whether anything was kept of the model (the tests').
 #[cfg(test)]
 pub fn kept(db: &Db, key: &Key) -> bool {
@@ -257,6 +321,12 @@ pub fn checked_json(checked: &Checked) -> serde_json::Value {
         })),
         "context": checked.context.map(|check| serde_json::json!({
             "tokens": check.tokens,
+            "checked_at": check.checked_at,
+        })),
+        "effort": checked.effort.as_ref().map(|check| serde_json::json!({
+            "wire": check.wire,
+            "levels": check.levels,
+            "tries": check.tries,
             "checked_at": check.checked_at,
         })),
     })
@@ -288,6 +358,22 @@ mod tests {
         assert!(tags.in_content(), "thoughts in the answer are said");
     }
 
+    fn level(level: ThinkingLevel, taken: bool, thinking: u64) -> LevelTry {
+        LevelTry { level, taken, thinking, detail: None }
+    }
+
+    /// The depths count when the shallowest taken thinks clearly less than the deepest; a server that ignores them
+    /// (each thinks about the same) offers none, and a depth it refuses is not offered.
+    #[test]
+    fn the_depths_count_when_they_change_the_thinking() {
+        use ThinkingLevel::{High, Low, Minimal, Xhigh};
+        let budgets = EffortCheck::from_tries(Some(ReasoningEffort), vec![level(Minimal, true, 250), level(Low, true, 1000), level(High, true, 1500), level(Xhigh, false, 0)], 1);
+        assert_eq!(budgets.levels, [Minimal, Low, High]);
+        let ignored = EffortCheck::from_tries(Some(ReasoningEffort), vec![level(Minimal, true, 900), level(Low, true, 1100), level(High, true, 1000)], 1);
+        assert!(ignored.levels.is_empty(), "about the same at every depth");
+        assert!(EffortCheck::from_tries(None, vec![level(Low, true, 10)], 1).levels.is_empty(), "one depth changes nothing");
+    }
+
     /// What was found is kept by the model, each part over its own, and fills only what a row leaves empty.
     #[test]
     fn what_was_found_is_kept_and_fills_what_the_row_leaves_empty() {
@@ -299,6 +385,8 @@ mod tests {
         save_images(&db, &key, &ImagesCheck { supported: false, answer: "blue".into(), checked_at: 11 }).unwrap();
         save_images(&db, &key, &ImagesCheck { supported: true, answer: "red".into(), checked_at: 12 }).unwrap();
         save_context(&db, &key, &ContextCheck { tokens: 16384, checked_at: 13 }).unwrap();
+        let effort = EffortCheck { wire: Some(ReasoningEffort), levels: vec![ThinkingLevel::Low, ThinkingLevel::High], tries: Vec::new(), checked_at: 14 };
+        save_effort(&db, &key, &effort).unwrap();
         let checks = load(&db).unwrap();
         let row = LlmRow {
             id: "r".into(),
@@ -320,6 +408,9 @@ mod tests {
         let filled = checks.fill(row.clone());
         assert_eq!((filled.thinking, filled.thinking_wire, filled.images, filled.context_length), (Some(ThinkingSupport::Toggle), Some(ChatTemplateKwargs), Some(true), Some(16384)));
         assert_eq!(checks.fill(LlmRow { context_length: Some(4096), ..row.clone() }).context_length, Some(4096), "the row's window wins");
+        assert_eq!(filled.thinking_levels, [ThinkingLevel::Low, ThinkingLevel::High]);
+        assert_eq!(checks.fill(LlmRow { thinking_levels: vec![ThinkingLevel::Medium], ..row.clone() }).thinking_levels, [ThinkingLevel::Medium], "the row's depths win");
+        assert_eq!(checks.of(&row).unwrap().effort.as_ref(), Some(&effort));
         let written = checks.fill(LlmRow { thinking: Some(ThinkingSupport::Unsupported), images: Some(false), thinking_wire: Some(ReasoningEffort), ..row.clone() });
         assert_eq!((written.thinking, written.thinking_wire, written.images), (Some(ThinkingSupport::Unsupported), Some(ReasoningEffort), Some(false)), "the row's own wins");
         let other = checks.fill(LlmRow { model: "other".into(), ..row.clone() });

@@ -222,20 +222,23 @@ describe('ModelPane', () => {
 
     // model-checks-2026-11-25.md: the model is tried by calling it, and what was found is kept and shown.
     const checked: Checked = {
-        thinking: { support: 'toggle', wire: 'chat_template_kwargs', in_content: false, checked_at: 0, tries: [
-            { wire: 'reasoning_effort', on: 'thought', off: 'thought' },
-            { wire: 'chat_template_kwargs', on: 'thought', off: 'plain' },
+        thinking: { support: 'toggle', wire: 'reasoning_effort', in_content: false, checked_at: 0, tries: [
+            { wire: 'reasoning_effort', on: 'thought', off: 'plain' },
+            { wire: 'chat_template_kwargs', on: 'thought', off: 'thought' },
             { wire: 'chat_template_effort', on: 'refused', off: 'refused', detail: 'HTTP 400' },
         ] },
         images: { supported: true, answer: 'Red.', checked_at: 0 },
         context: { tokens: 16384, checked_at: 0 },
+        effort: { wire: 'reasoning_effort', levels: ['minimal', 'low', 'high'], checked_at: 0, tries: [
+            { level: 'minimal', taken: true, thinking: 250 }, { level: 'low', taken: true, thinking: 1000 }, { level: 'high', taken: true, thinking: 1500 }, { level: 'xhigh', taken: false, thinking: 0 },
+        ] },
     };
 
     it('draws the trials, held back until the row is saved as drawn', () => {
         const api = {} as AdminApi;
         expect(drawModel(row)).not.toContain('rowEditor.check.button');
         const waiting = drawModel(row, { api });
-        expect(waiting.match(/rowEditor\.check\.button/g)).toHaveLength(3);
+        expect(waiting.match(/rowEditor\.check\.button/g)).toHaveLength(4);
         expect(waiting).toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*rowEditor\.check\.button/);
         expect(waiting).toContain('rowEditor.check.saveFirst');
         expect(waiting).toContain('rowEditor.check.never');
@@ -252,6 +255,9 @@ describe('ModelPane', () => {
         expect(html).toContain('rowEditor.check.thinking.reply.refused');
         expect(html).toContain('rowEditor.check.images.read');
         expect(html).toContain('rowEditor.check.context.result');
+        expect(html).toContain('rowEditor.check.effort.result');
+        expect(html).toMatch(/<input type="checkbox" checked=""[^>]*\/><span>minimal<\/span>/);
+        expect(html).not.toMatch(/<input type="checkbox" checked=""[^>]*\/><span>medium<\/span>/);
         expect(html).toContain('rowEditor.check.again');
         expect(html).toContain('rowEditor.source.checked');
         expect(html).toContain('value="16384"');

@@ -99,7 +99,9 @@ CREATE TABLE benchmarks (
 -- how it thinks (`thinking`: toggle, always or none; `thinking_wire`, the way
 -- that does it; `thinking_tries`, each way tried on and off, as JSON), whether
 -- it reads an image (`images`, with what it answered), the window it ran in
--- once loaded (`context_length`). A row that leaves these empty is read by them.
+-- once loaded (`context_length`), the depths that change how much it thinks
+-- (`effort_levels`, on `effort_wire`; `effort_tries`, each depth asked for and
+-- how much it thought, as JSON). A row that leaves these empty is read by them.
 CREATE TABLE model_checks (
     service        TEXT NOT NULL,
     url            TEXT NOT NULL,
@@ -113,5 +115,9 @@ CREATE TABLE model_checks (
     images_at      INTEGER,
     context_length INTEGER,
     context_at     INTEGER,
+    effort_wire    TEXT,
+    effort_levels  TEXT,
+    effort_tries   TEXT,
+    effort_at      INTEGER,
     PRIMARY KEY (service, url, model)
 ) WITHOUT ROWID;

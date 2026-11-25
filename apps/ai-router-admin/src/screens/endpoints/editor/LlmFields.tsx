@@ -115,6 +115,32 @@ const ThinkingFound: React.FC<{ found: NonNullable<Checked['thinking']> }> = ({ 
     );
 };
 
+/** What trying the depths found: the depths that change the thinking, and each depth with how much it thought. */
+const EffortFound: React.FC<{ found: NonNullable<Checked['effort']> }> = ({ found }) => {
+    const { t } = useTranslation();
+    return (
+        <>
+            <span className={styles.checkNote}>{found.levels.length ? t('rowEditor.check.effort.result', { levels: found.levels.join(', ') }) : t('rowEditor.check.effort.unchanged')}</span>
+            <div className={styles.triesBox}>
+                <table className={styles.tries}>
+                    <thead>
+                        <tr><th scope="col">{t('rowEditor.check.effort.level')}</th><th scope="col">{t('rowEditor.check.effort.taken')}</th><th scope="col">{t('rowEditor.check.effort.amount')}</th></tr>
+                    </thead>
+                    <tbody>
+                        {found.tries.map((one) => (
+                            <tr key={one.level} className={found.levels.includes(one.level) ? styles.chosen : undefined} title={one.detail}>
+                                <td className={styles.mono}>{one.level}</td>
+                                <td>{t(one.taken ? 'rowEditor.check.effort.yes' : 'rowEditor.check.effort.no')}</td>
+                                <td>{one.taken ? one.thinking.toLocaleString() : '-'}</td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        </>
+    );
+};
+
 /** `auto` is the field left out: the router asks the server. */
 type Thinking = ThinkingSupport | 'auto';
 type Level = ThinkingLevel;
@@ -250,7 +276,9 @@ export const ThinkingFields: React.FC<RowEditorProps & { check?: CheckPress }> =
         ...(kind?.thinking_wires ?? []).map((wire) => ({ value: wire, label: wire, meta: t(`rowEditor.thinkingWire.${wire}`) })),
     ];
     const id = (field: string) => `${idPrefix}-${field}`;
-    const offered: readonly Level[] = row.thinking_levels ?? [];
+    // The depths a caller may choose: the row's, else those a trial found to change how much the model thinks.
+    const triedLevels = checked?.effort?.levels ?? null;
+    const offered: readonly Level[] = row.thinking_levels ?? triedLevels ?? [];
     const thinks = effectiveThinking !== 'none';
 
     return (
@@ -284,7 +312,12 @@ export const ThinkingFields: React.FC<RowEditorProps & { check?: CheckPress }> =
                 </RowField>
             )}
             {hasField(kind, 'thinking_levels') && thinks && familyLevels.length > 0 && (
-                <RowField label={t('rowEditor.fields.thinkingLevels')} hint={t('rowEditor.thinkingLevels.hint')}>
+                <RowField label={t('rowEditor.fields.thinkingLevels')}
+                    hint={<>
+                        {t('rowEditor.thinkingLevels.hint')}{' '}
+                        <Source written={row.thinking_levels !== undefined} said={triedLevels === null ? null : triedLevels.length ? triedLevels.join(', ') : t('rowEditor.check.effort.noneLevels')}
+                            from="checked" disabled={disabled} onReset={() => onPatch({}, ['thinking_levels'])} />
+                    </>}>
                     <div className={styles.choices} role="group" aria-label={t('rowEditor.fields.thinkingLevels')}>
                         {familyLevels.map((level) => (
                             <label key={level} className={styles.choice}>
@@ -297,6 +330,11 @@ export const ThinkingFields: React.FC<RowEditorProps & { check?: CheckPress }> =
                             </label>
                         ))}
                     </div>
+                    {check && (
+                        <CheckLine part="effort" check={check} disabled={disabled} checkedAt={checked?.effort?.checked_at}>
+                            {checked?.effort && <EffortFound found={checked.effort} />}
+                        </CheckLine>
+                    )}
                 </RowField>
             )}
         </>
