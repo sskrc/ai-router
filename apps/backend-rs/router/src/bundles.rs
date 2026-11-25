@@ -43,7 +43,8 @@ pub fn parse(spec: &str, endpoints: &[AiEndpoint]) -> Result<Vec<ModelBundle>> {
     }
 }
 
-/// Replace the bundles with `bundles`, in one transaction.
+/// Replace the bundles with `bundles`, in one transaction (a bundle gone is
+/// no longer off: `disabled`).
 pub fn replace(db: &Db, bundles: &[ModelBundle]) -> Result<()> {
     db.with(|conn| {
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -52,6 +53,7 @@ pub fn replace(db: &Db, bundles: &[ModelBundle]) -> Result<()> {
             let members = serde_json::to_string(&bundle.members).expect("ids are JSON");
             tx.execute("INSERT INTO bundles (id, label, members) VALUES (?1, ?2, ?3)", rusqlite::params![bundle.id, bundle.label, members])?;
         }
+        crate::disabled::keep_bundles_of(&tx, &bundles.iter().map(|bundle| bundle.id.as_str()).collect::<Vec<_>>())?;
         tx.commit()?;
         Ok(())
     })

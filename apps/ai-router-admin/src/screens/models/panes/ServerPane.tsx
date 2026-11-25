@@ -24,6 +24,8 @@ import type { BackendRow } from '../../endpoints/editor/kinds'
 import { changeServerKind, isMixed, modelName, patchServer, rowsOf, statusOfServer } from '../../endpoints/editor/serverModel'
 import type { Server } from '../../endpoints/editor/serverModel'
 import ApiNameField from './ApiNameField'
+import { OffBadge, OffButton } from './OffSwitch'
+import type { OffProps } from './OffSwitch'
 import type { RenameProps } from './ApiNameField'
 import styles from './Pane.module.css'
 
@@ -49,9 +51,11 @@ const ServerPane: React.FC<{
   onRows: (rows: BackendRow[]) => void
   /** A server of a kind with no model list whose row is saved: the row's name in the API can be changed. */
   rename?: RenameProps
+  /** A server of a kind with no model list whose row is saved: the row can be turned off for a time. */
+  off?: OffProps
   onRemove: () => void
   onSelectModel: (id: string) => void
-}> = ({ api, server, rows, saved, taken, statuses, disabled, keyNeeded, groups, describeGroup, onRows, rename, onRemove, onSelectModel }) => {
+}> = ({ api, server, rows, saved, taken, statuses, disabled, keyNeeded, groups, describeGroup, onRows, rename, off, onRemove, onSelectModel }) => {
   const { t } = useTranslation()
   const [notices, setNotices] = useState<{ notices: ServiceChangeNotice[]; before: BackendRow[] }>()
   const [picking, setPicking] = useState(false)
@@ -90,15 +94,18 @@ const ServerPane: React.FC<{
             ) : (
               <span>{t('rowEditor.status.unsaved')}</span>
             )}
+            <OffBadge off={off} />
           </div>
         </div>
         <div className={styles.actions}>
+          <OffButton off={off} disabled={disabled} />
           <button type="button" className="ui-outline-action" disabled={disabled} onClick={onRemove}>
             <Trash2 size={14} aria-hidden="true" /> {t('admin.tree.server.remove')}
           </button>
         </div>
       </div>
 
+      {(off?.off || off?.inherited) && <p className={styles.note}>{t('admin.off.rowNote')}</p>}
       {problem && <div className={styles.note}><ProblemNote problem={problem} host={host} kind={kindLabel} /></div>}
       {!problem && status?.liveness === 'down' && status.error && <p className={styles.note}>{status.error}</p>}
       {notices && notices.notices.length > 0 && (

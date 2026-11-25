@@ -33,7 +33,7 @@
       "invalid_endpoints": "This list of servers cannot be saved. Nothing was changed.",
       "invalid_bundles": "These model sets cannot be saved. Nothing was changed.",
       "invalid_json": "The AI-Router could not read what was sent.",
-      "own_token": "The token in use here cannot be revoked or lose its admin rights from this screen. Use another admin token.",
+      "own_token": "The token in use here cannot be revoked, disabled or lose its admin rights from this screen. Use another admin token.",
       "not_found": "The target was not found. It may already be revoked or gone.",
       "internal": "The AI-Router failed inside. Check its log.",
       "unreachable": "Cannot reach the AI-Router.",
@@ -42,7 +42,8 @@
       "unknown_row": "A row you picked is not in the current list of servers. The list has changed: refresh the screen and pick again.",
       "unexpected": "An unexpected answer came back.",
       "invalid_id": "A name can only have letters, digits and . _ : -, up to 64 characters.",
-      "id_taken": "Another model or a model set already has that name."
+      "id_taken": "Another model or a model set already has that name.",
+      "invalid_disabled": "The name to disable is empty."
     },
     "reasons": {
       "needs_private_address": "{{field}}: a server of this kind can only be reached at an address on this machine (such as 127.0.0.1) or on your own network. An address on the internet is not accepted, whether or not there is an API key. If an HTTPS relay sits in front, write its name on your network."
@@ -89,7 +90,8 @@
         "yes": "Yes",
         "no": "—",
         "revoked": "Revoked",
-        "unknown": "Unknown"
+        "unknown": "Unknown",
+        "disabled": "Disabled"
       },
       "secretTitle": "Token of {{name}}",
       "secretOnce": "This is the only time the token can be seen. The AI-Router keeps only a hash of it, so it cannot be got back once this is closed.",
@@ -120,7 +122,10 @@
         "custom": "Custom"
       },
       "detail": "Settings in detail",
-      "neverUsed": "Never used"
+      "neverUsed": "Never used",
+      "disable": "Disable {{name}} for now",
+      "enable": "Enable {{name}} again",
+      "disabledSince": "Disabled since {{when}}"
     },
     "policy": {
       "sections": {
@@ -991,6 +996,18 @@
       "rename": "Rename",
       "saveFirst": "There are unsaved changes. Save them before renaming.",
       "invalid": "Letters, digits and . _ : - only, up to 64 characters."
+    },
+    "off": {
+      "badge": "Disabled",
+      "disable": "Disable for now",
+      "enable": "Enable again",
+      "groupOff": "Group disabled",
+      "bundleNote": "Models of the bundle that are disabled are skipped. With all of them disabled, calls fail (503 model_disabled).",
+      "rowNote": "While disabled, new calls to this model fail (503 model_disabled). In a bundle, the other models take them. Calls already running go on.",
+      "groupNote": "While disabled, no new call goes to the models and servers of this group. Bundles go on with their models in other groups.",
+      "renameWhileOff": "A disabled group cannot be renamed. Enable it first.",
+      "turnedOff": "\"{{name}}\" disabled.",
+      "turnedOn": "\"{{name}}\" enabled again."
     }
   },
   "rowEditor": {

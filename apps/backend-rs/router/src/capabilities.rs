@@ -28,13 +28,20 @@ fn availability(rows: usize, up: usize, unknown: usize) -> Availability {
 /// What the token `token` can use, from the table `rows`, the `bundles` and
 /// the last round (`liveness`, `heard`), and the machine's own: whether the
 /// upscaler is installed, and what the round found of the SearXNG (`search`,
-/// none when the machine has none).
-pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], liveness: &Snapshot, heard: &Heard, public_url: Option<&str>, upscale_offered: bool, search: Option<Reach>) -> Capabilities {
+/// none when the machine has none). What the admin has turned off (`disabled`)
+/// is said `down`, as `/v1/models` says it, not left out
+/// (disable-switches-2026-11-25.md).
+pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], disabled: &crate::disabled::Disabled, liveness: &Snapshot, heard: &Heard, public_url: Option<&str>, upscale_offered: bool, search: Option<Reach>) -> Capabilities {
     let policy = &token.policy;
     let health_of = |service: &str, url: &str| {
         liveness.servers.iter().find(|health| health.service == service && health.url.trim_end_matches('/') == url.trim_end_matches('/'))
     };
-    let reach = |row: &AiEndpoint| health_of(&row.service, &row.url).map_or((Reach::Unknown, None), |health| (health.state, health.latency_ms));
+    let reach = |row: &AiEndpoint| {
+        if disabled.row_off(row) {
+            return (Reach::Down, None);
+        }
+        health_of(&row.service, &row.url).map_or((Reach::Unknown, None), |health| (health.state, health.latency_ms))
+    };
     let count = |states: &[Reach]| {
         (
             states.len(),
@@ -83,8 +90,10 @@ pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], 
         for bundle in bundles.iter().filter(|bundle| policy.lists(&bundle.id)) {
             let usable: Vec<_> = bundle.rows(&models).into_iter().filter(|row| policy.allows_url(&row.url)).collect();
             let Some(first) = usable.first() else { continue };
-            let heard_of = |row: &LlmModel| health_of(row.provider.as_str(), &row.url);
-            let states: Vec<Reach> = usable.iter().map(|row| heard_of(row).map_or(Reach::Unknown, |health| health.state)).collect();
+            let off = disabled.bundle_off(&bundle.id);
+            let heard_of = |row: &LlmModel| health_of(row.provider.as_str(), &row.url).filter(|_| !off && !disabled.llm_off(row));
+            let off_state = |row: &LlmModel| if off || disabled.llm_off(row) { Some(Reach::Down) } else { None };
+            let states: Vec<Reach> = usable.iter().map(|row| off_state(row).unwrap_or_else(|| heard_of(row).map_or(Reach::Unknown, |health| health.state))).collect();
             let state = if states.contains(&Reach::Up) {
                 Reach::Up
             } else if states.contains(&Reach::Unknown) {
@@ -168,17 +177,21 @@ mod tests {
     ]"#;
 
     fn token(policy: &str) -> TokenRecord {
-        TokenRecord { id: "t1".to_string(), name: "app".to_string(), policy: Policy::parse(policy).unwrap(), created_at: 0, revoked_at: None }
+        TokenRecord { id: "t1".to_string(), name: "app".to_string(), policy: Policy::parse(policy).unwrap(), created_at: 0, revoked_at: None, disabled_at: None }
     }
 
     fn built(policy: &str) -> serde_json::Value {
+        built_with(policy, &crate::disabled::Disabled::default())
+    }
+
+    fn built_with(policy: &str, disabled: &crate::disabled::Disabled) -> serde_json::Value {
         let rows = crate::endpoints::parse(TABLE).unwrap();
         let bundles = vec![ModelBundle { id: "gemma".to_string(), label: None, members: vec!["local".to_string(), "cloud".to_string()] }];
         let liveness = Liveness::default();
         liveness.found("ollama", "http://127.0.0.1:11434", Reach::Up);
         liveness.found("openai", "https://api.openai.com/v1", Reach::Down);
         liveness.found("yomitoku", "http://127.0.0.1:8601", Reach::Down);
-        serde_json::to_value(build(&token(policy), &rows, &bundles, &liveness.snapshot(), &Heard::testing(Default::default()), Some("https://ai.example.com"), false, None)).unwrap()
+        serde_json::to_value(build(&token(policy), &rows, &bundles, disabled, &liveness.snapshot(), &Heard::testing(Default::default()), Some("https://ai.example.com"), false, None)).unwrap()
     }
 
     fn ids(answer: &serde_json::Value) -> Vec<&str> {
@@ -234,6 +247,27 @@ mod tests {
         assert_eq!((gemma["id"].as_str(), gemma["state"].as_str(), gemma["model"].as_str(), gemma["context_length"].as_u64()), (Some("gemma"), Some("up"), Some("gemma4"), Some(32768)));
     }
 
+    /// What the admin turned off is still listed, as `down`; a bundle with a row
+    /// that is not off answers through it.
+    #[test]
+    fn what_is_off_is_said_down() {
+        let policy = r#"{"models": ["*"], "services": ["llm", "ocr"], "external_providers": true}"#;
+        let mut disabled = crate::disabled::Disabled::default();
+        disabled.groups.insert("gpu1".to_string());
+        let answer = built_with(policy, &disabled);
+        assert_eq!(ids(&answer), ["solo", "ocr", "gemma"], "nothing is left out");
+        let rows = answer["rows"].as_array().unwrap();
+        assert_eq!(rows[1]["state"], "down", "the OCR row is in the group");
+        assert_eq!(rows[2]["state"], "down", "the bundle's row that answered is off, and the other is down");
+        assert!(rows[2]["latency_ms"].is_null(), "the time of a row that is off is not the bundle's");
+        disabled.bundles.insert("gemma".to_string());
+        disabled.groups.clear();
+        let answer = built_with(policy, &disabled);
+        assert_eq!(answer["rows"][2]["state"], "down");
+        assert_eq!(answer["rows"][1]["state"], "down", "as the round found it");
+        assert_eq!(answer["rows"][0]["state"], "unknown");
+    }
+
     /// The search is the machine's SearXNG: one place, there as the round found it when the
     /// configuration names one, `unavailable` when it does not, and not the token's when its
     /// policy does not list `search`.
@@ -241,7 +275,7 @@ mod tests {
     fn the_search_is_the_machines_searxng() {
         let rows = crate::endpoints::parse(TABLE).unwrap();
         let state = |policy: &str, search: Option<Reach>| {
-            let answer = serde_json::to_value(build(&token(policy), &rows, &[], &Liveness::default().snapshot(), &Heard::testing(Default::default()), None, false, search)).unwrap();
+            let answer = serde_json::to_value(build(&token(policy), &rows, &[], &crate::disabled::Disabled::default(), &Liveness::default().snapshot(), &Heard::testing(Default::default()), None, false, search)).unwrap();
             answer["services"].as_array().unwrap().iter().find(|service| service["kind"] == "search").map(|service| (service["state"].as_str().unwrap().to_string(), service["rows"].as_u64().unwrap(), service["up"].as_u64().unwrap()))
         };
         let with = r#"{"services": ["search"]}"#;

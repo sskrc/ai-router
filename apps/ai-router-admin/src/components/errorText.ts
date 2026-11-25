@@ -10,6 +10,7 @@ export const ERROR_CODES = [
   'invalid_bundles',
   'invalid_json',
   'own_token',
+  'invalid_disabled',
   'not_found',
   'invalid_id',
   'id_taken',

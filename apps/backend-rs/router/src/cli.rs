@@ -17,6 +17,11 @@ commands:
   token set-policy <id|name> --policy <file> give a live token another policy (its secret stays)
   token list                                 the tokens and their state
   token revoke <id|name>                     revoke a token
+  token disable <id|name>                    turn a live token off for a time (refused until it is enabled; its secret stays)
+  token enable <id|name>                     turn it on again
+  disable group|row|bundle <name>            turn a GPU group, a row (by id) or a bundle off for a time
+  enable group|row|bundle <name>             turn it on again
+  disabled list                              what is turned off
   endpoints import [--if-empty] <file|->     replace the endpoint table with an AI_ENDPOINTS JSON (an app's setting)
                                              (--if-empty: only when the table has no rows; the setup's first table)
   bundles set <file|->                       replace the bundles with a JSON array of {\"id\", \"label\", \"members\": [ids]}
@@ -41,6 +46,9 @@ pub enum Admin {
     TokenSetPolicy { which: String, policy: String },
     TokenList,
     TokenRevoke { which: String },
+    TokenDisabled { which: String, off: bool },
+    Disabled { kind: crate::disabled::Kind, name: String, off: bool },
+    DisabledList,
     EndpointsImport { file: String, if_empty: bool },
     BundlesSet { file: String },
 }
@@ -89,6 +97,17 @@ pub fn parse(args: &[String]) -> std::result::Result<Invocation, String> {
         ["token", "set-policy", which, "--policy", policy] => Command::Admin(Admin::TokenSetPolicy { which: which.to_string(), policy: policy.to_string() }),
         ["token", "list"] => Command::Admin(Admin::TokenList),
         ["token", "revoke", which] => Command::Admin(Admin::TokenRevoke { which: which.to_string() }),
+        ["token", verb @ ("disable" | "enable"), which] => Command::Admin(Admin::TokenDisabled { which: which.to_string(), off: *verb == "disable" }),
+        [verb @ ("disable" | "enable"), kind, name] => {
+            let kind = match *kind {
+                "group" => crate::disabled::Kind::Group,
+                "row" => crate::disabled::Kind::Row,
+                "bundle" => crate::disabled::Kind::Bundle,
+                other => return Err(format!("{verb} takes group, row or bundle, not {other}")),
+            };
+            Command::Admin(Admin::Disabled { kind, name: name.to_string(), off: *verb == "disable" })
+        }
+        ["disabled", "list"] => Command::Admin(Admin::DisabledList),
         ["endpoints", "import", file] => Command::Admin(Admin::EndpointsImport { file: file.to_string(), if_empty: false }),
         ["endpoints", "import", "--if-empty", file] => Command::Admin(Admin::EndpointsImport { file: file.to_string(), if_empty: true }),
         ["bundles", "set", file] => Command::Admin(Admin::BundlesSet { file: file.to_string() }),
@@ -169,7 +188,13 @@ pub fn execute(config: &Config, command: Admin, stdin: &mut dyn Read, out: &mut 
         Admin::TokenList => {
             writeln!(out, "{:<14}{:<24}{:<10}{:<22}SERVICES", "ID", "NAME", "STATE", "CREATED")?;
             for token in tokens::list(&db)? {
-                let state = if token.revoked_at.is_some() { "revoked" } else { "live" };
+                let state = if token.revoked_at.is_some() {
+                    "revoked"
+                } else if token.disabled_at.is_some() {
+                    "disabled"
+                } else {
+                    "live"
+                };
                 let services = token.policy.services.iter().map(|kind| kind.as_str()).collect::<Vec<_>>().join(",");
                 writeln!(out, "{:<14}{:<24}{:<10}{:<22}{}", token.id, token.name, state, when(token.created_at), services)?;
             }
@@ -177,6 +202,25 @@ pub fn execute(config: &Config, command: Admin, stdin: &mut dyn Read, out: &mut 
         Admin::TokenRevoke { which } => {
             let record = tokens::revoke(&db, &which)?;
             writeln!(err, "token {:?} (id {}) revoked; the server refuses it from its next request.", record.name, record.id)?;
+        }
+        Admin::TokenDisabled { which, off } => {
+            let record = tokens::set_disabled_of(&db, &which, off)?;
+            let said = if off { "turned off; the server refuses it from its next request until it is enabled" } else { "turned on; its secret works again" };
+            writeln!(err, "token {:?} (id {}) {said}.", record.name, record.id)?;
+        }
+        Admin::Disabled { kind, name, off } => {
+            crate::disabled::set(&db, kind, &name, off)?;
+            let said = if off { "turned off; it is given no new work from the next request" } else { "turned on" };
+            writeln!(err, "{} {:?} {said}.", kind.as_str(), name.trim())?;
+        }
+        Admin::DisabledList => {
+            let disabled = crate::disabled::load(&db)?;
+            writeln!(out, "{:<8}NAME", "KIND")?;
+            for (kind, names) in [("group", &disabled.groups), ("row", &disabled.rows), ("bundle", &disabled.bundles)] {
+                for name in names {
+                    writeln!(out, "{kind:<8}{name}")?;
+                }
+            }
         }
         Admin::EndpointsImport { file, if_empty } => {
             let rows = endpoints::parse(&read_input(&file, stdin)?)?;
@@ -225,9 +269,14 @@ mod tests {
         assert_eq!(one("endpoints import -").command, Command::Admin(Admin::EndpointsImport { file: "-".into(), if_empty: false }));
         assert_eq!(one("endpoints import --if-empty t.json").command, Command::Admin(Admin::EndpointsImport { file: "t.json".into(), if_empty: true }));
         assert_eq!(one("bundles set b.json").command, Command::Admin(Admin::BundlesSet { file: "b.json".into() }));
+        assert_eq!(one("token disable chat").command, Command::Admin(Admin::TokenDisabled { which: "chat".into(), off: true }));
+        assert_eq!(one("token enable chat").command, Command::Admin(Admin::TokenDisabled { which: "chat".into(), off: false }));
+        assert_eq!(one("disable group gpu1").command, Command::Admin(Admin::Disabled { kind: crate::disabled::Kind::Group, name: "gpu1".into(), off: true }));
+        assert_eq!(one("enable bundle gemma").command, Command::Admin(Admin::Disabled { kind: crate::disabled::Kind::Bundle, name: "gemma".into(), off: false }));
+        assert_eq!(one("disabled list").command, Command::Admin(Admin::DisabledList));
         assert_eq!(one("--help").command, Command::Help);
         assert_eq!(one("").command, Command::Help);
-        for bad in ["nothing", "token create --name chat", "token create --policy p", "token create --name a --policy b --x y", "token revoke", "--config", "endpoints import a b"] {
+        for bad in ["disable server x", "disable row", "token disable", "nothing", "token create --name chat", "token create --policy p", "token create --name a --policy b --x y", "token revoke", "--config", "endpoints import a b"] {
             assert!(parse(&args(bad)).is_err(), "{bad} was taken");
         }
     }
@@ -293,6 +342,34 @@ mod tests {
         let db = Db::open(&cli.config.data_dir).unwrap();
         assert!(tokens::authenticate(&db, token).unwrap().is_none());
         assert!(cli.run(Admin::TokenRevoke { which: "chat".into() }).0.is_err());
+    }
+
+    /// A token is turned off and on by its name and keeps its secret; a group, a
+    /// row or a bundle is turned off and on, and listed while it is off.
+    #[test]
+    fn a_token_and_a_group_are_turned_off_and_on() {
+        let cli = Cli::new();
+        let policy = cli.file("policy.json", r#"{"models": ["*"], "services": ["llm"]}"#);
+        let (_, out, _) = cli.run(Admin::TokenCreate { name: "chat".into(), policy });
+        let token = out.trim_end().to_string();
+        let (outcome, _, err) = cli.run(Admin::TokenDisabled { which: "chat".into(), off: true });
+        outcome.unwrap();
+        assert!(err.contains("turned off"), "{err}");
+        assert!(cli.run(Admin::TokenList).1.contains("disabled"));
+        assert!(tokens::authenticate(&Db::open(&cli.config.data_dir).unwrap(), &token).unwrap().is_none());
+        cli.run(Admin::TokenDisabled { which: "chat".into(), off: false }).0.unwrap();
+        assert!(tokens::authenticate(&Db::open(&cli.config.data_dir).unwrap(), &token).unwrap().is_some(), "the same secret works again");
+
+        let table = cli.file("table.json", r#"[{"service": "ollama", "url": "http://127.0.0.1:11434", "group": "gpu1", "model": "gemma4", "id": "gemma"}]"#);
+        cli.run(Admin::EndpointsImport { file: table, if_empty: false }).0.unwrap();
+        assert!(cli.run(Admin::Disabled { kind: crate::disabled::Kind::Group, name: "gpu9".into(), off: true }).0.is_err(), "no such group");
+        let (outcome, _, err) = cli.run(Admin::Disabled { kind: crate::disabled::Kind::Group, name: "gpu1".into(), off: true });
+        outcome.unwrap();
+        assert!(err.contains("group \"gpu1\" turned off"), "{err}");
+        let (_, listing, _) = cli.run(Admin::DisabledList);
+        assert!(listing.lines().any(|line| line.split_whitespace().collect::<Vec<_>>() == ["group", "gpu1"]), "{listing}");
+        cli.run(Admin::Disabled { kind: crate::disabled::Kind::Group, name: "gpu1".into(), off: false }).0.unwrap();
+        assert_eq!(cli.run(Admin::DisabledList).1.lines().count(), 1, "the heading alone");
     }
 
     /// A live token is given another policy by its name, and keeps its secret: the

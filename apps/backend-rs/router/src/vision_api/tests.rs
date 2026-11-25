@@ -130,3 +130,40 @@ async fn a_batch_the_router_will_not_take_is_refused() {
     let failed = env.post_form(&token, "/v1/faces", &[], &[Part::File("images", "a.png", &png)]).await;
     assert_eq!((failed.status, failed.code().as_str()), (StatusCode::BAD_GATEWAY, "upstream_error"));
 }
+
+/// A row the admin turned off is not chosen: the call goes to another row of the
+/// kind; one named by its id, and the kind with only rows that are off, are
+/// `503 model_disabled` (disable-switches-2026-11-25.md).
+#[tokio::test]
+async fn a_row_turned_off_gives_its_calls_to_another_and_none_left_is_refused() {
+    use crate::disabled::{set, Kind};
+    let worker = Worker::start().await;
+    let env = Env::new(json!([
+        {"service": "yomitoku", "url": worker.url, "id": "ocr", "group": "g1"},
+        {"service": "yomitoku", "url": format!("{}/", worker.url), "id": "ocr-2", "group": "g2"}
+    ]));
+    let token = env.token("mine", WIDE_FILES);
+    let png = png_bytes(8, 8);
+    let read = |model: Option<&'static str>| {
+        let (env, png, token) = (&env, png.clone(), token.clone());
+        async move {
+            let mut parts = vec![Part::File("image", "page.png", &png)];
+            if let Some(model) = model {
+                parts.push(Part::Text("model", model));
+            }
+            env.post_form(&token, "/v1/ocr", &[], &parts).await
+        }
+    };
+    set(&env.db, Kind::Row, "ocr", true).unwrap();
+    let answer = read(None).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
+    assert_eq!(answer.header("x-ai-row").as_deref(), Some("ocr-2"), "the other row takes it");
+    let named = read(Some("ocr")).await;
+    assert_eq!((named.status, named.code().as_str()), (StatusCode::SERVICE_UNAVAILABLE, "model_disabled"), "a row named by its id has no other");
+    set(&env.db, Kind::Group, "g2", true).unwrap();
+    let none = read(None).await;
+    assert_eq!((none.status, none.code().as_str()), (StatusCode::SERVICE_UNAVAILABLE, "model_disabled"), "{}", none.text());
+    assert!(none.header("retry-after").is_none());
+    set(&env.db, Kind::Row, "ocr", false).unwrap();
+    assert_eq!(read(None).await.header("x-ai-row").as_deref(), Some("ocr"));
+}

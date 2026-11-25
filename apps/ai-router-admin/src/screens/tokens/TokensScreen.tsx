@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Ban, KeyRound, Pencil, Plus, RefreshCw, ShieldAlert } from 'lucide-react'
+import { Ban, KeyRound, Pause, Pencil, Play, Plus, RefreshCw, ShieldAlert } from 'lucide-react'
 import { AdminApiError } from '../../api/client'
 import type { MadeToken, TokenRow } from '../../api/types'
 import Dialog from '../../components/Dialog'
@@ -20,7 +20,9 @@ type Open = { kind: 'new' } | { kind: 'edit'; token: TokenRow } | { kind: 'revok
  * (admin-tables-tokens-benchmark-2026-11-22.md B1): a token a line, a column a
  * permission. A token is made here with its policy and shown once; its policy
  * can be changed while it is live, and it can be revoked at once. A revoked
- * token stays in the table, faded, with when it was revoked as its title.
+ * token stays in the table, faded, with when it was revoked as its title. A live
+ * token can be turned off for a time and on again, with the same secret
+ * (disable-switches-2026-11-25.md).
  */
 const TokensScreen: React.FC = () => {
   const { t, i18n } = useTranslation()
@@ -29,6 +31,7 @@ const TokensScreen: React.FC = () => {
   const { data, error } = useLoad(useCallback((signal: AbortSignal) => api.tokens(signal), [api]), refresh)
   const [open, setOpen] = useState<Open>()
   const [revokeError, setRevokeError] = useState<AdminApiError>()
+  const [switchError, setSwitchError] = useState<AdminApiError>()
   const [busy, setBusy] = useState(false)
 
   const close = () => {
@@ -46,6 +49,19 @@ const TokensScreen: React.FC = () => {
       reload()
     } catch (caught) {
       setRevokeError(caught instanceof AdminApiError ? caught : new AdminApiError(0, 'unreachable'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const setDisabled = async (token: TokenRow, disabled: boolean) => {
+    setBusy(true)
+    setSwitchError(undefined)
+    try {
+      await api.setTokenDisabled(token.id, disabled)
+      reload()
+    } catch (caught) {
+      setSwitchError(caught instanceof AdminApiError ? caught : new AdminApiError(0, 'unreachable'))
     } finally {
       setBusy(false)
     }
@@ -70,6 +86,7 @@ const TokensScreen: React.FC = () => {
       </div>
 
       {error && <ErrorNote error={error} />}
+      {switchError && <ErrorNote error={switchError} />}
       {!data && !error && <p className="ui-loading-note">{t('admin.common.loading')}</p>}
 
       {data && (
@@ -92,9 +109,12 @@ const TokensScreen: React.FC = () => {
             <tbody>
               {tokens.map((token) => {
                 const revoked = token.revoked_at !== null
+                // A router without the switch leaves the field out: no button.
+                const switchable = token.disabled_at !== undefined
+                const off = !revoked && token.disabled_at != null
                 const yesNo = (on: boolean) => (on ? t('admin.tokens.cell.yes') : <span className={styles.quiet}>{t('admin.tokens.cell.no')}</span>)
                 return (
-                  <tr key={token.id} className={revoked ? styles.revoked : undefined}>
+                  <tr key={token.id} className={revoked || off ? styles.revoked : undefined}>
                     <th scope="row" className={styles.who}>
                       <span className={styles.name}>{token.name}</span>
                       <code className={styles.id}>{token.id}</code>
@@ -103,7 +123,9 @@ const TokensScreen: React.FC = () => {
                     <td>
                       {revoked
                         ? <span className={styles.quiet} title={whenText(token.revoked_at, i18n.language)}>{t('admin.tokens.cell.revoked')}</span>
-                        : <span className={styles.live}>{t('admin.tokens.live')}</span>}
+                        : off
+                          ? <span className={styles.warn} title={t('admin.tokens.disabledSince', { when: whenText(token.disabled_at ?? null, i18n.language) })}>{t('admin.tokens.cell.disabled')}</span>
+                          : <span className={styles.live}>{t('admin.tokens.live')}</span>}
                     </td>
                     <td>{token.policy.models.includes('*') ? t('admin.tokens.cell.all') : t('admin.tokens.cell.count', { count: token.policy.models.length })}</td>
                     <td><code>{token.policy.max_class}</code></td>
@@ -123,6 +145,14 @@ const TokensScreen: React.FC = () => {
                           <button type="button" className="ui-icon-button" aria-label={t('admin.tokens.edit', { name: token.name })} title={t('admin.tokens.edit', { name: token.name })} onClick={() => setOpen({ kind: 'edit', token })}>
                             <Pencil size={16} aria-hidden="true" />
                           </button>
+                          {switchable && (
+                            <button type="button" className="ui-icon-button" disabled={busy}
+                              aria-label={t(off ? 'admin.tokens.enable' : 'admin.tokens.disable', { name: token.name })}
+                              title={t(off ? 'admin.tokens.enable' : 'admin.tokens.disable', { name: token.name })}
+                              onClick={() => void setDisabled(token, !off)}>
+                              {off ? <Play size={16} aria-hidden="true" /> : <Pause size={16} aria-hidden="true" />}
+                            </button>
+                          )}
                           <button type="button" className="ui-icon-button ui-icon-button--danger" aria-label={t('admin.tokens.revoke', { name: token.name })} title={t('admin.tokens.revoke', { name: token.name })} onClick={() => setOpen({ kind: 'revoke', token })}>
                             <Ban size={16} aria-hidden="true" />
                           </button>

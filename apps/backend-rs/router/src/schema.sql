@@ -15,7 +15,12 @@ CREATE TABLE tokens (
     policy     TEXT NOT NULL,
     -- Milliseconds since the epoch.
     created_at INTEGER NOT NULL,
-    revoked_at INTEGER
+    revoked_at INTEGER,
+    -- Set while the admin has the token off for a time (disable-switches-2026-11-25.md):
+    -- it is refused as a revoked one is, and taken back by clearing it. Last, so
+    -- the column an operator adds by hand (`ALTER TABLE ... ADD COLUMN`) makes
+    -- the same table.
+    disabled_at INTEGER
 ) WITHOUT ROWID;
 
 -- A name is the operator's handle on a token: one live token has it.
@@ -39,6 +44,17 @@ CREATE TABLE bundles (
     id      TEXT PRIMARY KEY,
     label   TEXT,
     members TEXT NOT NULL
+) WITHOUT ROWID;
+
+-- What the admin has turned off for a time (disable-switches-2026-11-25.md):
+-- a GPU group (`kind` 'group', the rows' `group`), a row ('row', its id) or a
+-- bundle ('bundle', its id). A row is off when it, or its group, is here. A
+-- name the table or the bundles no longer have is dropped when they are
+-- replaced, and a row's follows its rename.
+CREATE TABLE disabled (
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    PRIMARY KEY (kind, name)
 ) WITHOUT ROWID;
 
 -- What was made from a file's content, remembered by the content's hash so

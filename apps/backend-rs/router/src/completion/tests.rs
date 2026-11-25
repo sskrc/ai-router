@@ -858,6 +858,64 @@ async fn a_bundle_goes_round_a_row_that_is_down() {
     assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::NOT_FOUND, Some("model_not_found")), "a row the bundle holds is not a name");
 }
 
+/// A bundle goes round a row the admin turned off (or whose group is off), even
+/// the row of the turn before; a bundle with every row off, a bundle turned off
+/// and a row off on its own are `503 model_disabled` with no `Retry-After`; a
+/// token turned off is refused (disable-switches-2026-11-25.md).
+#[tokio::test]
+async fn a_bundle_goes_round_a_row_turned_off_and_one_on_its_own_is_refused() {
+    use crate::disabled::{set, Kind};
+    let (first, second, solo) = (Fake::new(), Fake::new(), Fake::new());
+    let (first_url, second_url, solo_url) = (openai_upstream(first.clone()).await, openai_upstream(second.clone()).await, openai_upstream(solo.clone()).await);
+    let rows = json!([row("openai", &first_url, "one", "g1", json!({})), row("openai", &second_url, "two", "g2", json!({})), row("openai", &solo_url, "solo", "g1", json!({}))]);
+    let env = env(rows, json!([{"id": "gemma", "members": ["one", "two"]}]), WIDE);
+    let db = env.state.db.clone();
+    let ask = |model: &str| request_in(Dialect::OpenAi, model, false);
+    let code = |body: &str| json_of(body)["error"]["code"].as_str().map(str::to_string);
+
+    let (status, ..) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask("gemma")).await;
+    assert_eq!((status, first.requests().len()), (StatusCode::OK, 1), "the first row first");
+
+    set(&db, Kind::Row, "one", true).unwrap();
+    let (status, ..) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask("gemma")).await;
+    assert_eq!((status, first.requests().len(), second.requests().len()), (StatusCode::OK, 1, 1), "the other row takes it");
+
+    set(&db, Kind::Row, "one", false).unwrap();
+    set(&db, Kind::Group, "g2", true).unwrap();
+    let (status, ..) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask("gemma")).await;
+    assert_eq!((status, first.requests().len(), second.requests().len()), (StatusCode::OK, 2, 1), "a group off is its row off");
+
+    set(&db, Kind::Group, "g1", true).unwrap();
+    let (status, headers, body) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask("gemma")).await;
+    assert_eq!((status, code(&body).as_deref()), (StatusCode::SERVICE_UNAVAILABLE, Some("model_disabled")), "every row off");
+    assert!(headers.get("retry-after").is_none(), "not to be tried again in a moment");
+    let (status, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask("solo")).await;
+    assert_eq!((status, code(&body).as_deref()), (StatusCode::SERVICE_UNAVAILABLE, Some("model_disabled")), "a row on its own has no other: {body:?}");
+    let (status, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask("nobody")).await;
+    assert_eq!((status, code(&body).as_deref()), (StatusCode::NOT_FOUND, Some("model_not_found")));
+
+    set(&db, Kind::Group, "g1", false).unwrap();
+    set(&db, Kind::Group, "g2", false).unwrap();
+    set(&db, Kind::Bundle, "gemma", true).unwrap();
+    let (status, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask("gemma")).await;
+    assert_eq!((status, code(&body).as_deref()), (StatusCode::SERVICE_UNAVAILABLE, Some("model_disabled")), "the bundle off");
+    let (status, ..) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask("solo")).await;
+    assert_eq!((status, solo.requests().len()), (StatusCode::OK, 1), "and nothing else");
+
+    let listed = env.app.clone().oneshot(Request::get("/v1/models").header("authorization", format!("Bearer {}", env.token)).body(Body::empty()).unwrap()).await.unwrap();
+    let listed: Value = serde_json::from_slice(&axum::body::to_bytes(listed.into_body(), usize::MAX).await.unwrap()).unwrap();
+    let state_of = |id: &str| listed["data"].as_array().unwrap().iter().find(|entry| entry["id"] == id).map(|entry| entry["state"].clone());
+    assert_eq!(state_of("gemma"), Some(json!("down")), "listed, as down: {listed}");
+
+    let token_id = tokens::list(&db).unwrap()[0].id.clone();
+    tokens::set_disabled(&db, &token_id, true).unwrap();
+    let (status, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask("solo")).await;
+    assert_eq!((status, code(&body).as_deref()), (StatusCode::UNAUTHORIZED, Some("invalid_token")), "a token turned off");
+    tokens::set_disabled(&db, &token_id, false).unwrap();
+    let (status, ..) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask("solo")).await;
+    assert_eq!(status, StatusCode::OK, "and on again");
+}
+
 /// A request that fills a row's slots goes to the other row of a bundle, and a
 /// bundle keeps a conversation on its row while the row is free.
 #[tokio::test]

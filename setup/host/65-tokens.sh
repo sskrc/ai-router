@@ -15,10 +15,12 @@ ai_router_in_container() {
   lxc exec -T "$LXD_CONTAINER_NAME" -- ai_router "$@"
 }
 
-# Whether a live token of this name is in the router's database.
+# Whether a live token of this name is in the router's database: not revoked.
+# One the admin turned off for a time (`disabled`, disable-switches-2026-11-25.md)
+# is live too: it keeps its name and secret, and is not made again.
 ai_router_token_live() {  # <name>
   ai_router_in_container token list 2>/dev/null |
-    awk -v name="$1" 'NR > 1 && $2 == name && $3 == "live" { found = 1 } END { exit !found }'
+    awk -v name="$1" 'NR > 1 && $2 == name && ($3 == "live" || $3 == "disabled") { found = 1 } END { exit !found }'
 }
 
 # The token's name, made with the policy on stdin; the token alone on stdout.

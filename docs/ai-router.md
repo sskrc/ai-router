@@ -114,6 +114,12 @@ gpu_index = 0             # nvidia-smi の番号。その GPU の memory.total �
 - ディレクトリは 0700、`router.db` は 0600 で作ります。表の行の API キーが入っているためです。
 - スキーマは `router/src/schema.sql` の 1 本です。別のスキーマで作った `router.db` は、開くときに止まります。移行はしません。メッセージの指示に従って、ファイル (と `-wal`・`-shm`) を消してください。A1 より前の `router.db` (確認待ちのカードの表 `cards` と、方針に `tools` などの欄を持つトークンが入っている) を、手で表を消して通そうとしないでください。トークンの方針が `unknown field` で読めず、すべての要求が断られます。消して作り直し、トークンも作り直します (アプリの `AI_ROUTER_TOKEN` も差し替えます)。
 - **`router.db` の形** (2026-11-16、[benchmarks-2026-11-16.md](AI/prs/benchmarks-2026-11-16.md)): ベンチマークの結果の表 `benchmarks` が増えたので、スキーマが替わっています。前の形の `router.db` は開くときに止まります。ファイル (と `-wal`・`-shm`) を消して作り直してください (移すコードはありません。トークン・表・束も作り直しになります)。
+- **`router.db` の形** (2026-11-25、[disable-switches-2026-11-25.md](AI/prs/disable-switches-2026-11-25.md)): トークンの欄 `disabled_at` と、表 `disabled` が増えたので、スキーマが替わっています。前の形の `router.db` は開くときに止まります。作り直すか、トークンと表を残すなら、サーバーを止めて `router.db` を写してから、次の 2 文を流します (試験で、前の形にこれを流したものが今の形として開くことを確かめました。移すコードはありません):
+
+  ```sql
+  ALTER TABLE tokens ADD COLUMN disabled_at INTEGER;
+  CREATE TABLE disabled (kind TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (kind, name)) WITHOUT ROWID;
+  ```
 - ルーター自身は、環境変数を読みません。`ai-router-core` の HTTP のクライアント (`http::Clients`) も、環境の proxy (`HTTP_PROXY`・`HTTPS_PROXY`・`ALL_PROXY`・`NO_PROXY`) を読みません (2026-11-08 まで、HTTP のライブラリが自分で読んでいました。[ai-router-no-proxy-2026-11-08.md](AI/prs/ai-router-no-proxy-2026-11-08.md))。proxy を通すのは、モデルが選んだ URL を取りに行く要求だけで、それは要求ごとに立てる検査する中継です。ルーターのユニットに proxy の変数を置かないでください。変換用の子 (ffmpeg・画像の子・高解像度化) から隠す場所も、この `data_dir` と `hide_paths` (絶対パスの配列。同じ機械の隣のアプリのデータ・マウント・保管場所など。セットアップは書かず、`AI_ROUTER_EXTRA_TOML` に書く。子が要る場所は隠さず、ログに出す) を `ai_router_core::converter_sandbox::hide_data_dir_from_converters` に渡します (環境変数 `AI_ROUTER_DATA_DIR` の別の値と食い違うことはありません。ユニットの `AI_ROUTER_DATA_DIR` は、`ai-router-core` の作業用ファイルの場所 (`scratch::work_dir`) だけに使います)。
 
 ## CORS
@@ -133,8 +139,13 @@ ai_router [--config <file>] token create --name <名前> --policy <JSON のフ�
 ai_router [--config <file>] token set-policy <id|名前> --policy <JSON のファイル>
 ai_router [--config <file>] token list
 ai_router [--config <file>] token revoke <id|名前>
+ai_router [--config <file>] token disable <id|名前>
+ai_router [--config <file>] token enable <id|名前>
 ai_router [--config <file>] endpoints import [--if-empty] <JSON のファイル>
 ai_router [--config <file>] bundles set <JSON のファイル>
+ai_router [--config <file>] disable group|row|bundle <名前>
+ai_router [--config <file>] enable group|row|bundle <名前>
+ai_router [--config <file>] disabled list
 ```
 
 ファイルの代わりに `-` を書くと、標準入力から読みます。トークンの作成・取り消し・表と束の取り込みは、[管理の API](#管理の-api) と同じ関数で行います。どちらで変えても、もう一方の次の要求から見えます。
@@ -209,6 +220,22 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 `ai_router bundles set` は R1 では `{"name", "rows"}` の形でした。R2 で型を替えたので、スキーマ (`bundles` の表) も替わっています。R1 で作った `router.db` は開くときに止まります。消して作り直してください。
 
+## 一時的に無効にする (トークン・GPU グループ・行・束)
+
+取り消したり消したりせずに、一時的に止めるための切り替えです ([disable-switches-2026-11-25.md](AI/prs/disable-switches-2026-11-25.md))。管理画面 (トークンの表と、モデルのツリーのペイン)・[管理の API](api/admin-api.md#41-一時的に無効にする-gpu-グループ行束-実装済み)・CLI のどれからでも切り替えられ、**次の要求から**効きます。動いている呼び出しは止めません。
+
+- **トークン** (`token disable`・`PUT /admin/tokens/{id}/disabled`): 無効の間は、取り消したトークンと同じに `401 invalid_token` で断ります (ログの理由も同じ `refused_token`)。戻すと、同じ秘密がまた使えます。名前・方針は残り、無効の間も方針を変えられ、取り消せます。呼んでいる管理トークン自身は、管理の API からは無効にできません (`409 own_token`)。
+- **GPU グループ・行・束** (`disable group|row|bundle`・`PUT /admin/disabled`): **行が無効** = その行の id か、その行の GPU グループが無効。LLM の行だけでなく、どの種類の行にも効きます。
+  - **束**は、無効な行を除いた行から、いつもの決め方で選びます (前のターンの行が無効なら、ほかの行へ)。束の行が全部無効、または束自体が無効なら `503 model_disabled`。
+  - **束に入っていない LLM の行**を名指しして、その行が無効なら `503 model_disabled` (代わりの行はありません)。
+  - **サービスの行** (OCR・文字起こし・埋め込みなど) は、行の id で名指しして無効なら `503 model_disabled`。種類やモデル名で頼む (行を選ぶのはルーター) ときは、無効な行を候補から外し、無効な行しか無ければ `503 model_disabled`。
+  - **高解像度化**はこの機械の GPU グループで動くので、そのグループが無効なら `503 model_disabled` (`GET /v1/engines` にも出しません)。
+  - `model_disabled` には `Retry-After` を付けません (`model_down` の 5 秒で叩き続けないように)。方針で使えない名前は、無効でも `404 model_not_found` のままです (無効かどうかを漏らさない)。
+  - `GET /v1/models`・`GET /v1/capabilities` は、無効なものを**消さずに `state: "down"`** と言います (呼び手のメニューや設定が揺れないように。`state` に値を足すと、古いクライアントが読めなくなるため)。束は、無効でない行があれば、その行の状態です。`GET /v1/engines` は無効な行を出しません。
+  - 窓: 無効な行・束には窓を開けません (`503 model_disabled`)。開いている窓の行が無効になると、その窓での要求は `503 model_disabled` です。
+  - 無効は `router.db` の表 `disabled` に、行の外で持ちます (グループは行の `group` の文字列でしかなく、表は丸ごと置き換わるため)。行の `rename` は無効を一緒に付け替え、表・束の置き換えで無くなった名前は一覧からも消えます。グループの名前の変更は表の置き換えなので、無効は引き継ぎません (管理画面は、無効のグループの名前を変えさせません)。束を管理画面で名前を変えて保存したときは、画面が新しい名前を無効にし直します。
+  - 管理の操作 (ベンチマーク・アンロード・モデル一覧の取得・名前の付け替え) と死活の巡回は、無効な行にも今までどおり働きます。
+
 ## 死活
 
 表のサーバー (サービスと URL の組。LLM は 1 モデル 1 行なので、同じサーバーは 1 回だけ) を、裏の巡回が 15 秒ごとに、まとめて 2 秒の待ちで調べます。要求の中では調べません。表は巡回のたびに読み直すので、取り込んだ行は次の巡回で `up` か `down` になります (それまでは `unknown`)。LLM は Ollama の `/api/version`・OpenAI 互換と Anthropic は `GET /models`、埋め込みの行は、この機械のサービス (`ai-embedding`) なら `/api/ai/status` (モデルを載せない。**`up` は「サービスが答える」の意味で、モデルが載っているかとは別です**: 下りていても `up`)・公開 API の行なら `GET /models`、そのほかの AI サービスは `/api/ai/status`、YuE2-Turbo は `/internal/load` です。別の機械のエンジンは、系統ごとに自分の道を読みます: `tts-wrapper` は `GET /health` (鍵が要らず、エンジンを起動しない。`{"ok": true}` なら上がり) と `GET /engines` (動いているエンジンと処理中の数。`busy`・`loaded` に写す。鍵を断られたらここで下がる)、`triposr` は `GET /status` (`model_on_gpu` が `loaded`)、`hyperflow` は `GET /api/status` (`running`・`queue` が `busy`)。どれも行の `api_key` を `X-API-Key` で、その行の URL にだけ送ります。`triposr` の行は、バックエンド自身が要求を開けているあいだ、`/status` が答えなくても down にしません。Web 検索の SearXNG (`[search] searxng_url`) は、表の行ではありませんが、同じ巡回で `/healthz` を調べます (`OK` なら `up`)。
@@ -219,7 +246,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 全ルートの表 (メソッド・道・要る系統・中身) と各ルートの要求・応答・エラー code・上限は [api/reference.md](api/reference.md#2-全ルート)、コピーして貼れる呼び方は [api/quickstart-for-agents.md](api/quickstart-for-agents.md)、管理の API は [api/admin-api.md](api/admin-api.md) にあります。この文書は、その実装の決め (選び方・順番待ち・設定) を書きます。
 
-トークンが無い・違う・取り消し済みは、どれも `401 invalid_token` です (`WWW-Authenticate: Bearer` つき)。ルーターに無い道も、トークンが無ければ 401 を返します (道を問い合わせて探せないように)。トークンがあって道が無ければ `404 not_found`。
+トークンが無い・違う・取り消し済み・一時的に無効は、どれも `401 invalid_token` です (`WWW-Authenticate: Bearer` つき)。ルーターに無い道も、トークンが無ければ 401 を返します (道を問い合わせて探せないように)。トークンがあって道が無ければ `404 not_found`。
 
 **断られたトークンの数え**: トークンを断られた要求を、アドレスごとに数えます (繋いだアドレス。それが同じ機械のプロキシなら、プロキシが `X-Forwarded-For` に足した最後のクライアント)。1 分に 30 回を超えたアドレスは、その分の残りは、トークンの表を読まずに `429 auth_throttled` で断ります (ほかのアドレスと、静かなアドレスの正しいトークンは止まりません)。断ったことは、アドレス・理由の種類 (`no_token`・`refused_token`)・回数だけをログに出します (トークンも見出しも本文も出しません。洪水のときは最初の数件と、止まり始めた 1 件だけ)。認証の結果を覚えておく表は置きません: 取り消し・方針の変更が、次の要求から効くことを優先するためです。前に置く Caddy は、本文の大きさに 2 GB の上限を付けます。
 
@@ -330,6 +357,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 - 行を名前で呼ぶと、その行。束を呼ぶと、落ちていない行のうち、**前にそのトークンの同じ利用者 (`X-AI-End-User`。無ければ本文の `user`) が同じ束で使った行の枠が空いていればそれ**、空いていなければ、枠が空いていて、グループの仕事が少ない行 (同じなら束の中の順)。要求の間は替えません。
 - **行の枠** (`max_parallel`) は、`ai_router_core::llm_slots` が配ります。2 段で順に回します。**トークンの間**では、待っているトークンのうち、その行の枠を最後にもらったのが一番前のトークンへ。**トークンの中では利用者** (`X-AI-End-User`) の間で同じように回し、同じ利用者の中は届いた順です。トークン A が 3 件待っているところへ B の 1 件が来ると、B は A の 2 件目より先に走ります。A の利用者 alice が 2 件待っているところへ bob の 1 件が来ると、bob は alice の 2 件目より先に走ります。利用者を何人名乗っても、トークンの取り分を分けるだけで、ほかのトークンの順番は変わりません。
 - 1 つの行で待てるのは 32 件までで、超えると `429 queue_full`。待つのは最長 600 秒で、過ぎると `503 rows_busy`。
+- 管理者が一時的に無効にした行 (その GPU グループごとを含む) は選びません。束は残りの行で動き、残りが無ければ `503 model_disabled` です ([一時的に無効にする](#一時的に無効にする-トークンgpu-グループ行束))。
 
 #### 拡張の見出し
 
@@ -800,11 +828,11 @@ VOICEVOX・COEIROINK のラッパー (`tts-wrapper`)・TripoSR (`triposr`)・Hyp
 
 ### 管理の API
 
-管理の API (`/admin/tokens`・`/admin/endpoints`・`/admin/bundles`・`/admin/arbiter`・`/admin/activity`・`/admin/gpus`、`benchmarks`、`models/discover`・`endpoints/unload`・`endpoints/rename`・`docs`) は [api/admin-api.md](api/admin-api.md) にまとめました。方針の `admin` が `true` のトークンだけが呼べます。管理のトークンは `token create` で、方針に `"admin": true` を書いて作ります。アプリには付けません。
+管理の API (`/admin/tokens`・`/admin/endpoints`・`/admin/bundles`・`/admin/disabled`・`/admin/arbiter`・`/admin/activity`・`/admin/gpus`、`benchmarks`、`models/discover`・`endpoints/unload`・`endpoints/rename`・`docs`) は [api/admin-api.md](api/admin-api.md) にまとめました。方針の `admin` が `true` のトークンだけが呼べます。管理のトークンは `token create` で、方針に `"admin": true` を書いて作ります。アプリには付けません。
 
 ## 管理画面
 
-`apps/ai-router-admin/` の Vite のアプリ (React) です。トークンの作成・方針の編集・取り消し、エンドポイントの表、束、順番待ちの様子を、[管理の API](#管理の-api) で扱います。日本語と英語があります。
+`apps/ai-router-admin/` の Vite のアプリ (React) です。トークンの作成・方針の編集・一時的な無効・取り消し、GPU グループ・行・束の一時的な無効、エンドポイントの表、束、順番待ちの様子を、[管理の API](#管理の-api) で扱います。日本語と英語があります。
 
 ```bash
 pnpm install --frozen-lockfile                 # LXD の dev コンテナの中で、リポジトリ直下から (pnpm の workspace 全体。frontend-web と同じ決まり)

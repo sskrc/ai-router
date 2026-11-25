@@ -32,6 +32,7 @@ pub mod config;
 pub mod cors;
 pub mod db;
 pub mod dialogue;
+pub mod disabled;
 pub mod embeddings;
 pub mod endpoints;
 pub mod engine_info;

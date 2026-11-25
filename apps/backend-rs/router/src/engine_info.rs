@@ -336,11 +336,11 @@ pub async fn engines(
     axum::extract::State(state): axum::extract::State<AppState>,
     axum::Extension(crate::api::Principal(token)): axum::Extension<crate::api::Principal>,
 ) -> Result<axum::Json<Engines>, crate::api::ApiError> {
-    let rows = state.db.run(crate::endpoints::load).await.map_err(|error| {
-        tracing::error!(%error, "the endpoint table could not be read");
-        crate::api::ApiError::new(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "internal")
-    })?;
-    let upscale = state.serving.upscale.offered().then(|| state.serving.upscale.max_megapixels());
+    let (mut rows, disabled) = crate::calls::load_rows(&state).await?;
+    // What the admin has turned off takes no work: it is not offered (disable-switches-2026-11-25.md).
+    let upscale_off = disabled.group_off(&ai_router_core::arbiter::local_group(&rows));
+    rows.retain(|row| !disabled.row_off(row));
+    let upscale = (state.serving.upscale.offered() && !upscale_off).then(|| state.serving.upscale.max_megapixels());
     Ok(axum::Json(build(&token.policy, &rows, &state.liveness.engines(), upscale)))
 }
 

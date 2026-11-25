@@ -125,6 +125,8 @@ fn told(error: &ApiError) -> (&'static str, &'static str) {
     match error.code() {
         "service_not_allowed" => ("not_allowed", "the token may not use dialogue"),
         "model_not_found" | "model_down" => ("model_down", "no dialogue engine answers"),
+        // The wire has no code of its own for it: to the caller it is an engine that does not answer.
+        "model_disabled" => ("model_down", "the dialogue engine is turned off by the admin"),
         "model_busy" => ("busy", "every dialogue session is taken"),
         "window_required" | "invalid_priority" | "window_not_supported" => ("invalid", "a dialogue is an interactive call and takes no window"),
         code if error.status() == axum::http::StatusCode::TOO_MANY_REQUESTS && !code.is_empty() => ("busy", "the token has too many calls running"),

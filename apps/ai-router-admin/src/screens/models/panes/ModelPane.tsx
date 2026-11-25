@@ -12,6 +12,8 @@ import { SERVICE_KINDS, hasField, kindOf } from '../../endpoints/editor/kinds'
 import type { BackendRow } from '../../endpoints/editor/kinds'
 import { modelName } from '../../endpoints/editor/serverModel'
 import ApiNameField from './ApiNameField'
+import { OffBadge, OffButton } from './OffSwitch'
+import type { OffProps } from './OffSwitch'
 import type { RenameProps } from './ApiNameField'
 import styles from './Pane.module.css'
 
@@ -36,10 +38,12 @@ const ModelPane: React.FC<{
   onPatch: (patch: Partial<BackendRow>, drop?: (keyof BackendRow)[]) => void
   /** The row is saved: its name in the API can be changed. */
   rename?: RenameProps
+  /** The row is saved and the router has the switch: it can be turned off for a time. */
+  off?: OffProps
   onUnload: () => void
   onRemove: () => void
   onSelectServer: () => void
-}> = ({ row, status, disabled, unloadWay, unloadReady, failure, failuresKnown, now, onPatch, rename, onUnload, onRemove, onSelectServer }) => {
+}> = ({ row, status, disabled, unloadWay, unloadReady, failure, failuresKnown, now, onPatch, rename, off, onUnload, onRemove, onSelectServer }) => {
   const { t } = useTranslation()
   const kind = kindOf(SERVICE_KINDS, row.service)
   const name = modelName(row) || t('admin.servers.model.noName')
@@ -62,9 +66,11 @@ const ModelPane: React.FC<{
             {status?.busy === true && <State tone="good">{t('admin.servers.model.inUse')}</State>}
             {showLoaded && <State tone={status?.loaded ? 'good' : 'quiet'}>{t(status?.loaded ? 'rowEditor.status.loaded' : 'rowEditor.status.unloaded')}</State>}
             {!status && <span>{t('admin.servers.model.unsaved')}</span>}
+            <OffBadge off={off} />
           </div>
         </div>
         <div className={styles.actions}>
+          <OffButton off={off} disabled={disabled} />
           {unloadWay && (
             <button type="button" className="ui-outline-action" disabled={disabled || !unloadReady}
               title={unloadReady ? t('admin.servers.unload.button') : t('admin.servers.unload.needsSave')}
@@ -77,6 +83,8 @@ const ModelPane: React.FC<{
           </button>
         </div>
       </div>
+
+      {(off?.off || off?.inherited) && <p className={styles.note}>{t('admin.off.rowNote')}</p>}
 
       <p className={styles.note}>
         {t('admin.tree.model.lastFailure')}:{' '}

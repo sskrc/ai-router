@@ -27,14 +27,15 @@
 
 | 道 | 中身 |
 | --- | --- |
-| `GET /admin/tokens` | 取り消したものも含む全部: `{"tokens": [{"id", "name", "created_at", "revoked_at", "policy", "last_used_at"}]}`。時刻はミリ秒。`last_used_at` は最後に呼んだ時刻で、**メモリだけ** (再起動で `null` に戻る。要求ごとに DB へは書かない)。秘密もハッシュも出さない |
+| `GET /admin/tokens` | 取り消したものも含む全部: `{"tokens": [{"id", "name", "created_at", "revoked_at", "disabled_at", "policy", "last_used_at"}]}`。時刻はミリ秒。`last_used_at` は最後に呼んだ時刻で、**メモリだけ** (再起動で `null` に戻る。要求ごとに DB へは書かない)。秘密もハッシュも出さない |
 | `POST /admin/tokens` | `{"name": "<名前>", "policy": {…}}` で作る。`201 {"token": {…}, "secret": "air_…"}`。**`secret` が出るのはこの答えだけ**で、ルーターはハッシュしか持たない |
 | `PUT /admin/tokens/{id}/policy` | `{"policy": {…}}` で、取り消していないトークンの方針を取り替える。トークンと秘密はそのまま。次の要求から新しい方針。`200 {"token": {…}}` |
 | `DELETE /admin/tokens/{id}` | 取り消す。次の要求から断る。`200 {"token": {…}}` (`revoked_at` が入る) |
+| `PUT /admin/tokens/{id}/disabled` | `{"disabled": true}` で、取り消していないトークンを**一時的に無効**にする。次の要求から、取り消したものと同じに `401 invalid_token` で断る。`{"disabled": false}` で戻すと、**同じ秘密**がまた使える。名前・方針はそのまま (無効の間も方針を変えられ、取り消せる)。`200 {"token": {…}}` (`disabled_at` は無効にした時刻、戻すと `null`。2 回無効にしても最初の時刻のまま) |
 
 - 名前は 1〜64 字・制御文字なしで、取り消していないトークンの中で 1 つだけ。
 - `policy` の読み方は CLI の `--policy` のファイルと同じです。欄は [reference.md の「トークンの方針」](reference.md#13-トークンの方針-policy)。`max_class` だけを書けば `default_class` も同じになります。知らない欄・使えない値は `400 invalid_policy`。
-- 呼んでいるトークン自身は、この API では取り消せず、`admin` も外せません (`409 own_token`)。閉め出されたときの道は CLI だけです。
+- 呼んでいるトークン自身は、この API では取り消せず、無効にもできず、`admin` も外せません (`409 own_token`)。閉め出されたときの道は CLI だけです。
 - 名指したトークンが無ければ `404 not_found`。
 
 ```bash
@@ -72,6 +73,20 @@ curl -sS -X POST $AI_ROUTER_URL/admin/tokens -H "Authorization: Bearer $AI_ROUTE
 
 - `members` は表にある、`model` を持つ LLM の行の id。`id` は行の id や別の束の id と重ならないこと (方針の `models` は行と束を同じ名前の空間で数える)。`label` は省ける (省くと `id`)。同じ行を 2 回書くと 1 回にします。`[]` で束をなくします。使えない束は `400 invalid_bundles`。
 - 束を持つのは AI-Router だけです。呼び手は編集せず、`model` に名前で書くだけです。
+
+## 4.1 一時的に無効にする: GPU グループ・行・束 (実装済み)
+
+| 道 | 中身 |
+| --- | --- |
+| `GET /admin/disabled` | 無効にしているもの: `{"groups": [<GPU グループ>], "rows": [<行の id>], "bundles": [<束の id>]}` (名前の順) |
+| `PUT /admin/disabled` | `{"kind": "group" \| "row" \| "bundle", "name": "<名前>", "disabled": true \| false}` で 1 つを無効にする・戻す。答えは `GET` と同じ形 (変えた後) |
+
+- **行が無効** = その行の id が無効、またはその行の `group` が無効。LLM の行だけでなく、どの種類の行にも効きます。
+- 効くのは**次の要求から**です。動いている呼び出しは止めません。
+- 呼び手への効き方: 束は無効な行を除いて選びます (前のターンの行が無効なら、ほかの行へ)。束自体が無効、束の行が全部無効、束に入っていない行を名指し、は `503 model_disabled` (`Retry-After` なし)。種類で頼むサービス (OCR・文字起こしなど。行を選ぶのはルーター) は、無効な行を候補から外し、無効な行しか無ければ `503 model_disabled`。高解像度化は、この機械の GPU グループが無効なら `503 model_disabled`。方針で使えない名前は、無効でも `404 model_not_found` のままです。`GET /v1/models`・`GET /v1/capabilities` は、無効なものを消さずに `state: "down"` と言います。`GET /v1/engines` は無効な行を出しません ([ai-router.md の「一時的に無効にする」](../ai-router.md#一時的に無効にする-トークンgpu-グループ行束))。
+- 無効にするとき、表に無い行・グループ、無い束は `404 not_found`。戻すのは、無い名前でも断りません (残りの片付け)。`kind` が違う・欄が足りないと `400 invalid_json`、名前が空だと `400 invalid_disabled`。
+- 名前が替わる・消えるとき: 行の `rename` は無効も一緒に付け替えます。表 (`PUT /admin/endpoints`)・束 (`PUT /admin/bundles`) の置き換えで無くなった行・グループ・束は、無効の一覧からも消えます (同じ名前で作り直したものが、はじめから無効にならないように)。グループの名前の変更は表の置き換えなので、無効は引き継ぎません (管理画面は、無効のグループの名前を変えさせません)。
+- 管理の操作 (ベンチマーク・アンロード・モデル一覧の取得・名前の付け替え) と死活の巡回は、無効な行にも今までどおり働きます。
 
 ## 5. GPU の使われ方 (実装済み)
 
@@ -262,8 +277,13 @@ ai_router [--config <file>] token create --name <名前> --policy <JSON のフ�
 ai_router [--config <file>] token set-policy <id|名前> --policy <JSON のファイル>
 ai_router [--config <file>] token list
 ai_router [--config <file>] token revoke <id|名前>
+ai_router [--config <file>] token disable <id|名前>
+ai_router [--config <file>] token enable <id|名前>
 ai_router [--config <file>] endpoints import [--if-empty] <JSON のファイル>
 ai_router [--config <file>] bundles set <JSON のファイル>
+ai_router [--config <file>] disable group|row|bundle <名前>
+ai_router [--config <file>] enable group|row|bundle <名前>
+ai_router [--config <file>] disabled list
 ```
 
 `token create` は、トークンを標準出力にだけ 1 回出します。詳細は [ai-router.md の「管理の CLI」](../ai-router.md#管理の-cli)。

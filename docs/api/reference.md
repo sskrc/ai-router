@@ -21,7 +21,7 @@ x-api-key: air_…                    (Anthropic の SDK 向け。Authorization 
 ```
 
 - トークンは `air_` で始まります。`Bearer` の綴りの大小は問いませんが、トークンは大小を区別します。
-- トークンが無い・違う・取り消し済みは、どれも `401 invalid_token` (`WWW-Authenticate: Bearer` つき)。ルーターに無い道も、トークンが無ければ 401 です (道を探せないように)。トークンがあって道が無ければ `404 not_found`。
+- トークンが無い・違う・取り消し済み・一時的に無効は、どれも `401 invalid_token` (`WWW-Authenticate: Bearer` つき)。ルーターに無い道も、トークンが無ければ 401 です (道を探せないように)。トークンがあって道が無ければ `404 not_found`。
 - 同じアドレスから、トークンを断られた要求が 1 分に 30 回を超えると、その分の残りは `429 auth_throttled` (`Retry-After` は分の終わりまで)。
 - `GET /healthz` だけトークンが要りません: `{"status": "ok", "version": "…"}`。
 - ブラウザの `Origin` 付きの要求は、AI-Router 自身の出どころでなければ `403 origin_not_allowed`。サーバー・CLI・エージェントの要求 (`Origin` なし) は影響を受けません。事前確認 (`OPTIONS`) はどの出どころにも 403 です。
@@ -469,7 +469,7 @@ curl -sS -N $AI_ROUTER_URL/v1/jobs -H "Authorization: Bearer $AI_ROUTER_TOKEN" \
 
 | 状態 | `code` | いつ | 再試行 |
 | --- | --- | --- | --- |
-| 401 | `invalid_token` | トークンが無い・違う・取り消し済み (`WWW-Authenticate: Bearer`)。ルーターに無い道もトークンが無ければこれ | × |
+| 401 | `invalid_token` | トークンが無い・違う・取り消し済み・一時的に無効 (`WWW-Authenticate: Bearer`)。ルーターに無い道もトークンが無ければこれ | × |
 | 429 | `auth_throttled` | 同じアドレスから、トークンを断られた要求が 1 分に 30 回を超えた (`Retry-After`) | ○ (トークンを直してから) |
 | 403 | `service_not_allowed` | トークンの方針の `services` にその系統が無い。`kind: "video"`・`"mesh"` のジョブは方針が `video-gen`・`mesh-gen` を挙げていなければこれ | × |
 | 404 | `model_not_found` | 名前が表に無い・方針が挙げていない・公開 API の行でトークンが許されていない (どれかは言わない) | × |
@@ -505,6 +505,7 @@ curl -sS -N $AI_ROUTER_URL/v1/jobs -H "Authorization: Bearer $AI_ROUTER_TOKEN" \
 | `invalid_tags`・`invalid_lyrics`・`lyrics_required`・`invalid_plan`・`plan_not_supported`・`invalid_score`・`score_not_supported`・`only_score_not_supported`・`invalid_candidates`・`candidates_not_supported`・`duration_required`・`duration_not_accepted`・`invalid_duration`・`audio_input_not_supported` | 音楽・カバーの欄が、行のエンジンの取れないもの |
 | `window_is_batch`・`window_model_mismatch`・`invalid_work` | 窓: `batch` でないクラスを言った・窓の行と違うモデルを呼んだ・`work` に `model` と `row` の両方か、どちらも無い |
 | `invalid_policy`・`invalid_token_request`・`invalid_endpoints`・`invalid_bundles` | 管理の API。理由は `error.detail` |
+| `invalid_disabled` | 管理の API: 無効にする・戻す名前が空 |
 
 400 は直さないと通りません (再試行 ×)。
 
@@ -519,6 +520,7 @@ curl -sS -N $AI_ROUTER_URL/v1/jobs -H "Authorization: Bearer $AI_ROUTER_TOKEN" \
 | 429 | `window_closing`・`window_full` | 窓が `yield` と言われた後 (`Retry-After: 5`)・窓の同時件数がいっぱい (`Retry-After: 1`) | ○ |
 | 429 | `uploads_busy` | 受け取り中のファイルが上限 (トークンごとの数・一時の領域・トークンの要求の持ち分) に達している (`Retry-After: 5`) | ○ |
 | 503 | `model_down` | 行が死活の巡回で落ちていた (束なら全部)。ジョブでは、画像を読む子が入っていない・動かない (`Retry-After: 5`) | ○ |
+| 503 | `model_disabled` | 管理者がそのモデル (行・その GPU グループ・束) を一時的に無効にしている。束は、無効でない行があればそれで動くので、これは束の行が全部無効か、束自体が無効のとき。`Retry-After` は付けない。`GET /v1/models` では `state: "down"` | △ (管理者が戻すまで通らない。別のモデルを選ぶ) |
 | 503 | `rows_busy` | 行の枠を最長 600 秒待っても取れなかった (`Retry-After: 5`) | ○ |
 | 503 | `model_busy` | 同じグループのほかのモデルが使っていて、最長 600 秒待っても載せられなかった (`Retry-After: 5`)。埋め込みでは、サーバーの枠を 1 バッチ分、最長 600 秒待っても取れなかった。ジョブでは待ちが最長 30 分 | ○ |
 | 503 | `not_configured`・`unavailable` | Web 検索: SearXNG が無い (`Retry-After` なし)・答えない (`Retry-After: 5`) | `unavailable` は ○ |

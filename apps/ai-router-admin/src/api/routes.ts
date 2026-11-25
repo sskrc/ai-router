@@ -7,6 +7,7 @@ export const adminRoutes = {
   tokens: '/admin/tokens',
   token: (id: string) => `/admin/tokens/${encodeURIComponent(id)}`,
   tokenPolicy: (id: string) => `/admin/tokens/${encodeURIComponent(id)}/policy`,
+  tokenDisabled: (id: string) => `/admin/tokens/${encodeURIComponent(id)}/disabled`,
   endpoints: '/admin/endpoints',
   unloadEndpoint: '/admin/endpoints/unload',
   renameEndpoint: '/admin/endpoints/rename',
@@ -17,6 +18,7 @@ export const adminRoutes = {
   docs: '/admin/docs',
   activity: '/admin/activity',
   gpus: '/admin/gpus',
+  disabled: '/admin/disabled',
 } as const
 
 /** The routes the screen was written for before the router had them (admin-ui-usability-2026-11-20.md, "管理 API の取り決め"): the screen asks, and a router that answers not found is shown as "not known". */
@@ -27,6 +29,7 @@ export const ROUTE_PATTERNS: readonly string[] = [
   '/admin/tokens',
   '/admin/tokens/:id',
   '/admin/tokens/:id/policy',
+  '/admin/tokens/:id/disabled',
   '/admin/endpoints',
   '/admin/endpoints/unload',
   '/admin/endpoints/rename',
@@ -35,4 +38,5 @@ export const ROUTE_PATTERNS: readonly string[] = [
   '/admin/arbiter',
   '/admin/benchmarks',
   '/admin/docs',
+  '/admin/disabled',
 ]

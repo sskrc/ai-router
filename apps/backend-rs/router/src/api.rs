@@ -252,18 +252,10 @@ async fn authenticate(State(state): State<AppState>, mut request: Request, next:
 }
 
 async fn capabilities(State(state): State<AppState>, Extension(Principal(token)): Extension<Principal>) -> Result<Json<crate::capabilities::Capabilities>, ApiError> {
-    let tables = state
-        .db
-        .run(|db| Ok((crate::endpoints::load(db)?, crate::bundles::load(db)?)))
-        .await
-        .map_err(|error| {
-            tracing::error!(%error, "the endpoint table could not be read");
-            ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
-        })?;
-    let (rows, bundles) = tables;
+    let (rows, bundles, disabled) = crate::completion::load_tables(&state).await?;
     let search = state.serving.search.as_ref().map(|_| state.liveness.search_reach());
     let heard = crate::row_facts::Heard::of(&state);
-    Ok(Json(crate::capabilities::build(&token, &rows, &bundles, &state.liveness.snapshot(), &heard, state.public_url.as_deref(), state.serving.upscale.offered(), search)))
+    Ok(Json(crate::capabilities::build(&token, &rows, &bundles, &disabled, &state.liveness.snapshot(), &heard, state.public_url.as_deref(), state.serving.upscale.offered(), search)))
 }
 
 #[cfg(test)]

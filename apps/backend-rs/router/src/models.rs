@@ -11,6 +11,7 @@
 //! the least of its rows'.
 
 use crate::capabilities::Availability;
+use crate::disabled::Disabled;
 use crate::liveness::{Reach, Snapshot};
 use crate::policy::{Policy, ServiceKind};
 use crate::row_facts::Heard;
@@ -67,6 +68,31 @@ pub fn held_by_a_bundle(bundles: &[ModelBundle]) -> HashSet<&str> {
     bundles.iter().flat_map(|bundle| bundle.members.iter().map(String::as_str)).collect()
 }
 
+/// Why a request's `model` came to nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unresolved {
+    /// No model of that name the token may use: `404 model_not_found`.
+    NotFound,
+    /// The token may use it, but the admin has turned it off for a time (the
+    /// row, its group, the bundle, or every row of the bundle):
+    /// `503 model_disabled`, with no `Retry-After` (disable-switches-2026-11-25.md).
+    Disabled,
+}
+
+impl From<Unresolved> for crate::api::ApiError {
+    fn from(unresolved: Unresolved) -> Self {
+        match unresolved {
+            Unresolved::NotFound => crate::api::ApiError::new(axum::http::StatusCode::NOT_FOUND, "model_not_found"),
+            Unresolved::Disabled => disabled_error(),
+        }
+    }
+}
+
+/// What a call to something the admin has turned off is answered with.
+pub fn disabled_error() -> crate::api::ApiError {
+    crate::api::ApiError::new(axum::http::StatusCode::SERVICE_UNAVAILABLE, "model_disabled")
+}
+
 /// The bundle `name` and its usable rows, if the policy lists it and any row
 /// of it can be used.
 fn bundle_target(policy: &Policy, models: &[LlmModel], bundles: &[ModelBundle], name: &str) -> Option<Target> {
@@ -85,16 +111,30 @@ fn row_target(policy: &Policy, models: &[LlmModel], bundles: &[ModelBundle], nam
 }
 
 /// What `name` is for a token with `policy`: a row it may use, or a bundle it
-/// may use. `None` for a name the table does not have, one the policy does not
-/// list, one a token may not reach, and a row a bundle holds (the caller cannot
-/// tell which).
-pub fn resolve(policy: &Policy, rows: &[AiEndpoint], bundles: &[ModelBundle], name: &str) -> Option<Target> {
+/// may use with its members that are not off. `NotFound` for a name the table
+/// does not have, one the policy does not list, one a token may not reach, and
+/// a row a bundle holds (the caller cannot tell which); `Disabled` for one the
+/// token may use that `disabled` has off, or a bundle all of whose rows are.
+pub fn resolve(policy: &Policy, rows: &[AiEndpoint], bundles: &[ModelBundle], disabled: &Disabled, name: &str) -> Result<Target, Unresolved> {
     if !policy.allows_service(ServiceKind::Llm) {
-        return None;
+        return Err(Unresolved::NotFound);
     }
     let models = llm_models(rows);
     let name = name.trim();
-    row_target(policy, &models, bundles, name).or_else(|| bundle_target(policy, &models, bundles, name))
+    match row_target(policy, &models, bundles, name).or_else(|| bundle_target(policy, &models, bundles, name)) {
+        None => Err(Unresolved::NotFound),
+        Some(Target::Row(row)) if disabled.llm_off(&row) => Err(Unresolved::Disabled),
+        Some(Target::Bundle { bundle, .. }) if disabled.bundle_off(&bundle.id) => Err(Unresolved::Disabled),
+        Some(Target::Bundle { bundle, members }) => {
+            let on: Vec<LlmModel> = members.into_iter().filter(|row| !disabled.llm_off(row)).collect();
+            if on.is_empty() {
+                Err(Unresolved::Disabled)
+            } else {
+                Ok(Target::Bundle { bundle, members: on })
+            }
+        }
+        Some(target) => Ok(target),
+    }
 }
 
 /// One entry of `GET /v1/models`: OpenAI's fields and Anthropic's together, so
@@ -186,8 +226,10 @@ fn reach(liveness: &Snapshot, row: &LlmModel) -> Reach {
 
 /// The models the token can name: the rows no bundle holds, then the bundles,
 /// as the policy lists them, with what the last round found of them (`liveness`, `heard`).
-/// `searxng`: the machine has a SearXNG.
-pub fn listing(policy: &Policy, rows: &[AiEndpoint], bundles: &[ModelBundle], liveness: &Snapshot, heard: &Heard, searxng: bool) -> Vec<ModelEntry> {
+/// `searxng`: the machine has a SearXNG. What the admin has turned off
+/// (`disabled`) is listed as `down`, not left out, so a caller's menu does not
+/// change shape for a time (disable-switches-2026-11-25.md).
+pub fn listing(policy: &Policy, rows: &[AiEndpoint], bundles: &[ModelBundle], disabled: &Disabled, liveness: &Snapshot, heard: &Heard, searxng: bool) -> Vec<ModelEntry> {
     if !policy.allows_service(ServiceKind::Llm) {
         return Vec::new();
     }
@@ -199,7 +241,8 @@ pub fn listing(policy: &Policy, rows: &[AiEndpoint], bundles: &[ModelBundle], li
         .map(|row| {
             let abilities = heard.abilities(row);
             let web_search = runs_web_search(policy, searxng, Some(&abilities));
-            entry(&row.id, &row.label, availability_of(&[reach(liveness, row)]), &[row], Some(abilities), web_search)
+            let state = if disabled.llm_off(row) { Reach::Down } else { reach(liveness, row) };
+            entry(&row.id, &row.label, availability_of(&[state]), &[row], Some(abilities), web_search)
         })
         .collect();
     for bundle in bundles {
@@ -207,7 +250,8 @@ pub fn listing(policy: &Policy, rows: &[AiEndpoint], bundles: &[ModelBundle], li
             continue;
         };
         let members: Vec<&LlmModel> = members.iter().collect();
-        let states: Vec<Reach> = members.iter().map(|row| reach(liveness, row)).collect();
+        let off = disabled.bundle_off(&bundle.id);
+        let states: Vec<Reach> = members.iter().map(|row| if off || disabled.llm_off(row) { Reach::Down } else { reach(liveness, row) }).collect();
         let abilities = bundle_abilities(&members, heard);
         let web_search = runs_web_search(policy, searxng, abilities.as_ref());
         listed.push(entry(&bundle.id, bundle.display_label(), availability_of(&states), &members, abilities, web_search));
@@ -246,36 +290,73 @@ mod tests {
     fn a_name_is_resolved_by_the_policy() {
         let rows = table();
         let wide = Policy::parse(r#"{"models": ["*"], "services": ["llm", "ocr"], "external_providers": true}"#).unwrap();
-        assert!(matches!(resolve(&wide, &rows, &bundles(), "solo"), Some(Target::Row(_))));
-        assert!(resolve(&wide, &rows, &bundles(), "local").is_none() && resolve(&wide, &rows, &bundles(), "cloud").is_none(), "the bundle's rows are not names");
-        assert!(matches!(resolve(&wide, &rows, &[], "local"), Some(Target::Row(_))), "they are, without the bundle");
-        match resolve(&wide, &rows, &bundles(), "gemma") {
+        assert!(matches!(resolve(&wide, &rows, &bundles(), &Disabled::default(), "solo").ok(), Some(Target::Row(_))));
+        assert!(resolve(&wide, &rows, &bundles(), &Disabled::default(), "local").ok().is_none() && resolve(&wide, &rows, &bundles(), &Disabled::default(), "cloud").ok().is_none(), "the bundle's rows are not names");
+        assert!(matches!(resolve(&wide, &rows, &[], &Disabled::default(), "local").ok(), Some(Target::Row(_))), "they are, without the bundle");
+        match resolve(&wide, &rows, &bundles(), &Disabled::default(), "gemma").ok() {
             Some(Target::Bundle { members, .. }) => assert_eq!(members.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), ["local", "cloud"]),
             other => panic!("{other:?}"),
         }
-        assert!(resolve(&wide, &rows, &bundles(), "ocr").is_none(), "an OCR row is not a model");
-        assert!(resolve(&wide, &rows, &bundles(), "nobody").is_none());
+        assert!(resolve(&wide, &rows, &bundles(), &Disabled::default(), "ocr").ok().is_none(), "an OCR row is not a model");
+        assert!(resolve(&wide, &rows, &bundles(), &Disabled::default(), "nobody").ok().is_none());
 
         let local = Policy::parse(r#"{"models": ["*"], "services": ["llm"]}"#).unwrap();
-        assert!(resolve(&local, &rows, &[], "cloud").is_none(), "no hosted API without external_providers");
-        match resolve(&local, &rows, &bundles(), "gemma") {
+        assert!(resolve(&local, &rows, &[], &Disabled::default(), "cloud").ok().is_none(), "no hosted API without external_providers");
+        match resolve(&local, &rows, &bundles(), &Disabled::default(), "gemma").ok() {
             Some(Target::Bundle { members, .. }) => assert_eq!(members.len(), 1, "the hosted member is left out of the bundle"),
             other => panic!("{other:?}"),
         }
 
         let by_bundle = Policy::parse(r#"{"models": ["gemma"], "services": ["llm"], "external_providers": true}"#).unwrap();
-        assert!(resolve(&by_bundle, &rows, &bundles(), "local").is_none(), "the rows are used through the bundle only");
-        assert!(resolve(&by_bundle, &rows, &bundles(), "gemma").is_some());
+        assert!(resolve(&by_bundle, &rows, &bundles(), &Disabled::default(), "local").ok().is_none(), "the rows are used through the bundle only");
+        assert!(resolve(&by_bundle, &rows, &bundles(), &Disabled::default(), "gemma").ok().is_some());
 
         let no_llm = Policy::parse(r#"{"models": ["*"], "services": ["ocr"]}"#).unwrap();
-        assert!(resolve(&no_llm, &rows, &bundles(), "local").is_none());
+        assert!(resolve(&no_llm, &rows, &bundles(), &Disabled::default(), "local").ok().is_none());
+    }
+
+    /// A bundle goes on with its rows that are not off; a row named on its own,
+    /// a bundle turned off, or one with every row off is `Disabled`; a name the
+    /// token may not use is `NotFound` whether it is off or not. The listing
+    /// keeps them, as `down`.
+    #[test]
+    fn what_is_off_is_skipped_in_a_bundle_and_refused_on_its_own() {
+        let rows = table();
+        let wide = Policy::parse(r#"{"models": ["*"], "services": ["llm"], "external_providers": true}"#).unwrap();
+        let off = |groups: &[&str], ids: &[&str], bundles: &[&str]| Disabled {
+            groups: groups.iter().map(|name| name.to_string()).collect(),
+            rows: ids.iter().map(|name| name.to_string()).collect(),
+            bundles: bundles.iter().map(|name| name.to_string()).collect(),
+        };
+        let members = |disabled: &Disabled| match resolve(&wide, &rows, &bundles(), disabled, "gemma") {
+            Ok(Target::Bundle { members, .. }) => Ok(members.iter().map(|row| row.id.clone()).collect::<Vec<_>>()),
+            Ok(other) => panic!("{other:?}"),
+            Err(unresolved) => Err(unresolved),
+        };
+        assert_eq!(members(&off(&[], &["local"], &[])), Ok(vec!["cloud".to_string()]), "the other row takes it");
+        assert_eq!(members(&off(&["gpu1"], &[], &[])), Ok(vec!["cloud".to_string()]), "a group off is its rows off");
+        assert_eq!(members(&off(&["gpu1"], &["cloud"], &[])), Err(Unresolved::Disabled), "every row off");
+        assert_eq!(members(&off(&[], &[], &["gemma"])), Err(Unresolved::Disabled), "the bundle off");
+        assert_eq!(resolve(&wide, &rows, &bundles(), &off(&[], &["solo"], &[]), "solo").err(), Some(Unresolved::Disabled), "a row on its own has no other");
+        assert_eq!(resolve(&wide, &rows, &bundles(), &off(&["gpu2"], &[], &[]), "solo").err(), Some(Unresolved::Disabled));
+        assert!(resolve(&wide, &rows, &bundles(), &off(&["gpu1"], &[], &[]), "solo").is_ok(), "another group's row is not touched");
+        let local = Policy::parse(r#"{"models": ["solo"], "services": ["llm"]}"#).unwrap();
+        assert_eq!(resolve(&local, &rows, &bundles(), &off(&[], &[], &["gemma"]), "gemma").err(), Some(Unresolved::NotFound), "not said to a token that may not use it");
+        assert_eq!(resolve(&wide, &rows, &bundles(), &off(&[], &["local"], &[]), "local").err(), Some(Unresolved::NotFound), "a bundle's row is still no name");
+
+        let listed = listing(&wide, &rows, &bundles(), &off(&[], &["solo", "local"], &[]), &Snapshot::default(), &Heard::testing(Default::default()), false);
+        assert_eq!(ids(&listed), ["solo", "gemma"], "nothing is left out");
+        assert_eq!(listed[0].state, Availability::Down);
+        assert_eq!(listed[1].state, Availability::Unknown, "the bundle has a row not off");
+        let listed = listing(&wide, &rows, &bundles(), &off(&[], &[], &["gemma"]), &Snapshot::default(), &Heard::testing(Default::default()), false);
+        assert_eq!(listed[1].state, Availability::Down);
     }
 
     /// A bundle offers the least of its rows'.
     #[test]
     fn a_bundle_offers_the_least_of_its_rows() {
         let wide = Policy::parse(r#"{"models": ["*"], "services": ["llm"], "external_providers": true}"#).unwrap();
-        let listed = listing(&wide, &table(), &bundles(), &Snapshot::default(), &Heard::testing(Default::default()), false);
+        let listed = listing(&wide, &table(), &bundles(), &Disabled::default(), &Snapshot::default(), &Heard::testing(Default::default()), false);
         assert_eq!(ids(&listed), ["solo", "gemma"], "the bundle's rows are not listed: the bundle is one model");
         let gemma = listed.last().unwrap();
         assert_eq!(gemma.display_name, "Gemma 4");
@@ -285,7 +366,7 @@ mod tests {
         assert_eq!(listed[0].context_length, Some(16384));
         assert!(!listed[0].external);
         let local = Policy::parse(r#"{"models": ["*"], "services": ["llm"]}"#).unwrap();
-        let listed = listing(&local, &table(), &bundles(), &Snapshot::default(), &Heard::testing(Default::default()), false);
+        let listed = listing(&local, &table(), &bundles(), &Disabled::default(), &Snapshot::default(), &Heard::testing(Default::default()), false);
         assert!(!listed.last().unwrap().external, "the hosted row is not the token's, nor is it the bundle's for it");
 
         let json = serde_json::to_value(gemma).unwrap();
@@ -310,7 +391,7 @@ mod tests {
         let rows = llm_models(&table());
         let said = |tools: [Option<bool>; 2]| {
             let heard = rows.iter().zip(tools).map(|(row, tools)| (row, ModelFacts { tools, ..ModelFacts::default() }));
-            let listed = listing(&wide, &table(), &bundles(), &Snapshot::default(), &Heard::testing(crate::row_facts::Register::with(heard)), false);
+            let listed = listing(&wide, &table(), &bundles(), &Disabled::default(), &Snapshot::default(), &Heard::testing(crate::row_facts::Register::with(heard)), false);
             listed.iter().map(|entry| entry.tools).collect::<Vec<_>>()
         };
         assert_eq!(said([Some(true), Some(true)]), [None, Some(true)]);
@@ -318,13 +399,13 @@ mod tests {
         let searcher = Policy::parse(r#"{"models": ["*"], "services": ["llm", "search"], "external_providers": true}"#).unwrap();
         let searching = |tools: [Option<bool>; 2], searxng: bool| {
             let heard = rows.iter().zip(tools).map(|(row, tools)| (row, ModelFacts { tools, ..ModelFacts::default() }));
-            let listed = listing(&searcher, &table(), &bundles(), &Snapshot::default(), &Heard::testing(crate::row_facts::Register::with(heard)), searxng);
+            let listed = listing(&searcher, &table(), &bundles(), &Disabled::default(), &Snapshot::default(), &Heard::testing(crate::row_facts::Register::with(heard)), searxng);
             listed.iter().map(|entry| entry.capabilities["server_tools"]["web_search"]["supported"].as_bool().unwrap()).collect::<Vec<_>>()
         };
         assert_eq!(searching([Some(true), None], true), [true, true]);
         assert_eq!(searching([Some(true), Some(false)], true), [true, false], "a bundle with a row that calls no tools");
         assert_eq!(searching([Some(true), Some(true)], false), [false, false], "no SearXNG on the machine");
-        let listed = listing(&wide, &table(), &bundles(), &Snapshot::default(), &Heard::testing(Default::default()), true);
+        let listed = listing(&wide, &table(), &bundles(), &Disabled::default(), &Snapshot::default(), &Heard::testing(Default::default()), true);
         assert!(listed.iter().all(|entry| entry.capabilities["server_tools"]["web_search"]["supported"] == false), "a token whose policy does not list search");
         assert_eq!(said([Some(true), Some(false)]), [None, Some(false)]);
         assert_eq!(said([Some(true), None]), [None, None]);

@@ -1,5 +1,5 @@
 import { adminRoutes } from './routes'
-import type { ActivityAnswer, ActivityQuery, ArbiterAnswer, BenchmarksAnswer, BundlesAnswer, CancelledBenchmark, DiscoverAnswer, DiscoverRequest, DocsAnswer, EndpointsAnswer, GpusAnswer, MadeToken, Policy, SavedEndpoints, StartedBenchmark, TokenAnswer, TokensAnswer, UnloadAnswer } from './types'
+import type { ActivityAnswer, ActivityQuery, ArbiterAnswer, BenchmarksAnswer, BundlesAnswer, CancelledBenchmark, DisabledAnswer, DisabledKind, DiscoverAnswer, DiscoverRequest, DocsAnswer, EndpointsAnswer, GpusAnswer, MadeToken, Policy, SavedEndpoints, StartedBenchmark, TokenAnswer, TokensAnswer, UnloadAnswer } from './types'
 import type { AiEndpoint } from '@sskrc/ai-router-types/aiSettings'
 
 /**
@@ -43,6 +43,12 @@ export interface AdminApi {
   createToken: (name: string, policy: Policy) => Promise<MadeToken>
   setTokenPolicy: (id: string, policy: Policy) => Promise<TokenAnswer>
   revokeToken: (id: string) => Promise<TokenAnswer>
+  /** Turn a live token off for a time, or on again; its secret stays. */
+  setTokenDisabled: (id: string, disabled: boolean) => Promise<TokenAnswer>
+  /** What is turned off for a time; null where the router has no such call yet (the switches are not shown). */
+  disabled: (signal?: AbortSignal) => Promise<DisabledAnswer | null>
+  /** Turn a GPU group, a row (by id) or a bundle off for a time, or on again. What is off after it. */
+  setDisabled: (kind: DisabledKind, name: string, disabled: boolean) => Promise<DisabledAnswer>
   endpoints: (signal?: AbortSignal) => Promise<EndpointsAnswer>
   saveEndpoints: (rows: AiEndpoint[]) => Promise<SavedEndpoints>
   discoverModels: (request: DiscoverRequest) => Promise<DiscoverAnswer>
@@ -99,6 +105,9 @@ export const adminApi = (token: string, fetcher: typeof fetch = (...args) => fet
     createToken: (name, policy) => call('POST', adminRoutes.tokens, { name, policy }),
     setTokenPolicy: (id, policy) => call('PUT', adminRoutes.tokenPolicy(id), { policy }),
     revokeToken: (id) => call('DELETE', adminRoutes.token(id)),
+    setTokenDisabled: (id, disabled) => call('PUT', adminRoutes.tokenDisabled(id), { disabled }),
+    disabled: (signal) => optional<DisabledAnswer>(adminRoutes.disabled, signal),
+    setDisabled: (kind, name, disabled) => call('PUT', adminRoutes.disabled, { kind, name, disabled }),
     endpoints: (signal) => call('GET', adminRoutes.endpoints, undefined, signal),
     saveEndpoints: (rows) => call('PUT', adminRoutes.endpoints, { rows }),
     discoverModels: async (request) => {

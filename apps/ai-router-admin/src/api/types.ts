@@ -42,6 +42,8 @@ export interface TokenRow {
   name: string
   created_at: number
   revoked_at: number | null
+  /** Since when the token is turned off for a time (ms); null: on. A router without the switch leaves it out. */
+  disabled_at?: number | null
   /** When a call of the token was last answered (ms); null: never. A router that does not say leaves it out. */
   last_used_at?: number | null
   policy: Policy
@@ -318,4 +320,14 @@ export interface DocPage {
 /** `GET /admin/docs`. */
 export interface DocsAnswer {
   pages: DocPage[]
+}
+
+/** What can be turned off for a time (`PUT /admin/disabled`, disable-switches-2026-11-25.md). */
+export type DisabledKind = 'group' | 'row' | 'bundle'
+
+/** `GET /admin/disabled`: the GPU groups, rows (by id) and bundles turned off for a time, sorted. */
+export interface DisabledAnswer {
+  groups: string[]
+  rows: string[]
+  bundles: string[]
 }

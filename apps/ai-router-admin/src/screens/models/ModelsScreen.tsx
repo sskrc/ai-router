@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Plus, RefreshCw, Save, Undo2 } from 'lucide-react'
 import type { AiEndpoint } from '@sskrc/ai-router-types/aiSettings'
 import { AdminApiError } from '../../api/client'
-import type { Bundle, EndpointsAnswer, SavedEndpoints } from '../../api/types'
+import type { Bundle, DisabledKind, EndpointsAnswer, SavedEndpoints } from '../../api/types'
 import ErrorNote from '../../components/ErrorNote'
 import Toast from '../../components/Toast'
 import type { ToastMessage } from '../../components/Toast'
@@ -28,6 +28,7 @@ import GroupPane from './panes/GroupPane'
 import ModelPane from './panes/ModelPane'
 import ServerPane from './panes/ServerPane'
 import type { RenameProps } from './panes/ApiNameField'
+import type { OffProps } from './panes/OffSwitch'
 import styles from './ModelsScreen.module.css'
 
 /** A removal held for the person's word: models that something still names, or a key that cannot come back. */
@@ -47,11 +48,13 @@ const asError = (caught: unknown): AdminApiError => (caught instanceof AdminApiE
  * settings on the right. Edits in a pane go to one draft of the whole table, saved by the bar at the bottom; the
  * draft is not overwritten by the screen's periodic refresh (only the states are). Adding (the wizard) and removing
  * save at once and offer the undo; a removal that something still names, or that loses a saved key, is asked first.
+ * A group, a saved row or a bundle is turned off for a time from its pane, at once, with the undo
+ * (disable-switches-2026-11-25.md).
  */
 const ModelsScreen: React.FC = () => {
   const { t } = useTranslation()
   const { api } = useSession()
-  const { endpoints, bundles, activity, apply, reload } = useModelsData(api)
+  const { endpoints, bundles, activity, disabled: offState, apply, applyDisabled, reload } = useModelsData(api)
   // `#/models/add/<kind>` (the docs' "add this kind") opens the wizard with the kind set; the address goes back to the screen's own.
   const [adding, setAdding] = useState<{ kind?: string; group?: string } | undefined>(() => {
     const kind = addKindOf(window.location.hash)
@@ -224,6 +227,32 @@ const ModelsScreen: React.FC = () => {
       setBusy(false)
     }
   }
+  /** Turn a group, a row or a bundle off for a time, or on again: its own write, at once, with the undo. */
+  const switchOff = async (kind: DisabledKind, name: string, label: string, off: boolean) => {
+    setBusy(true)
+    setError(undefined)
+    try {
+      applyDisabled(await api.setDisabled(kind, name, off))
+      say(t(off ? 'admin.off.turnedOff' : 'admin.off.turnedOn', { name: label }), {
+        label: t('admin.models.undo'),
+        run: () => void api.setDisabled(kind, name, !off).then((answer) => { applyDisabled(answer); say(t('admin.models.undone')) }, (caught: unknown) => setError(asError(caught))),
+      })
+    } catch (caught) {
+      setError(asError(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const offs = offState.data
+  const offOf = (kind: DisabledKind, name: string, label: string, inherited = false): OffProps | undefined => {
+    if (!offs) return undefined
+    const list = kind === 'group' ? offs.groups : kind === 'row' ? offs.rows : offs.bundles
+    return { off: list.includes(name), inherited, busy, onToggle: (off) => void switchOff(kind, name, label, off) }
+  }
+  /** A saved row's switch; a row only in the draft has none (the router does not know its id yet). */
+  const rowOffOf = (row: AiEndpoint, label: string): OffProps | undefined =>
+    row.id && saved.some((one) => one.id === row.id) ? offOf('row', row.id, label, offs?.groups.includes(row.group.trim()) ?? false) : undefined
+
   const renameOf = (id: string | undefined, follow: (id: string) => void): RenameProps | undefined =>
     id && saved.some((one) => one.id === id)
       ? { bundled: bundleList?.some((bundle) => bundle.members.includes(id)) ?? false, unsaved: dirty, onRename: (to) => rename(id, to, follow) }
@@ -233,7 +262,16 @@ const ModelsScreen: React.FC = () => {
     if (current?.kind === 'bundle' && pickedBundle && bundleList) {
       return (
         <BundlePane key={pickedBundle.id} bundle={pickedBundle} bundles={bundleList} rows={saved} save={saveBundles}
-          onSaved={(id) => setSelection({ kind: 'bundle', id })} onRemoved={() => setSelection({ kind: 'bundles' })} />
+          off={offOf('bundle', pickedBundle.id, pickedBundle.label || pickedBundle.id)}
+          onSaved={(id) => {
+            // A bundle saved under a new name is a new bundle to the router, which drops the old name's switch: an off
+            // bundle stays off under its new name.
+            if (id !== pickedBundle.id && offs?.bundles.includes(pickedBundle.id)) {
+              void api.setDisabled('bundle', id, true).then(applyDisabled, (caught: unknown) => setError(asError(caught)))
+            }
+            setSelection({ kind: 'bundle', id })
+          }}
+          onRemoved={() => setSelection({ kind: 'bundles' })} />
       )
     }
     if (current?.kind === 'bundles') {
@@ -264,6 +302,7 @@ const ModelsScreen: React.FC = () => {
             return merged
           }))}
           rename={renameOf(row.id, (id) => setSelection({ kind: 'model', id }))}
+          off={rowOffOf(row, modelName(row) || row.id || '')}
           onUnload={() => setUnloading(row)}
           onRemove={() => void removeRows([row])}
           onSelectServer={() => place.group && place.server && setSelection({ kind: 'server', group: place.group.name, server: place.server.server.key })}
@@ -293,6 +332,7 @@ const ModelsScreen: React.FC = () => {
             if (moved && moved.group.trim() !== groupName) setSelection({ kind: 'server', group: moved.group.trim(), server: server.key })
           }}
           rename={server.llm ? undefined : renameOf(rows[server.indices[0]].id, (id) => setSelection({ kind: 'server', group: groupName, server: id }))}
+          off={server.llm ? undefined : rowOffOf(rows[server.indices[0]], serverLabel(rows[server.indices[0]], kindLabel(server.service)))}
           onRemove={() => void removeRows(server.indices.map((index) => rows[index]))}
           onSelectModel={(id) => setSelection({ kind: 'model', id })}
         />
@@ -306,6 +346,7 @@ const ModelsScreen: React.FC = () => {
           group={group}
           others={tree.map((one) => one.name).filter((name) => name !== group.name)}
           disabled={busy}
+          off={group.name ? offOf('group', group.name, group.name) : undefined}
           onRename={(to) => {
             edit(renameGroup(rows, group.name, to))
             setSelection({ kind: 'group', group: to })
@@ -339,7 +380,7 @@ const ModelsScreen: React.FC = () => {
       {endpoints.data && (
         <div className={styles.layout}>
           <aside className={`panel ${styles.side}`}>
-            <ModelTree tree={tree} bundles={bundleTree} selection={current} onSelect={setSelection} />
+            <ModelTree tree={tree} bundles={bundleTree} off={offs ?? undefined} selection={current} onSelect={setSelection} />
           </aside>
           <div className={`panel ${styles.main}`}>
             {pane()}

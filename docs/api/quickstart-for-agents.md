@@ -47,7 +47,7 @@ curl -fsS -H "$AUTH" $AI_ROUTER_URL/v1/models | jq -r '.data[] | [.id, .state, .
 ```
 
 - `id` を `model` に書きます。名前は、1 つのサーバーの 1 モデルのこともあれば、複数の機械の同じモデルをまとめたもののこともあります。呼び手には 1 つのモデルに見え、見分けられませんし、見分ける必要もありません。
-- `state` が `up` か `unknown` のものを選びます。`down` は `503 model_down` になります。
+- `state` が `up` か `unknown` のものを選びます。`down` は `503 model_down` (管理者が一時的に無効にしているものは `503 model_disabled`) になります。
 - 画像を送るなら `images` が `true` (`false` は `400 images_not_supported`)。ツールを渡すなら `tools` が `false` でないもの。
 - `external: true` のものは、送った内容がネットワークの外 (公開 API) へ出ます。機密を送る前に確かめてください。
 - 一覧に LLM が無ければ、トークンの方針が `llm` を許していないか、`models` が空です。
@@ -212,6 +212,7 @@ curl -sS -X DELETE -H "$AUTH" $AI_ROUTER_URL/v1/windows/win_…
 | 429 | `auth_throttled` | トークンを直す。直るまで送らない |
 | 503 | `model_down`・`rows_busy`・`model_busy`・`unavailable` | `Retry-After` (5 秒) 後に再送。何度も続くなら別のモデルを選ぶ |
 | 503 | `not_configured` | 止める。この機械にその機能 (SearXNG) が無い |
+| 503 | `model_disabled` | 管理者がそのモデルを一時的に無効にしている。すぐには再送しない。別のモデルを選ぶか、時間を置く |
 | 422 | `engine_rejected` | 再送しない。エンジンが値を断った。`error.detail` に理由 (`<code>: <message>`)。値 (`steps`・`negative_prompt`・大きさなど) を直す。受ける値は `GET /v1/engines` の `image-gen` |
 | 502 | `upstream_error` | 数回まで再送。続くなら別のモデルへ。詳細はログにだけある |
 | 408 | `upload_idle` | ファイルを送る途中で止まった。送り直す |

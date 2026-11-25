@@ -100,9 +100,22 @@ fn parse(value: &Value) -> Result<Asked, ApiError> {
 
 /// The row a request names, among the embedding rows the token may use: by the
 /// row's id, else by its model name (preferring one that is up and whose GPU
-/// is not busy with another model).
-fn pick<'a>(policy: &Policy, rows: &'a [AiEndpoint], liveness: &crate::liveness::Liveness, gpu: &ai_router_core::arbiter::gpu::GpuGroups, name: &str) -> Option<&'a AiEndpoint> {
+/// is not busy with another model). A row the admin has turned off is not
+/// chosen; when only such rows would do, the request is `503 model_disabled`
+/// (`calls::pick_row`, disable-switches-2026-11-25.md).
+fn pick<'a>(policy: &Policy, rows: &'a [AiEndpoint], disabled: &crate::disabled::Disabled, liveness: &crate::liveness::Liveness, gpu: &ai_router_core::arbiter::gpu::GpuGroups, name: &str) -> Result<&'a AiEndpoint, ApiError> {
     let usable: Vec<&AiEndpoint> = rows.iter().filter(|row| family_of(&row.service) == Some(Family::Embedding) && policy.allows_row(row)).collect();
+    let on: Vec<&AiEndpoint> = usable.iter().copied().filter(|row| !disabled.row_off(row)).collect();
+    if let Some(row) = pick_among(on, liveness, gpu, name) {
+        return Ok(row);
+    }
+    match pick_among(usable, liveness, gpu, name) {
+        Some(_) => Err(crate::models::disabled_error()),
+        None => Err(ApiError::new(StatusCode::NOT_FOUND, "model_not_found")),
+    }
+}
+
+fn pick_among<'a>(usable: Vec<&'a AiEndpoint>, liveness: &crate::liveness::Liveness, gpu: &ai_router_core::arbiter::gpu::GpuGroups, name: &str) -> Option<&'a AiEndpoint> {
     if let Some(row) = usable.iter().find(|row| row.id.as_deref() == Some(name)) {
         return Some(row);
     }
@@ -200,11 +213,8 @@ pub async fn embeddings(State(state): State<AppState>, Extension(principal): Ext
     let serving = state.serving.clone();
     let _permit = serving.limits.admit(&token.id, policy, class).map_err(refused)?;
 
-    let rows = state.db.run(crate::endpoints::load).await.map_err(|error| {
-        tracing::error!(%error, "the endpoint table could not be read");
-        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
-    })?;
-    let row = pick(policy, &rows, &state.liveness, serving.gpu, &asked.model).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?.clone();
+    let (rows, disabled) = crate::calls::load_rows(&state).await?;
+    let row = pick(policy, &rows, &disabled, &state.liveness, serving.gpu, &asked.model)?.clone();
     let row_id = row.id.clone().unwrap_or_default();
     let _window = match &window {
         Some(id) => {

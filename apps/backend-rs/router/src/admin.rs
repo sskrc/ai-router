@@ -8,6 +8,7 @@
 //! | `POST /admin/tokens` | `{name, policy}` makes one; the answer carries the secret, once |
 //! | `PUT /admin/tokens/{id}/policy` | `{policy}` replaces a live token's policy |
 //! | `DELETE /admin/tokens/{id}` | revokes it |
+//! | `PUT /admin/tokens/{id}/disabled` | `{disabled}` turns a live token off for a time, or on again (its secret stays) |
 //! | `GET /admin/endpoints` | the table with its keys taken out, and what the liveness round found |
 //! | `PUT /admin/endpoints` | `{rows}` replaces the table |
 //! | `GET`/`PUT /admin/bundles` | the bundles |
@@ -18,6 +19,7 @@
 //! | `GET /admin/docs` | the documents, as Markdown, that the screen shows (`admin_docs`) |
 //! | `GET /admin/activity` | the latest calls: who, which route, which row and model, how it ended, how long (`activity`) |
 //! | `GET /admin/gpus` | each GPU group: its memory, and the models loaded on it with their time and use |
+//! | `GET`/`PUT /admin/disabled` | the GPU groups, rows and bundles turned off for a time; `{kind, name, disabled}` turns one off or on (`disabled`) |
 //!
 //! (`GET /admin/arbiter` is the arbiter's, `window_api`.)
 //!
@@ -62,6 +64,7 @@ pub fn routes() -> Router<AppState> {
         .route("/admin/tokens", get(list_tokens).post(create_token))
         .route("/admin/tokens/:id", delete(revoke_token))
         .route("/admin/tokens/:id/policy", put(set_policy))
+        .route("/admin/tokens/:id/disabled", put(set_token_disabled))
         .route("/admin/endpoints", get(show_endpoints).put(replace_endpoints))
         .route("/admin/bundles", get(show_bundles).put(replace_bundles))
         .route("/admin/models/discover", post(discover_models))
@@ -71,6 +74,7 @@ pub fn routes() -> Router<AppState> {
         .route("/admin/docs", get(crate::admin_docs::show))
         .route("/admin/activity", get(show_activity))
         .route("/admin/gpus", get(show_gpus))
+        .route("/admin/disabled", get(show_disabled).put(set_disabled))
         .layer(middleware::from_fn(admin_only))
 }
 
@@ -112,7 +116,7 @@ fn read_body<T: DeserializeOwned>(body: &Bytes) -> Result<T, ApiError> {
 
 /// A token as the admin sees it: never the secret or its hash.
 fn token_json(record: &TokenRecord, last_used_at: Option<i64>) -> Value {
-    json!({"id": record.id, "name": record.name, "created_at": record.created_at, "revoked_at": record.revoked_at, "policy": record.policy, "last_used_at": last_used_at})
+    json!({"id": record.id, "name": record.name, "created_at": record.created_at, "revoked_at": record.revoked_at, "disabled_at": record.disabled_at, "policy": record.policy, "last_used_at": last_used_at})
 }
 
 /// A policy as the admin wrote it: the token layer's own reading, so
@@ -168,6 +172,26 @@ async fn revoke_token(State(state): State<AppState>, Extension(Principal(caller)
         return Err(own_token());
     }
     let record = state.db.run(move |db| tokens::revoke_id(db, &id)).await.map_err(|error| failed(error, "invalid_token_request"))?;
+    Ok(Json(json!({"token": token_json(&record, state.activity.last_used(&record.id))})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetDisabled {
+    disabled: bool,
+}
+
+/// `PUT /admin/tokens/{id}/disabled`: the token is refused from its next request
+/// while it is off, and works again, with the same secret, once it is on. The
+/// calling token is not turned off through itself (`409 own_token`), as it is
+/// not revoked.
+async fn set_token_disabled(State(state): State<AppState>, Extension(Principal(caller)): Extension<Principal>, Path(id): Path<String>, body: Bytes) -> Result<Json<Value>, ApiError> {
+    let request: SetDisabled = read_body(&body)?;
+    if id == caller.id && request.disabled {
+        return Err(own_token());
+    }
+    let record = state.db.run(move |db| tokens::set_disabled(db, &id, request.disabled)).await.map_err(|error| failed(error, "invalid_token_request"))?;
+    tracing::info!(token = record.id.as_str(), disabled = request.disabled, "the admin turned a token off or on");
     Ok(Json(json!({"token": token_json(&record, state.activity.last_used(&record.id))})))
 }
 
@@ -356,6 +380,36 @@ async fn replace_bundles(State(state): State<AppState>, body: Bytes) -> Result<J
         .await
         .map_err(|error| failed(error, "invalid_bundles"))?;
     Ok(Json(json!({"bundles": saved.iter().map(bundle_json).collect::<Vec<_>>()})))
+}
+
+// ------------------------------------------------------- turned off for a time
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetTargetDisabled {
+    kind: crate::disabled::Kind,
+    name: String,
+    disabled: bool,
+}
+
+/// `GET /admin/disabled`: the GPU groups, rows and bundles turned off for a
+/// time, as `{groups, rows, bundles}` (names, sorted).
+async fn show_disabled(State(state): State<AppState>) -> Result<Json<crate::disabled::Disabled>, ApiError> {
+    Ok(Json(state.db.run(crate::disabled::load).await.map_err(|error| failed(error, "invalid_disabled"))?))
+}
+
+/// `PUT /admin/disabled`: `{kind: "group" | "row" | "bundle", name, disabled}`.
+/// What is off is not given new work from the next request; a call already
+/// running goes on (disable-switches-2026-11-25.md). The answer is what is off
+/// after it, as `GET` says it. Turning off a name that is not there is
+/// `404 not_found`; turning one on never is.
+async fn set_disabled(State(state): State<AppState>, body: Bytes) -> Result<Json<crate::disabled::Disabled>, ApiError> {
+    let request: SetTargetDisabled = read_body(&body)?;
+    let (kind, name, off) = (request.kind, request.name.trim().to_string(), request.disabled);
+    let logged = name.clone();
+    let disabled = state.db.run(move |db| crate::disabled::set(db, kind, &name, off)).await.map_err(|error| failed(error, "invalid_disabled"))?;
+    tracing::info!(?kind, name = logged.as_str(), disabled = off, "the admin turned a group, row or bundle off or on");
+    Ok(Json(disabled))
 }
 
 // ------------------------------------------------------- discover and unload
@@ -711,7 +765,7 @@ mod tests {
     async fn only_an_admin_token_gets_in() {
         let env = Env::new(table());
         let app = env.token("app", APP);
-        for (method, path) in [("GET", "/admin/tokens"), ("POST", "/admin/tokens"), ("DELETE", "/admin/tokens/x"), ("PUT", "/admin/tokens/x/policy"), ("GET", "/admin/endpoints"), ("PUT", "/admin/endpoints"), ("GET", "/admin/bundles"), ("PUT", "/admin/bundles"), ("POST", "/admin/models/discover"), ("POST", "/admin/endpoints/unload"), ("POST", "/admin/endpoints/rename"), ("POST", "/admin/benchmarks"), ("GET", "/admin/benchmarks"), ("DELETE", "/admin/benchmarks"), ("GET", "/admin/docs"), ("GET", "/admin/activity"), ("GET", "/admin/gpus")] {
+        for (method, path) in [("GET", "/admin/tokens"), ("POST", "/admin/tokens"), ("DELETE", "/admin/tokens/x"), ("PUT", "/admin/tokens/x/policy"), ("GET", "/admin/endpoints"), ("PUT", "/admin/endpoints"), ("GET", "/admin/bundles"), ("PUT", "/admin/bundles"), ("POST", "/admin/models/discover"), ("POST", "/admin/endpoints/unload"), ("POST", "/admin/endpoints/rename"), ("POST", "/admin/benchmarks"), ("GET", "/admin/benchmarks"), ("DELETE", "/admin/benchmarks"), ("GET", "/admin/docs"), ("GET", "/admin/activity"), ("GET", "/admin/gpus"), ("GET", "/admin/disabled"), ("PUT", "/admin/disabled"), ("PUT", "/admin/tokens/x/disabled")] {
             let answer = env.send(&app, method, path, &[], Some("application/json"), b"{}".to_vec()).await;
             assert_eq!((answer.status, answer.code().as_str()), (StatusCode::FORBIDDEN, "admin_required"), "{method} {path}");
         }
@@ -788,6 +842,50 @@ mod tests {
         assert_eq!(env.get(&secret, "/v1/capabilities").await.status, StatusCode::UNAUTHORIZED);
         assert_eq!(env.delete(&admin, &format!("/admin/tokens/{id}")).await.status, StatusCode::NOT_FOUND, "nothing to revoke twice");
         assert_eq!(put(&env, &admin, &format!("/admin/tokens/{id}/policy"), json!({"policy": {}})).await.status, StatusCode::NOT_FOUND);
+    }
+
+    /// A token is turned off and on again with its secret; the calling token is
+    /// not turned off through itself. A group, a row or a bundle is turned off
+    /// and on; one that is not there is not turned off; a table saved without it
+    /// drops it (disable-switches-2026-11-25.md).
+    #[tokio::test]
+    async fn tokens_groups_rows_and_bundles_are_turned_off_and_on() {
+        let env = Env::new(table());
+        let admin = env.token("admin", ADMIN);
+        let app = env.token("app", r#"{"services": ["llm", "ocr"], "models": ["*"]}"#);
+        let app_id = crate::tokens::authenticate(&env.db, &app).unwrap().unwrap().id;
+        let admin_id = crate::tokens::authenticate(&env.db, &admin).unwrap().unwrap().id;
+
+        let off = put(&env, &admin, &format!("/admin/tokens/{app_id}/disabled"), json!({"disabled": true})).await;
+        assert_eq!(off.status, StatusCode::OK, "{}", off.text());
+        assert!(off.json()["token"]["disabled_at"].is_i64());
+        assert_eq!(env.get(&app, "/v1/capabilities").await.status, StatusCode::UNAUTHORIZED);
+        let listed = env.get(&admin, "/admin/tokens").await.json();
+        assert!(listed["tokens"].as_array().unwrap().iter().any(|token| token["id"] == app_id.as_str() && token["disabled_at"].is_i64()));
+        assert!(put(&env, &admin, &format!("/admin/tokens/{app_id}/disabled"), json!({"disabled": false})).await.json()["token"]["disabled_at"].is_null());
+        assert_eq!(env.get(&app, "/v1/capabilities").await.status, StatusCode::OK, "the same secret works again");
+        let own = put(&env, &admin, &format!("/admin/tokens/{admin_id}/disabled"), json!({"disabled": true})).await;
+        assert_eq!((own.status, own.code().as_str()), (StatusCode::CONFLICT, "own_token"));
+        assert_eq!(put(&env, &admin, "/admin/tokens/nobody/disabled", json!({"disabled": true})).await.status, StatusCode::NOT_FOUND);
+        assert_eq!(put(&env, &admin, &format!("/admin/tokens/{app_id}/disabled"), json!({"off": true})).await.code(), "invalid_json");
+
+        let turned = put(&env, &admin, "/admin/disabled", json!({"kind": "group", "name": "gpu1", "disabled": true})).await;
+        assert_eq!(turned.status, StatusCode::OK, "{}", turned.text());
+        assert_eq!(turned.json(), json!({"groups": ["gpu1"], "rows": [], "bundles": []}));
+        assert_eq!(env.get(&app, "/v1/capabilities").await.json()["rows"].as_array().unwrap().iter().find(|row| row["id"] == "ocr").unwrap()["state"], "down", "the group's OCR row");
+        assert_eq!(env.get(&admin, "/admin/disabled").await.json()["groups"], json!(["gpu1"]));
+
+        let missing = put(&env, &admin, "/admin/disabled", json!({"kind": "row", "name": "nobody", "disabled": true})).await;
+        assert_eq!((missing.status, missing.code().as_str()), (StatusCode::NOT_FOUND, "not_found"));
+        assert_eq!(put(&env, &admin, "/admin/disabled", json!({"kind": "server", "name": "x", "disabled": true})).await.code(), "invalid_json");
+        put(&env, &admin, "/admin/disabled", json!({"kind": "row", "name": "local", "disabled": true})).await;
+        put(&env, &admin, "/admin/disabled", json!({"kind": "group", "name": "gpu1", "disabled": false})).await;
+        assert_eq!(env.get(&admin, "/admin/disabled").await.json(), json!({"groups": [], "rows": ["local"], "bundles": []}));
+
+        // A table saved without the row drops it; the admin's own operations on a row that is off still work.
+        let without: Vec<Value> = table().as_array().unwrap().iter().filter(|row| row["id"] != "local").cloned().collect();
+        assert_eq!(put(&env, &admin, "/admin/endpoints", json!({"rows": without})).await.status, StatusCode::OK);
+        assert_eq!(env.get(&admin, "/admin/disabled").await.json()["rows"], json!([]));
     }
 
     #[tokio::test]

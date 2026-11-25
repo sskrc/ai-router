@@ -345,8 +345,10 @@ fn pick(state: &AppState, token_id: &str, end_user: Option<&str>, target: &Targe
     Ok(Picked { row, _used: used, keeps_thinking })
 }
 
-pub(crate) async fn load_tables(state: &AppState) -> Result<(Vec<ai_router_core::config::AiEndpoint>, Vec<ai_router_core::llm_bundles::ModelBundle>), ApiError> {
-    state.db.run(|db| Ok((crate::endpoints::load(db)?, crate::bundles::load(db)?))).await.map_err(|error| {
+/// The endpoint table, the bundles and what of them the admin has turned off
+/// (`disabled`), read together for a request.
+pub(crate) async fn load_tables(state: &AppState) -> Result<(Vec<ai_router_core::config::AiEndpoint>, Vec<ai_router_core::llm_bundles::ModelBundle>, crate::disabled::Disabled), ApiError> {
+    state.db.run(|db| Ok((crate::endpoints::load(db)?, crate::bundles::load(db)?, crate::disabled::load(db)?))).await.map_err(|error| {
         tracing::error!(%error, "the endpoint table could not be read");
         ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
     })
@@ -409,13 +411,17 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
     let serving = state.serving.clone();
     let permit = serving.limits.admit(&token.id, policy, class).map_err(refused)?;
 
-    let (rows, bundles) = load_tables(&state).await?;
-    let mut target = models::resolve(policy, &rows, &bundles, &request.model).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?;
+    let (rows, bundles, disabled) = load_tables(&state).await?;
+    let mut target = models::resolve(policy, &rows, &bundles, &disabled, &request.model)?;
     // A request under a window goes to the window's row, a bundle's included.
     let mut under_window: Option<WindowPermit> = None;
     if let Some(id) = &window {
         let window_row = serving.windows.row_of(&token.id, id).ok_or_else(|| window_refused(Refusal::Unknown))?;
-        let row = target.rows().into_iter().find(|row| row.id == window_row).cloned().ok_or_else(|| window_refused(Refusal::WrongRow))?;
+        let row = target.rows().into_iter().find(|row| row.id == window_row).cloned().ok_or_else(|| {
+            // The window's row of a bundle that the admin has since turned off.
+            let off = rows.iter().any(|row| row.id.as_deref() == Some(window_row.as_str()) && disabled.row_off(row));
+            if off { models::disabled_error() } else { window_refused(Refusal::WrongRow) }
+        })?;
         under_window = Some(serving.windows.enter(&token.id, id, &[&row.id]).map_err(window_refused)?);
         target = Target::Row(row);
     }
@@ -824,8 +830,8 @@ struct Events {
 /// `GET /v1/models`: what the token can name. OpenAI's list and Anthropic's
 /// together.
 pub async fn list_models(State(state): State<AppState>, Extension(principal): Extension<Principal>) -> Result<Json<Value>, ApiError> {
-    let (rows, bundles) = load_tables(&state).await?;
-    let listed = models::listing(&principal.0.policy, &rows, &bundles, &state.liveness.snapshot(), &crate::row_facts::Heard::of(&state), state.serving.search.is_some());
+    let (rows, bundles, disabled) = load_tables(&state).await?;
+    let listed = models::listing(&principal.0.policy, &rows, &bundles, &disabled, &state.liveness.snapshot(), &crate::row_facts::Heard::of(&state), state.serving.search.is_some());
     let first = listed.first().map(|entry| entry.id.clone());
     let last = listed.last().map(|entry| entry.id.clone());
     Ok(Json(json!({"object": "list", "data": listed, "has_more": false, "first_id": first, "last_id": last})))
@@ -833,8 +839,8 @@ pub async fn list_models(State(state): State<AppState>, Extension(principal): Ex
 
 /// `GET /v1/models/{id}`.
 pub async fn model(State(state): State<AppState>, Extension(principal): Extension<Principal>, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
-    let (rows, bundles) = load_tables(&state).await?;
-    models::listing(&principal.0.policy, &rows, &bundles, &state.liveness.snapshot(), &crate::row_facts::Heard::of(&state), state.serving.search.is_some())
+    let (rows, bundles, disabled) = load_tables(&state).await?;
+    models::listing(&principal.0.policy, &rows, &bundles, &disabled, &state.liveness.snapshot(), &crate::row_facts::Heard::of(&state), state.serving.search.is_some())
         .into_iter()
         .find(|entry| entry.id == id)
         .map(|entry| Json(json!(entry)))

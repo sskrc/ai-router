@@ -22,6 +22,7 @@ use crate::chat_request::invalid;
 use crate::completion::{refused, requested_class};
 use crate::embeddings::queue_key;
 use crate::engine_info::Need;
+use crate::disabled::Disabled;
 use crate::liveness::Reach;
 use crate::limits::Permit;
 use crate::policy::ServiceKind;
@@ -95,17 +96,39 @@ impl Engaged {
     }
 }
 
+/// The endpoint table and what of it the admin has turned off, read together for a call.
+pub(crate) async fn load_rows(state: &AppState) -> Result<(Vec<AiEndpoint>, Disabled), ApiError> {
+    state.db.run(|db| Ok((crate::endpoints::load(db)?, crate::disabled::load(db)?))).await.map_err(|error| {
+        tracing::error!(%error, "the endpoint table could not be read");
+        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
+    })
+}
+
 /// The row a call names among `rows`, of the kind the token may use. By its id,
 /// else by the model name of a row; none named means the first that is not down
-/// (those that answered, then those not yet seen).
-pub fn pick_row<'a>(state: &AppState, token: &TokenRecord, rows: &'a [AiEndpoint], wanted: &Wanted<'_>) -> Result<&'a AiEndpoint, ApiError> {
+/// (those that answered, then those not yet seen). A row the admin has turned
+/// off (`disabled`: it, or its group) is not one to choose: another that does
+/// the same is taken, and when only rows that are off would do, the call is
+/// `503 model_disabled` (disable-switches-2026-11-25.md).
+pub fn pick_row<'a>(state: &AppState, token: &TokenRecord, rows: &'a [AiEndpoint], disabled: &Disabled, wanted: &Wanted<'_>) -> Result<&'a AiEndpoint, ApiError> {
     let usable: Vec<&AiEndpoint> = rows
         .iter()
         .filter(|row| ServiceKind::of_service(&row.service) == Some(wanted.kind))
         .filter(|row| wanted.family.is_none_or(|family| family_of(&row.service) == Some(family)))
         .filter(|row| token.policy.allows_row(row))
         .collect();
-    let not_found = || ApiError::new(StatusCode::NOT_FOUND, "model_not_found");
+    let on: Vec<&AiEndpoint> = usable.iter().copied().filter(|row| !disabled.row_off(row)).collect();
+    if let Some(row) = pick_among(state, on, wanted) {
+        return Ok(row);
+    }
+    match pick_among(state, usable, wanted) {
+        Some(_) => Err(crate::models::disabled_error()),
+        None => Err(ApiError::new(StatusCode::NOT_FOUND, "model_not_found")),
+    }
+}
+
+/// [`pick_row`] among `usable`, the rows the call may be given.
+fn pick_among<'a>(state: &AppState, usable: Vec<&'a AiEndpoint>, wanted: &Wanted<'_>) -> Option<&'a AiEndpoint> {
     let rank = |row: &&AiEndpoint| {
         let reach = match state.liveness.reach_of(&row.service, &row.url) {
             Reach::Up => 0,
@@ -118,7 +141,7 @@ pub fn pick_row<'a>(state: &AppState, token: &TokenRecord, rows: &'a [AiEndpoint
     if let Some(name) = wanted.model.map(str::trim).filter(|name| !name.is_empty()) {
         let by_id = usable.iter().copied().find(|row| row.id.as_deref() == Some(name));
         let by_model = || usable.iter().copied().filter(|row| row.model.as_deref() == Some(name)).min_by_key(rank);
-        return by_id.or_else(by_model).ok_or_else(not_found);
+        return by_id.or_else(by_model);
     }
     // The rows that can do what is needed; if none says so, all of them.
     let usable = match wanted.need {
@@ -134,7 +157,7 @@ pub fn pick_row<'a>(state: &AppState, token: &TokenRecord, rows: &'a [AiEndpoint
         }
         None => usable,
     };
-    usable.iter().copied().min_by_key(rank).ok_or_else(not_found)
+    usable.iter().copied().min_by_key(rank)
 }
 
 /// The class a call asks for: its body's `priority`, else `X-AI-Priority`.
@@ -186,11 +209,12 @@ impl Call {
             return Err(invalid("batch_not_supported"));
         }
         let permit = state.serving.limits.admit(&token.id, policy, class).map_err(refused)?;
-        let rows = state.db.run(crate::endpoints::load).await.map_err(|error| {
-            tracing::error!(%error, "the endpoint table could not be read");
-            ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
-        })?;
+        let (rows, disabled) = load_rows(state).await?;
         let row = crate::upscale::row(&ai_router_core::arbiter::local_group(&rows));
+        // The program runs on this machine's GPU group: off with it.
+        if disabled.group_off(&row.group) {
+            return Err(crate::models::disabled_error());
+        }
         let row_id = row.id.clone().unwrap_or_default();
         Ok(Call { token: token.clone(), owner: crate::files::owner_of(token), class, row, row_id, window: None, _permit: permit, waited_ms: NOT_WAITED.into() })
     }
@@ -213,11 +237,8 @@ impl Call {
         }
         let serving = state.serving.clone();
         let permit = serving.limits.admit(&token.id, policy, class).map_err(refused)?;
-        let rows = state.db.run(crate::endpoints::load).await.map_err(|error| {
-            tracing::error!(%error, "the endpoint table could not be read");
-            ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
-        })?;
-        let row = pick_row(state, token, &rows, &wanted)?.clone();
+        let (rows, disabled) = load_rows(state).await?;
+        let row = pick_row(state, token, &rows, &disabled, &wanted)?.clone();
         let row_id = row.id.clone().unwrap_or_default();
         let held_window = match &window {
             Some(id) => {

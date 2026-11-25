@@ -60,7 +60,8 @@ pub fn parse(spec: &str) -> Result<Vec<AiEndpoint>> {
 }
 
 /// Replace the table with `rows` (already read by [`parse`]), in one
-/// transaction: the server sees the old table or the new one.
+/// transaction: the server sees the old table or the new one. A row or group
+/// it no longer has is no longer off (`disabled`).
 pub fn replace(db: &Db, rows: &[AiEndpoint]) -> Result<Imported> {
     db.with(|conn| {
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -74,6 +75,7 @@ pub fn replace(db: &Db, rows: &[AiEndpoint]) -> Result<Imported> {
             )?;
             *per_service.entry(row.service.clone()).or_default() += 1;
         }
+        crate::disabled::keep_rows_of(&tx, rows)?;
         tx.commit()?;
         Ok(Imported { rows: rows.len(), per_service })
     })
@@ -122,7 +124,7 @@ pub enum RenameRefusal {
 /// Give the row `from` the id `to`, and everything that names it by id with
 /// it, in one transaction: the row (its column and its body), the bundles'
 /// `members`, the tokens' `models` (revoked ones too, so a policy shown later
-/// still names the row) and the row's benchmark result. What only memory holds
+/// still names the row), whether it is off (`disabled`) and the row's benchmark result. What only memory holds
 /// of the row (liveness, what its server said, the slots) is keyed again by
 /// the next round. The table after it, or why it was not made.
 pub fn rename(db: &Db, from: &str, to: &str) -> Result<std::result::Result<Vec<AiEndpoint>, RenameRefusal>> {
@@ -151,6 +153,7 @@ pub fn rename(db: &Db, from: &str, to: &str) -> Result<std::result::Result<Vec<A
         tx.execute("UPDATE endpoints SET id = ?1, body = ?2 WHERE id = ?3", rusqlite::params![to, serde_json::to_string(&row).expect("a row is JSON"), from])?;
         rename_in_json_lists(&tx, "SELECT id, members FROM bundles", "UPDATE bundles SET members = ?1 WHERE id = ?2", None, from, to)?;
         rename_in_json_lists(&tx, "SELECT id, policy FROM tokens", "UPDATE tokens SET policy = ?1 WHERE id = ?2", Some("models"), from, to)?;
+        crate::disabled::rename_row(&tx, from, to)?;
         // A result kept under the new name is of a row that is gone (or of this one, from before an undo).
         tx.execute("DELETE FROM benchmarks WHERE row_id = ?1", [to])?;
         let result: Option<String> = rusqlite::OptionalExtension::optional(tx.query_row("SELECT result FROM benchmarks WHERE row_id = ?1", [from], |row| row.get(0)))?;

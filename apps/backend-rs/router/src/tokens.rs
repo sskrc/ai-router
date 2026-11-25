@@ -41,6 +41,9 @@ pub struct TokenRecord {
     pub policy: Policy,
     pub created_at: i64,
     pub revoked_at: Option<i64>,
+    /// Set while the admin has the token off for a time ([`set_disabled`]): it
+    /// is refused as a revoked one is, and stays live (its name, its policy).
+    pub disabled_at: Option<i64>,
 }
 
 /// A new token's secret, shown once. Its `Debug` says nothing, so it does not
@@ -82,12 +85,12 @@ fn record_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<(TokenRecord, String)>
     let policy = serde_json::from_str::<Policy>(&policy)
         .map_err(|error| rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(error)))?;
     Ok((
-        TokenRecord { id: row.get(0)?, name: row.get(1)?, policy, created_at: row.get(4)?, revoked_at: row.get(5)? },
+        TokenRecord { id: row.get(0)?, name: row.get(1)?, policy, created_at: row.get(4)?, revoked_at: row.get(5)?, disabled_at: row.get(6)? },
         row.get(2)?,
     ))
 }
 
-const COLUMNS: &str = "id, name, hash, policy, created_at, revoked_at";
+const COLUMNS: &str = "id, name, hash, policy, created_at, revoked_at, disabled_at";
 
 /// Make a token for `name` with `policy`; the secret is returned once, and
 /// only its hash is kept.
@@ -98,7 +101,7 @@ pub fn create(db: &Db, name: &str, policy: Policy) -> Result<(TokenRecord, Secre
     }
     policy.validate()?;
     let secret = generate();
-    let mut record = TokenRecord { id: new_id(), name: name.to_string(), policy, created_at: now_ms(), revoked_at: None };
+    let mut record = TokenRecord { id: new_id(), name: name.to_string(), policy, created_at: now_ms(), revoked_at: None, disabled_at: None };
     let policy_json = serde_json::to_string(&record.policy).expect("a policy is JSON");
     db.with(|conn| {
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -191,10 +194,40 @@ fn set_policy_where(db: &Db, condition: &str, id: &str, policy: Policy) -> Resul
     })
 }
 
+/// Turn the live token whose id is `id` off for a time (`off`), or on again
+/// (the admin API's way: by id alone, as `revoke_id`). It keeps its secret, its
+/// name and its policy; while it is off it is refused as a revoked one is.
+pub fn set_disabled(db: &Db, id: &str, off: bool) -> Result<TokenRecord> {
+    set_disabled_where(db, "id = ?1", id, off)
+}
+
+/// [`set_disabled`] for the live token whose id or name is `which` (the CLI's way).
+pub fn set_disabled_of(db: &Db, which: &str, off: bool) -> Result<TokenRecord> {
+    set_disabled_where(db, "(id = ?1 OR name = ?1)", which, off)
+}
+
+fn set_disabled_where(db: &Db, condition: &str, which: &str, off: bool) -> Result<TokenRecord> {
+    db.with(|conn| {
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let found = tx
+            .query_row(&format!("SELECT {COLUMNS} FROM tokens WHERE revoked_at IS NULL AND {condition}"), [which], record_of)
+            .optional()?;
+        let Some((mut record, _)) = found else {
+            return Err(Error::NotFound(format!("a live token {which:?}")));
+        };
+        // Turned off twice, it keeps the time it was first turned off.
+        let at = if off { Some(record.disabled_at.unwrap_or_else(now_ms)) } else { None };
+        tx.execute("UPDATE tokens SET disabled_at = ?1 WHERE id = ?2", params![at, record.id])?;
+        tx.commit()?;
+        record.disabled_at = at;
+        Ok(record)
+    })
+}
+
 /// The live token `presented` is, if it is one. The presented token is hashed
 /// and compared with every stored hash, none skipped on the way, so how long
 /// the answer takes does not say how much of a guess was right. A revoked
-/// token is compared like the rest and then refused.
+/// token, and one turned off, is compared like the rest and then refused.
 pub fn authenticate(db: &Db, presented: &str) -> Result<Option<TokenRecord>> {
     if presented.len() > MAX_TOKEN_CHARS {
         return Ok(None);
@@ -206,7 +239,7 @@ pub fn authenticate(db: &Db, presented: &str) -> Result<Option<TokenRecord>> {
             found = Some(record);
         }
     }
-    Ok(found.filter(|record| record.revoked_at.is_none()))
+    Ok(found.filter(|record| record.revoked_at.is_none() && record.disabled_at.is_none()))
 }
 
 #[cfg(test)]
@@ -301,6 +334,32 @@ mod tests {
         let revoked = revoke_id(&db, &first.id).unwrap();
         assert_eq!(revoked.name, "first");
         assert!(matches!(revoke_id(&db, "second"), Err(Error::NotFound(_))), "only an id names a token here");
+    }
+
+    /// A token turned off is refused until it is turned on again, with the
+    /// same secret; it keeps its name and its policy meanwhile, and can be revoked.
+    #[test]
+    fn a_token_turned_off_is_refused_and_turned_on_again_is_not() {
+        let db = Db::open_in_memory();
+        let (record, secret) = create(&db, "chat", policy()).unwrap();
+        let (_, other) = create(&db, "other", policy()).unwrap();
+        let off = set_disabled_of(&db, "chat", true).unwrap();
+        let at = off.disabled_at.expect("it says since when");
+        assert!(authenticate(&db, secret.expose()).unwrap().is_none(), "an off token is refused");
+        assert!(authenticate(&db, other.expose()).unwrap().is_some(), "and the others are not touched");
+        assert_eq!(set_disabled(&db, &record.id, true).unwrap().disabled_at, Some(at), "twice keeps the first time");
+        assert!(create(&db, "chat", policy()).is_err(), "it keeps its name");
+        let mut wider = policy();
+        wider.external_providers = true;
+        assert!(set_policy(&db, &record.id, wider).unwrap().disabled_at.is_some(), "its policy can be changed while it is off");
+        let on = set_disabled(&db, &record.id, false).unwrap();
+        assert_eq!(on.disabled_at, None);
+        assert_eq!(authenticate(&db, secret.expose()).unwrap().unwrap().id, record.id, "the same secret works again");
+        assert!(list(&db).unwrap().iter().all(|token| token.disabled_at.is_none()));
+        set_disabled(&db, &record.id, true).unwrap();
+        assert!(revoke_id(&db, &record.id).unwrap().revoked_at.is_some(), "an off token can be revoked");
+        assert!(matches!(set_disabled(&db, &record.id, false), Err(Error::NotFound(_))), "a revoked token is not turned on");
+        assert!(matches!(set_disabled(&db, "nobody", true), Err(Error::NotFound(_))));
     }
 
     #[test]

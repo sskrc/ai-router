@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Boxes, ChevronRight, Cpu, Layers } from 'lucide-react'
 import { KindMark } from '../../kinds/KindMark'
+import type { DisabledAnswer } from '../../api/types'
 import type { ModelState, Selection, TreeBundle, TreeGroup } from './modelTree'
 import styles from './ModelTree.module.css'
 
@@ -19,6 +20,12 @@ const Toggle: React.FC<{ open: boolean; name: string; onClick: () => void }> = (
   )
 }
 
+/** The mark of what is turned off for a time (disable-switches-2026-11-25.md). */
+const Off: React.FC<{ on: boolean }> = ({ on }) => {
+  const { t } = useTranslation()
+  return on ? <span className={styles.off}>{t('admin.off.badge')}</span> : null
+}
+
 /**
  * The tree of the models screen (admin-tree-2026-11-22.md): GPU group > server (kind · host) > model, and the
  * bundles at the end: bundle > the models it sends to (admin-tree-bundles-2026-11-22.md). A bundle's model is
@@ -28,9 +35,11 @@ const ModelTree: React.FC<{
   tree: readonly TreeGroup[]
   /** `undefined` while the bundles are not read yet. */
   bundles: readonly TreeBundle[] | undefined
+  /** What is turned off for a time; `undefined` where the router has no switch. */
+  off?: DisabledAnswer
   selection: Selection | undefined
   onSelect: (selection: Selection) => void
-}> = ({ tree, bundles, selection, onSelect }) => {
+}> = ({ tree, bundles, off, selection, onSelect }) => {
   const { t } = useTranslation()
   const [folded, setFolded] = useState<Set<string>>(() => new Set())
   const fold = (node: string) => setFolded((previous) => {
@@ -41,6 +50,7 @@ const ModelTree: React.FC<{
   })
   const stateLabel = (state: ModelState) => t(`admin.models.state.${state}`)
   const is = (other: Selection) => JSON.stringify(other) === JSON.stringify(selection)
+  const rowOff = (id: string | undefined) => id !== undefined && id !== '' && (off?.rows.includes(id) ?? false)
 
   return (
     <nav className={styles.tree} aria-label={t('admin.tree.label')}>
@@ -56,6 +66,7 @@ const ModelTree: React.FC<{
                 <button type="button" className={styles.pick} aria-current={is(groupSelection) ? 'true' : undefined} onClick={() => onSelect(groupSelection)}>
                   <Cpu size={15} className={styles.groupIcon} aria-hidden="true" />
                   <span className={`ui-text-ellipsis ${styles.groupName}`}>{group.name || '-'}</span>
+                  <Off on={off?.groups.includes(group.name) ?? false} />
                   <span className={styles.count}>{group.servers.length}</span>
                 </button>
               </div>
@@ -75,6 +86,7 @@ const ModelTree: React.FC<{
                               <span className="ui-text-ellipsis">{kindLabel}</span>
                               <span className={`ui-text-ellipsis ${styles.host}`}>{server.host || '-'}</span>
                             </span>
+                            {!server.server.llm && <Off on={rowOff(server.server.key)} />}
                             <Dot state={server.state} label={stateLabel(server.state)} />
                           </button>
                         </div>
@@ -90,6 +102,7 @@ const ModelTree: React.FC<{
                                     <button type="button" className={styles.pick} disabled={!model.id} aria-current={is(modelSelection) ? 'true' : undefined} onClick={() => onSelect(modelSelection)}>
                                       <Dot state={model.state} label={stateLabel(model.state)} />
                                       <span className="ui-text-ellipsis">{model.name}</span>
+                                      <Off on={rowOff(model.id)} />
                                     </button>
                                   </div>
                                 </li>
@@ -130,6 +143,7 @@ const ModelTree: React.FC<{
                         <button type="button" className={styles.pick} aria-current={is(bundleSelection) ? 'true' : undefined} onClick={() => onSelect(bundleSelection)}>
                           <Boxes size={15} className={styles.groupIcon} aria-hidden="true" />
                           <span className={`ui-text-ellipsis ${styles.bundleName}`}>{bundle.name}</span>
+                          <Off on={off?.bundles.includes(bundle.id) ?? false} />
                           <span className={styles.count}>{bundle.members.length}</span>
                         </button>
                       </div>
@@ -148,6 +162,7 @@ const ModelTree: React.FC<{
                                       <span className="ui-text-ellipsis">{label}</span>
                                       {member.host && <span className={`ui-text-ellipsis ${styles.host}`}>{member.host}</span>}
                                     </span>
+                                    <Off on={rowOff(member.id)} />
                                   </button>
                                 </div>
                               </li>

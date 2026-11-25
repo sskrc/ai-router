@@ -9,6 +9,8 @@ import RowBlock from '../../endpoints/editor/RowBlock'
 import { draftsOf, listOf, problemOf } from '../../bundles/bundleDraft'
 import type { BundleDraft } from '../../bundles/bundleDraft'
 import BundleFields from '../BundleFields'
+import { OffBadge, OffButton } from './OffSwitch'
+import type { OffProps } from './OffSwitch'
 import styles from './Pane.module.css'
 
 /**
@@ -24,7 +26,9 @@ const BundlePane: React.FC<{
   /** The bundle was saved under `id` (its name may be new). */
   onSaved: (id: string) => void
   onRemoved: () => void
-}> = ({ bundle, bundles, rows, save, onSaved, onRemoved }) => {
+  /** Turning the bundle off for a time; `undefined` where the router has no switch. */
+  off?: OffProps
+}> = ({ bundle, bundles, rows, save, onSaved, onRemoved, off }) => {
   const { t } = useTranslation()
   const drafts = draftsOf(bundles)
   const start = drafts.find((one) => one.key === bundle.id) as BundleDraft
@@ -53,15 +57,19 @@ const BundlePane: React.FC<{
           <div className={styles.facts}>
             <span className={styles.mono}>{bundle.id}</span>
             <span>{t('admin.tree.bundle.summary', { count: bundle.members.length })}</span>
+            <OffBadge off={off} />
           </div>
         </div>
         <div className={styles.actions}>
+          <OffButton off={off} disabled={busy} />
           <button type="button" className="ui-outline-action" disabled={busy}
             onClick={() => void run(listOf(others), t('admin.bundles.removed', { name: bundle.id }), onRemoved)}>
             <Trash2 size={14} aria-hidden="true" /> {t('admin.tree.bundle.remove')}
           </button>
         </div>
       </div>
+
+      {off && <p className={styles.note}>{t('admin.off.bundleNote')}</p>}
 
       <RowBlock title={t('admin.tree.bundle.settings')}>
         <BundleFields bare draft={draft} others={others} rows={rows} disabled={busy} onChange={(next) => { setError(undefined); setDraft(next) }} />
