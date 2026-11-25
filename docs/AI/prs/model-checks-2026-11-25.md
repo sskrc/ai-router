@@ -65,3 +65,30 @@
 
 - **実物で見つけて直した誤り:** llama.cpp は画像を読めないモデル (mmproj が無い) への画像を **HTTP 500** で断る。4xx だけを「断られた」と見ていたので、`jevk5-4b` の画像は `check_failed` になった。500 でも、本文が画像を受け付けないと言う (`mmproj`・`image … not supported` など) ものは「読めない」とした (`refuses_images`)。模擬の llama-server も実物と同じ 500 と文で断るようにし、ルーターだけをビルドし直して再起動したあと、`jevk5-4b` の画像が「読めない」と保存されることを確かめた。再起動のあとも、前に試した結果は `status[].checked` に残っていた。
 - 試した結果は dev の `model_checks` に残してある (この 2 つの行は、行の欄が空のところを、試した結果で読む)。Strata・Anthropic の行は試していない。
+
+## dev の全モデルを試した (2026-11-25)
+
+利用者の指示 (「すべてのバックエンド、全てのモデルに対してテストを行って、適切な値を設定して」) で、dev の表の LLM の行 14 本すべてに、Thinking・画像入力・コンテキスト長を試した (一時の管理トークンで 1 本ずつ。トークンは取り消した)。LLM でない行 13 本 (Whisper・OCR・顔・CLIP・TTS・分離・埋め込み・生成系・対話) には、これらの欄が無い。
+
+| 行 | サーバー | Thinking (送り方) | 画像入力 | コンテキスト長 |
+| --- | --- | --- | --- | --- |
+| `qwen3.8-flash-next` | Strata `:8080` | 切り替え可 (`disabled`) | 読める | **試して分からず → 行に 32,768 を書いた** (下) |
+| `gemma4-12b` | llama.cpp `:8100` | 切り替え可 (`reasoning_effort`) | 読める | 32,768 |
+| `gemma4-e4b` | llama.cpp `:8100` | 切り替え可 (`reasoning_effort`) | 読める | 32,768 |
+| `qwen3.8-27b` | llama.cpp P40 `:8080` | 切り替え可 (`reasoning_effort`) | 読める | 16,384 |
+| `gemma-4-e4b-p40` | llama.cpp P40 `:8080` | 切り替え可 (`reasoning_effort`) | 読める | 65,536 |
+| `jevk5-4b` | llama.cpp P40 `:8080` | 切り替え可 (`reasoning_effort`) | **読めない** (mmproj 無し) | 262,144 |
+| `gemma-4-26b-p40` | llama.cpp P40 `:8080` | 切り替え可 (`reasoning_effort`) | 読める | 65,536 |
+| `gemma-4-12b-p40` | llama.cpp P40 `:8080` | 切り替え可 (`reasoning_effort`) | 読める | 131,072 |
+| `lfm3-vl-2b-p40` | llama.cpp P40 `:8080` | 切り替え可 (`reasoning_effort`) | 読める | 128,000 |
+| `gemma-4-e4b` | llama.cpp `:8081` | 切り替え可 (`reasoning_effort`) | 読める | 16,384 |
+| `lfm3-vl-2b` | llama.cpp `:8081` | 切り替え可 (`reasoning_effort`) | 読める | 32,768 |
+| `bonsai-2-27b` | llama.cpp `:8110` | 切り替え可 (`reasoning_effort`) | 読める | 65,536 |
+| `bonsai-2.5-27b` | llama.cpp `:8110` | 切り替え可 (`reasoning_effort`) | 読める | 163,840 |
+| `qwen3.8-flash-next-sync-xs` | Strata `:8088` | 切り替え可 (`disabled`) | 読める | 262,144 |
+
+- llama.cpp の行は、4 つの送り方のどれでもオンで考え、オフで考えなかった。Strata の 2 行は `disabled`・`budget_tokens` のどちらでも切り替わった。考えが本文に `<think>` で混じる行は無かった。
+- 1 回の試しは数秒〜2 分 (大きいモデルの読み込みを含む)。
+- `gemma4-12b` は 1 回目に `HTTP 500 model name=gemma4-12b failed to load` で失敗した。続けて試すと読み込めたので、そのとき GPU が空いていなかったと見ている (同じサーバーのほかのモデルを試した直後)。
+- **行に書いてある値で、試した結果と食い違うものは無かった** (`images: true` の 8 行は全部読めた、Strata の `thinking: toggle` と `sync-xs` の `thinking_wire: budget_tokens` は効いた)。なので行の欄は消していない。空の欄は、これから試した結果で読まれる (`qwen3.8-27b`・`bonsai` 2 行・`lfm3-vl-2b-p40`・`qwen3.8-flash-next` の画像入力、全行の窓、OpenAI 互換の行の Thinking と送り方)。
+- **`qwen3.8-flash-next` の窓:** 行のモデル名 `qwen3.8-flash-next-gsq-rco-iq3_xxs` が、Strata `:8080` の一覧の名前 `qwen3.8-flash-next-iq3_xxs` (`meta.n_ctx: 32768`、一覧にはこの 1 つだけ) と違う。呼び出しは通る (Strata が名前を問わず自分のモデルで答える) が、一覧の窓を名前で引けないので、試しても窓が分からない (`check_unsaid`)。一覧の 32,768 を、行の `context_length` に書いた (`PUT /admin/endpoints`、前に `router.db` を `/root/router.db.before-flash-next-context-2026-11-25` に写した。鍵のある行 21・行 27・束はそのまま)。モデル名を一覧の名前に直すかは、利用者に聞く。
