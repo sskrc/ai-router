@@ -171,6 +171,14 @@ fn names(answer: &str, words: &[&str]) -> bool {
     words.iter().any(|word| if word.is_ascii() { latin.contains(word) } else { lower.contains(word) })
 }
 
+/// Whether a failed call is the server refusing the image: any 4xx, or an error of another status that says so
+/// (llama.cpp answers a model with no projector with HTTP 500 "image input is not supported ... mmproj", seen on
+/// the dev routers, model-checks-2026-11-25.md).
+fn refuses_images(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    lower.contains("http 4") || lower.contains("mmproj") || ["image", "vision", "multimodal"].iter().any(|word| lower.contains(word)) && ["not supported", "unsupported", "does not support"].iter().any(|said| lower.contains(said))
+}
+
 /// One image, asked its color, thinking the least the model can: the answer, or why the server refused the image.
 async fn color_of(state: &AppState, row: &LlmRow, png: &str) -> Result<Result<String, String>, ApiError> {
     let client = LlmClient::new(row, &state.serving.http).with_thinking(ThinkingAsk::Least).with_options(CallOptions { max_tokens: Some(CALL_TOKENS), ..CallOptions::default() });
@@ -184,7 +192,7 @@ async fn color_of(state: &AppState, row: &LlmRow, png: &str) -> Result<Result<St
             Ok(Ok(answer))
         }
         // The server refused the image (a model with no projector, a family that takes none): it does not read one.
-        Err(error) if error.to_ascii_lowercase().contains("http 4") => Ok(Err(said(&error, row))),
+        Err(error) if refuses_images(&error) => Ok(Err(said(&error, row))),
         Err(error) => Err(failed("check_failed", said(&error, row))),
     }
 }
@@ -264,7 +272,8 @@ mod tests {
                         let image_url = body["messages"].as_array().unwrap().iter().find_map(|message| message["content"].as_array().and_then(|parts| parts.iter().find(|part| part["type"] == "image_url")).map(|part| part["image_url"]["url"].as_str().unwrap_or("").to_string()));
                         let image = image_url.is_some();
                         if image && !sees {
-                            return (StatusCode::BAD_REQUEST, [("content-type", "application/json")], json!({"error": {"message": "image input is not supported - hint: you may need to provide the mmproj"}}).to_string()).into_response();
+                            // As llama.cpp answers it: a 500, not a 4xx.
+                            return (StatusCode::INTERNAL_SERVER_ERROR, [("content-type", "application/json")], json!({"error": {"code": 500, "message": "image input is not supported - hint: if this is unexpected, you may need to provide the mmproj", "type": "server_error"}}).to_string()).into_response();
                         }
                         let answer = match image_url.as_deref() {
                             Some(url) if url.ends_with(RED_PNG) => "Red.",
@@ -359,6 +368,9 @@ mod tests {
         assert!(names("Red.", &RED) && names("赤です", &RED) && names("红色", &RED) && names("あか", &RED));
         assert!(!names("No image was shared.", &RED), "a word of its own");
         assert!(!names("Blue", &RED) && names("It is blue", &BLUE));
+        assert!(refuses_images("openai-compatible chat failed for m: HTTP 500 Internal Server Error: image input is not supported - hint: if this is unexpected, you may need to provide the mmproj"));
+        assert!(refuses_images("HTTP 400 Bad Request: no"));
+        assert!(!refuses_images("HTTP 500 Internal Server Error: out of memory"), "another failure is a failure");
     }
 
     /// The way found is the way the calls take: a server that does not heed `reasoning_effort` (the family's first

@@ -48,3 +48,20 @@
 - `e2e/layout.mjs`: 試した結果のある 2 つのモデル (Ollama・Anthropic) を模擬に足し、そのペインをデスクトップ幅と 390px 幅で開いて、横にあふれないことを見た。
 - 実物の llama.cpp ルーター・Strata・Anthropic では、まだ試していない。
 - 押すたびにモデルを読み込み、試すために読み込んだものは下ろす (3 つ押せば 3 回読み込む)。公開の API の行は押すたびに課金される。Ollama の行には画像の欄が無いので、画像のボタンも無い。保存した結果を消す道は無い (行の欄に書けば、そちらが勝つ)。
+
+## dev (`ai-router-dev`) への配備 (2026-11-25)
+
+利用者の指示 (「じゃあ新しくして」) で配備した。対象は main の `15298e3` と、下の修正。
+
+- 配備の前は、動いていた `ai_router` と管理画面が 15:26 のビルド (`8e2761a`、disable-switches-2026-11-25.md の配備) のままで、今日のそのあとの 4 つのコミットは入っていなかった (`/opt/ai-router` はホストのリポジトリのマウントなので、ソースだけが新しかった)。
+- コンテナの中で、`setup/container/60-builds.sh` の dev の手順と同じに (ビルド用の利用者 `ai-dev-build`) `ai_router`・`ai_router_image` と管理画面をビルドし直した。`./ai-router-setup.sh --dev` は使っていない (readable-row-ids-2026-11-24.md の配備と同じ理由)。
+- `router.db` を SQLite のバックアップ API でコンテナの `/root/router.db.before-model-checks-2026-11-25` に写した。`ai-router` を止めて `docs/ai-router.md` の 1 文 (`CREATE TABLE model_checks …`) を流し、管理画面を差し替えて起動した。トークン 15・行 27・束 3 はそのまま。**作り直していない。** 起動のログにスキーマの食い違いは無く、`/healthz` は `{"status":"ok","version":"0.7.1"}`。
+- 一時の管理トークン (`check-models-20261125`・`check-models-20261125b`) で実物の llama.cpp ルーターのモデルを試し、すぐ取り消した:
+
+| 行 | Thinking | 画像入力 | コンテキスト長 |
+| --- | --- | --- | --- |
+| `lfm3-vl-2b` (`100.123.138.72:8081`、ルーターモード) | 切り替え可 (送り方 `reasoning_effort`。4 つの送り方どれもオンで考えオフで考えない。7 秒) | 読めた (答え `Red / Blue`。3 秒) | 32,768 |
+| `jevk5-4b` (`100.123.138.72:8080`、ルーターモード) | 切り替え可 (送り方 `reasoning_effort`。10 秒) | 読めない (`image input is not supported … mmproj`) | 262,144 |
+
+- **実物で見つけて直した誤り:** llama.cpp は画像を読めないモデル (mmproj が無い) への画像を **HTTP 500** で断る。4xx だけを「断られた」と見ていたので、`jevk5-4b` の画像は `check_failed` になった。500 でも、本文が画像を受け付けないと言う (`mmproj`・`image … not supported` など) ものは「読めない」とした (`refuses_images`)。模擬の llama-server も実物と同じ 500 と文で断るようにし、ルーターだけをビルドし直して再起動したあと、`jevk5-4b` の画像が「読めない」と保存されることを確かめた。再起動のあとも、前に試した結果は `status[].checked` に残っていた。
+- 試した結果は dev の `model_checks` に残してある (この 2 つの行は、行の欄が空のところを、試した結果で読む)。Strata・Anthropic の行は試していない。
