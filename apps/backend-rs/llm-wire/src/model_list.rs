@@ -13,8 +13,66 @@
 //!   `capabilities.image_input.supported`.
 //! - `status.args`: a router's launch arguments for the model, which size its
 //!   window when nothing else says it ([`ListedFacts::window_from_args`]).
+//! - `reasoning_efforts` and `reasoning_effort_aliases`: the `reasoning_effort`
+//!   values a patched llama-server (Bonsai2's) takes of the model, and the ones
+//!   it reads as another ([`ListedEfforts`], sskrc/ai-router#20).
 
+use ai_contract::thinking::ThinkingLevel;
 use serde_json::Value;
+
+/// The depths a llama-server patched to list them says the model takes
+/// (`reasoning_efforts`: weak to strong, `none` turning the thinking off; and
+/// `reasoning_effort_aliases`: a value the server reads as another before its
+/// template sees it), said of a model that is not loaded too. The depths the
+/// template tells apart are the ones no alias names ([`distinct`](Self::distinct)).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ListedEfforts {
+    /// `none` is among them: the thinking can be turned off.
+    pub off: bool,
+    /// By [`ThinkingLevel::ALL`]'s order, each depth the server takes, as the
+    /// depth it is read as (itself, or what an alias makes it).
+    pub taken: [Option<ThinkingLevel>; 6],
+}
+
+impl ListedEfforts {
+    fn index(level: ThinkingLevel) -> usize {
+        ThinkingLevel::ALL.iter().position(|one| *one == level).unwrap_or(0)
+    }
+
+    /// The depth `level` is read as, when the server takes it.
+    pub fn read_as(&self, level: ThinkingLevel) -> Option<ThinkingLevel> {
+        self.taken[Self::index(level)]
+    }
+
+    /// The depths the server takes as themselves, shallow to deep: those its
+    /// template tells apart.
+    pub fn distinct(&self) -> Vec<ThinkingLevel> {
+        ThinkingLevel::ALL.into_iter().filter(|level| self.read_as(*level) == Some(*level)).collect()
+    }
+
+    /// Each depth taken, shallow to deep, with what it is read as.
+    pub fn taken(&self) -> Vec<(ThinkingLevel, ThinkingLevel)> {
+        ThinkingLevel::ALL.into_iter().filter_map(|level| self.read_as(level).map(|read| (level, read))).collect()
+    }
+}
+
+/// What `entry` says of its depths; `None` when it does not list them.
+fn efforts_of(entry: &Value) -> Option<ListedEfforts> {
+    let values = entry.get("reasoning_efforts")?.as_array()?;
+    let aliases = entry.get("reasoning_effort_aliases").and_then(Value::as_object);
+    let level = |text: &str| serde_json::from_value::<ThinkingLevel>(Value::String(text.trim().to_string())).ok();
+    let mut efforts = ListedEfforts::default();
+    for value in values.iter().filter_map(Value::as_str) {
+        if value.trim() == "none" {
+            efforts.off = true;
+            continue;
+        }
+        let Some(taken) = level(value) else { continue };
+        let read = aliases.and_then(|aliases| aliases.get(value)).and_then(Value::as_str).map_or(Some(taken), level);
+        efforts.taken[ListedEfforts::index(taken)] = read;
+    }
+    Some(efforts)
+}
 
 /// What one entry of a model list says. `None`: it does not say.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -27,6 +85,8 @@ pub struct ListedFacts {
     pub window_from_args: Option<u64>,
     /// Whether the model takes images.
     pub images: Option<bool>,
+    /// The depths the server lists for the model.
+    pub efforts: Option<ListedEfforts>,
 }
 
 /// The entry of `model` (its `id`) in a model list payload (`data[]`).
@@ -45,7 +105,7 @@ pub fn facts_of(entry: &Value) -> ListedFacts {
         .and_then(Value::as_array)
         .map(|modalities| modalities.iter().any(|modality| modality.as_str() == Some("image")))
         .or_else(|| entry.get("capabilities").and_then(|caps| caps.get("image_input")).and_then(|image| image.get("supported")).and_then(Value::as_bool));
-    ListedFacts { window, window_from_args: window_from_args(entry), images }
+    ListedFacts { window, window_from_args: window_from_args(entry), images, efforts: efforts_of(entry) }
 }
 
 fn positive(value: Option<&Value>) -> Option<u64> {
@@ -113,16 +173,16 @@ mod tests {
     fn each_servers_fields_are_read() {
         // A patched router (Gemma-V100, Bonsai2-V100) and Strata: `meta.n_ctx` of a model not loaded.
         let patched = json!({"id": "gemma4-12b", "context_length": 262144, "meta": {"n_ctx": 32768}, "architecture": {"input_modalities": ["text", "image", "audio"]}, "status": {"value": "unloaded", "args": ["--ctx-size", "65536", "--parallel", "1"]}});
-        assert_eq!(facts_of(&patched), ListedFacts { window: Some(32768), window_from_args: Some(65536), images: Some(true) });
+        assert_eq!(facts_of(&patched), ListedFacts { window: Some(32768), window_from_args: Some(65536), images: Some(true), efforts: None });
         let strata = json!({"id": "qwen3.8-flash-next-iq3_xxs", "type": "model", "meta": {"n_ctx": 32768}, "architecture": {"input_modalities": ["text", "image"]}});
-        assert_eq!(facts_of(&strata), ListedFacts { window: Some(32768), window_from_args: None, images: Some(true) });
+        assert_eq!(facts_of(&strata), ListedFacts { window: Some(32768), window_from_args: None, images: Some(true), efforts: None });
         // vLLM.
         assert_eq!(facts_of(&json!({"id": "m", "max_model_len": 8192})).window, Some(8192));
         // Anthropic's Models API.
         let claude = json!({"id": "claude-sonnet-5", "max_input_tokens": 200000, "capabilities": {"image_input": {"supported": true}}});
-        assert_eq!(facts_of(&claude), ListedFacts { window: Some(200000), window_from_args: None, images: Some(true) });
+        assert_eq!(facts_of(&claude), ListedFacts { window: Some(200000), window_from_args: None, images: Some(true), efforts: None });
         // The trained length alone is no window; zero is nothing said; text only is no images.
-        assert_eq!(facts_of(&json!({"id": "m", "context_length": 262144, "meta": {"n_ctx": 0}, "architecture": {"input_modalities": ["text"]}})), ListedFacts { window: None, window_from_args: None, images: Some(false) });
+        assert_eq!(facts_of(&json!({"id": "m", "context_length": 262144, "meta": {"n_ctx": 0}, "architecture": {"input_modalities": ["text"]}})), ListedFacts { window: None, window_from_args: None, images: Some(false), efforts: None });
         assert_eq!(facts_of(&json!({"id": "m"})), ListedFacts::default());
     }
 
@@ -138,5 +198,22 @@ mod tests {
         assert_eq!(window(json!(["--ctx-size", "400000", "--parallel", "2"])), Some(100000));
         assert_eq!(window(json!(["--ctx-size", "8192"])), None, "no --parallel: the slots are the server's choice");
         assert_eq!(window(json!(["--parallel", "2"])), None);
+    }
+
+    /// Bonsai2's llama-server (sskrc/ai-router#20, its commit e63d904) as dev's `:8110` answered on 2026-11-25:
+    /// the values it takes, `none` among them, and the ones it reads as another; and `:8100`'s, with no aliases.
+    #[test]
+    fn the_depths_a_patched_server_lists_are_read() {
+        use ai_contract::thinking::ThinkingLevel::*;
+        let bonsai = json!({"id": "bonsai-2.5-27b", "status": {"value": "unloaded"}, "reasoning_efforts": ["none", "minimal", "low", "medium", "high", "xhigh", "max"], "reasoning_effort_aliases": {"minimal": "low", "high": "xhigh", "max": "xhigh"}});
+        let efforts = facts_of(&bonsai).efforts.unwrap();
+        assert!(efforts.off);
+        assert_eq!(efforts.distinct(), [Low, Medium, Xhigh], "what the template tells apart");
+        assert_eq!(efforts.read_as(High), Some(Xhigh));
+        assert_eq!(efforts.taken().len(), 6);
+        let gemma = json!({"id": "gemma4-e4b", "reasoning_efforts": ["none", "minimal", "low", "medium", "high"]});
+        assert_eq!(facts_of(&gemma).efforts.unwrap().distinct(), [Minimal, Low, Medium, High]);
+        assert_eq!(facts_of(&json!({"id": "m"})).efforts, None, "a server that lists none says nothing");
+        assert!(!facts_of(&json!({"id": "m", "reasoning_efforts": ["low", "bogus"]})).efforts.unwrap().off);
     }
 }

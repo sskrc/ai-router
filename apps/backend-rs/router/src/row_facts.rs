@@ -161,8 +161,13 @@ impl<'a> Heard<'a> {
     pub fn from_server(&self, row: &LlmModel) -> Option<Abilities> {
         let wire = row.wire();
         let facts = self.register.facts(&wire)?;
-        let unstated = LlmRow { context_length: None, images: None, thinking: None, ..wire };
+        let unstated = LlmRow { context_length: None, images: None, thinking: None, thinking_levels: Vec::new(), thinking_wire: None, ..wire };
         Some(LlmClient::new(&unstated, self.http).abilities_of(Some(facts), self.catalog))
+    }
+
+    /// The depths `row`'s server listed in the last round, each with what it is read as (sskrc/ai-router#20).
+    pub fn listed_efforts(&self, row: &LlmModel) -> Option<llm_wire::model_list::ListedEfforts> {
+        self.register.facts(&row.wire())?.efforts
     }
 }
 

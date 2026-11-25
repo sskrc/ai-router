@@ -222,11 +222,12 @@ async fn the_admin_table_shows_what_each_server_said() {
     assert_eq!(server_of(&before, "auto"), Value::Null, "not heard yet");
     env.hear(|id| if id == "down" { Reach::Down } else { Reach::Up }).await;
     let body = env.get(&admin, "/admin/endpoints").await.json();
-    let said = json!({"context_length": 16384, "images": true, "thinking": "toggle", "tools": true});
+    // The depths a server lists, and its aliases, are empty where it lists none (sskrc/ai-router#20).
+    let said = json!({"context_length": 16384, "images": true, "thinking": "toggle", "tools": true, "thinking_levels": [], "thinking_aliases": {}});
     assert_eq!(server_of(&body, "auto"), said);
     assert_eq!(server_of(&body, "stated"), said, "the server's word, not the window and thinking the admin wrote");
-    assert_eq!(server_of(&body, "llama"), json!({"context_length": 8192, "images": false, "thinking": "toggle", "tools": true}));
-    assert_eq!(server_of(&body, "claude"), json!({"context_length": 200000, "images": true, "thinking": "always", "tools": null}));
+    assert_eq!(server_of(&body, "llama"), json!({"context_length": 8192, "images": false, "thinking": "toggle", "tools": true, "thinking_levels": [], "thinking_aliases": {}}));
+    assert_eq!(server_of(&body, "claude"), json!({"context_length": 200000, "images": true, "thinking": "always", "tools": null, "thinking_levels": [], "thinking_aliases": {}}));
     assert_eq!(server_of(&body, "down"), Value::Null, "found down: not heard");
     assert_eq!(server_of(&body, "missing"), Value::Null, "its model missing: not heard");
 }

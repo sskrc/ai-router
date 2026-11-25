@@ -82,6 +82,10 @@ export interface ServerSaid {
   images: boolean | null
   thinking: ThinkingSupport | null
   tools: boolean | null
+  /** The depths the server lists for the model (a patched llama-server's `reasoning_efforts`, sskrc/ai-router#20). */
+  thinking_levels?: ThinkingLevel[]
+  /** The depths it reads as another (`reasoning_effort_aliases`): `{high: "xhigh"}`. */
+  thinking_aliases?: Partial<Record<ThinkingLevel, ThinkingLevel>>
 }
 
 /** What the last liveness round found of a row (`status_json`). */
@@ -161,7 +165,7 @@ export interface Checked {
   images: { supported: boolean; answer: string; checked_at: number } | null
   context: { tokens: number; checked_at: number } | null
   /** The depths that change how much the model thinks (`levels`; none: the depth changes nothing, or `capped`: every depth thought to the trial's cap, so it could not tell), each asked for. */
-  effort?: { wire: ThinkingWire | null; levels: ThinkingLevel[]; capped?: boolean; tries: { level: ThinkingLevel; taken: boolean; thinking: number; detail?: string }[]; checked_at: number } | null
+  effort?: { wire: ThinkingWire | null; levels: ThinkingLevel[]; capped?: boolean; tries: { level: ThinkingLevel; taken: boolean; thinking: number; detail?: string; declared?: boolean; read_as?: ThinkingLevel }[]; checked_at: number } | null
 }
 
 /** `POST /admin/models/check`'s answer: what this trial found, and all that is kept of the model. */

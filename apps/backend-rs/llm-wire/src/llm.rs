@@ -752,6 +752,10 @@ pub struct ModelFacts {
     /// from a hosted API, Anthropic's included: its models route says
     /// nothing of it.
     pub tools: Option<bool>,
+    /// The depths the server lists for the model, before it is loaded (a
+    /// patched llama-server's `reasoning_efforts`, sskrc/ai-router#20): what a
+    /// row that offers none of its own offers.
+    pub efforts: Option<crate::model_list::ListedEfforts>,
 }
 
 /// What a row offers a caller, field by field as its calls take it
@@ -1131,6 +1135,7 @@ impl LlmClient {
                         wire: None,
                     },
                     tools: crate::ollama::supports_tools(&show),
+                    efforts: None,
                 })
             }
             Wire::OpenAi { http, endpoint } => {
@@ -1148,15 +1153,26 @@ impl LlmClient {
                     context_length: listed.window.or_else(|| props.as_ref().and_then(oai::props_context_length)).or(listed.window_from_args),
                     // A server that answers `/props` is a llama-server: told by its template
                     // (`reasoning_effort` does not stop it; chat-thinking-control-2026-10-16.md 5).
-                    thinking: match props.as_ref() {
-                        Some(props) => ThinkingFacts {
+                    // One that lists the depths it takes says it first: `none` among them turns the
+                    // thinking off, and the depths reach it as `reasoning_effort` (sskrc/ai-router#20).
+                    thinking: match (listed.efforts, props.as_ref()) {
+                        (Some(efforts), props) => ThinkingFacts {
+                            support: if efforts.off {
+                                Some(ThinkingSupport::Toggle)
+                            } else {
+                                props.and_then(oai::props_thinking_switch).map(|switch| if switch { ThinkingSupport::Toggle } else { ThinkingSupport::Unsupported })
+                            },
+                            wire: Some(ThinkingWire::ReasoningEffort),
+                        },
+                        (None, Some(props)) => ThinkingFacts {
                             support: oai::props_thinking_switch(props)
                                 .map(|switch| if switch { ThinkingSupport::Toggle } else { ThinkingSupport::Unsupported }),
                             wire: Some(ThinkingWire::ChatTemplateKwargs),
                         },
-                        None => ThinkingFacts::default(),
+                        (None, None) => ThinkingFacts::default(),
                     },
                     tools: props.as_ref().and_then(oai::props_tool_calls),
+                    efforts: listed.efforts,
                 })
             }
             Wire::Anthropic { http, endpoint } => {
@@ -1179,6 +1195,7 @@ impl LlmClient {
                     // Strata's can all stop (`thinking: disabled`), and think at its `high` unasked.
                     thinking: ThinkingFacts { support: Some(if self.server.strata { ThinkingSupport::Toggle } else { ThinkingSupport::Always }), wire: None },
                     tools: None,
+                    efforts: None,
                 })
             }
         }
@@ -1252,7 +1269,10 @@ impl LlmClient {
             Vec::new()
         } else {
             let sendable = self.row.provider.levels_on(self.thinking_wire(facts));
-            ai_contract::thinking::choosable_levels(thinking, sendable, &self.row.thinking_levels, &catalog.refused_levels(&self.row.id))
+            // The row's depths, else those its server lists (sskrc/ai-router#20).
+            let listed: Vec<ThinkingLevel> = if self.row.thinking_levels.is_empty() { facts.and_then(|facts| facts.efforts).map(|efforts| efforts.distinct()).unwrap_or_default() } else { Vec::new() };
+            let offered = if self.row.thinking_levels.is_empty() { &listed } else { &self.row.thinking_levels };
+            ai_contract::thinking::choosable_levels(thinking, sendable, offered, &catalog.refused_levels(&self.row.id))
         };
         Abilities {
             window: match (facts, &self.server.wire) {
@@ -1806,7 +1826,7 @@ mod tests {
         assert_eq!(body["messages"][0]["images"].as_array().map(Vec::len), Some(1));
 
         let facts = auto.facts(&catalog).await.unwrap();
-        assert_eq!(facts, ModelFacts { images: Some(true), context_length: Some(16384), thinking: ThinkingFacts { support: Some(ThinkingSupport::Unsupported), wire: None }, tools: Some(false) });
+        assert_eq!(facts, ModelFacts { images: Some(true), context_length: Some(16384), thinking: ThinkingFacts { support: Some(ThinkingSupport::Unsupported), wire: None }, tools: Some(false), efforts: None });
     }
 
     /// A row's temperature goes to an OpenAI-compatible server the same way,
@@ -1881,7 +1901,7 @@ mod tests {
         assert!(body["max_tokens"].as_u64().is_some_and(|tokens| tokens > 0));
         assert_eq!(
             client.facts(&catalog).await,
-            Ok(ModelFacts { images: Some(true), context_length: Some(200000), thinking: ThinkingFacts { support: Some(ThinkingSupport::Always), wire: None }, tools: None })
+            Ok(ModelFacts { images: Some(true), context_length: Some(200000), thinking: ThinkingFacts { support: Some(ThinkingSupport::Always), wire: None }, tools: None, efforts: None })
         );
         assert_eq!(client.image_capability(&catalog).await, Ok(true));
         assert_eq!(client.residency().await, Residency::Loaded);
@@ -2123,6 +2143,7 @@ mod tests {
             context_length: tokens,
             thinking: ThinkingFacts { support, wire },
             tools,
+            efforts: None,
         };
         let nothing = said(None, None, None, None, None);
 
@@ -2182,6 +2203,14 @@ mod tests {
         assert!(llama.abilities_of(Some(&template), &catalog).thinking_levels.is_empty(), "a template's switch carries none");
         catalog.refuse_level(&toggled.row().id, High);
         assert_eq!(toggled.abilities_of(None, &catalog).thinking_levels, [Low], "less what the server refused");
+        // A server that lists the depths it takes offers its distinct ones where the row offers none
+        // (sskrc/ai-router#20); a row's own win.
+        let listed = crate::model_list::facts_of(&json!({"id": "m", "reasoning_efforts": ["none", "minimal", "low", "medium", "high", "xhigh"], "reasoning_effort_aliases": {"minimal": "low", "high": "xhigh"}})).efforts;
+        let lists = ModelFacts { thinking: ThinkingFacts { support: Some(Toggle), wire: Some(ThinkingWire::ReasoningEffort) }, efforts: listed, ..nothing };
+        let unoffered = client(json!({"service": "openai", "url": "http://127.0.0.1:9/v1", "model": "m", "id": "listed"}));
+        assert_eq!(unoffered.abilities_of(Some(&lists), &catalog).thinking_levels, [Low, ThinkingLevel::Medium, ThinkingLevel::Xhigh]);
+        assert_eq!(unoffered.abilities_of(Some(&lists), &catalog).thinking, Some(Toggle));
+        assert_eq!(llama.abilities_of(Some(&lists), &catalog).thinking_levels, [Low, High], "the row's own win");
         catalog.refuse_thinking(&toggled.row().id);
         assert!(toggled.abilities_of(None, &catalog).thinking_levels.is_empty(), "the field is not sent at all");
         assert_eq!(toggled.abilities_of(None, &catalog).thinking, Some(Toggle), "the model still thinks");
@@ -2414,7 +2443,7 @@ mod tests {
     #[test]
     fn an_ollama_window_follows_the_row_then_the_model() {
         let auto = LlmClient::new(&row(json!({"service": "ollama", "url": "http://127.0.0.1:9", "model": "m"})), &http());
-        let facts = |tokens: Option<u64>| ModelFacts { images: None, context_length: tokens, thinking: ThinkingFacts::default(), tools: None };
+        let facts = |tokens: Option<u64>| ModelFacts { images: None, context_length: tokens, thinking: ThinkingFacts::default(), tools: None, efforts: None };
         let bounds = OllamaWindow::default();
         assert_eq!(auto.ollama_num_ctx(bounds, &facts(Some(16384))), 16384);
         assert_eq!(auto.ollama_num_ctx(bounds, &facts(Some(4096))), 8192);

@@ -165,9 +165,13 @@ export const ThinkingFields: React.FC<RowEditorProps> = ({ row, kind, disabled, 
         ...(kind?.thinking_wires ?? []).map((wire) => ({ value: wire, label: wire, meta: t(`rowEditor.thinkingWire.${wire}`) })),
     ];
     const id = (field: string) => `${idPrefix}-${field}`;
-    // The depths a caller may choose: the row's, else those the fetch found to change how much the model thinks.
+    // The depths a caller may choose: the row's, else those the fetch found, else those the server lists
+    // (sskrc/ai-router#20). A depth the server reads as another is named with it.
     const fetchedLevels = 'thinking_levels' in targets ? targets.thinking_levels ?? [] : null;
-    const offered: readonly Level[] = row.thinking_levels ?? fetchedLevels ?? [];
+    const serverLevels = server?.thinking_levels?.length ? server.thinking_levels : null;
+    const offered: readonly Level[] = row.thinking_levels ?? (fetchedLevels?.length ? fetchedLevels : null) ?? serverLevels ?? fetchedLevels ?? [];
+    const readAs = (level: Level): Level | undefined =>
+        checked?.effort?.tries.find((one) => one.level === level)?.read_as ?? server?.thinking_aliases?.[level];
     const thinks = effectiveThinking !== 'none';
 
     return (
@@ -206,7 +210,7 @@ export const ThinkingFields: React.FC<RowEditorProps> = ({ row, kind, disabled, 
                         {t('rowEditor.thinkingLevels.hint')}{' '}
                         <Source written={row.thinking_levels !== undefined} holds={holds(row, 'thinking_levels', targets)}
                             fetched={fetchedLevels === null ? null : fetchedLevels.length ? fetchedLevels.join(', ') : t('rowEditor.auto.effort.noneLevels')}
-                            server={null} disabled={disabled} onReset={() => onPatch({}, ['thinking_levels'])} />
+                            server={serverLevels === null ? null : serverLevels.join(', ')} disabled={disabled} onReset={() => onPatch({}, ['thinking_levels'])} />
                     </>}>
                     <div className={styles.choices} role="group" aria-label={t('rowEditor.fields.thinkingLevels')}>
                         {familyLevels.map((level) => (
@@ -217,6 +221,7 @@ export const ThinkingFields: React.FC<RowEditorProps> = ({ row, kind, disabled, 
                                         onPatch(next.length ? { thinking_levels: next } : {}, next.length ? [] : ['thinking_levels']);
                                     }} />
                                 <span>{level}</span>
+                                {readAs(level) && <span className={styles.alias}>{t('rowEditor.thinkingLevels.readAs', { level: readAs(level) })}</span>}
                             </label>
                         ))}
                     </div>

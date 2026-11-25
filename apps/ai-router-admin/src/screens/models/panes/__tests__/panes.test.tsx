@@ -269,6 +269,15 @@ describe('ModelPane', () => {
         expect(drawModel(row, { api, status: capped })).toContain('rowEditor.auto.effort.capped');
     });
 
+    // sskrc/ai-router#20: a server that lists the depths it takes offers them where nothing else does, each alias named.
+    it('offers the depths the server lists, and names the ones it reads as another', () => {
+        const listed = status({ id: 'm', service: 'openai', server: { context_length: null, images: null, thinking: 'toggle', tools: null, thinking_levels: ['low', 'medium', 'xhigh'], thinking_aliases: { high: 'xhigh', minimal: 'low' } } });
+        const html = drawModel({ ...row, thinking_wire: 'reasoning_effort' }, { status: listed });
+        expect(html).toMatch(/<input type="checkbox" checked=""[^>]*\/><span>xhigh<\/span>/);
+        expect(html).not.toMatch(/<input type="checkbox" checked=""[^>]*\/><span>high<\/span>/);
+        expect(html).toContain('rowEditor.thinkingLevels.readAs');
+    });
+
     it('fills the fields left empty with what was found, before what the server says', () => {
         const said = status({ id: 'm', service: 'openai', checked, server: { context_length: 8192, images: false, thinking: 'none', tools: null } });
         const html = drawModel(row, { status: said });

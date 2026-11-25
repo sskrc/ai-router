@@ -129,6 +129,12 @@ pub struct LevelTry {
     pub thinking: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// The server listed the depth (sskrc/ai-router#20) and it was not asked for: `thinking` counts nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub declared: bool,
+    /// The depth the server reads this one as, when an alias makes it another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_as: Option<ThinkingLevel>,
 }
 
 /// What trying the depths found, on the way of telling the model its thinking found (`wire`).
@@ -164,6 +170,18 @@ impl EffortCheck {
     pub fn capped(&self) -> bool {
         let mut taken = self.tries.iter().filter(|one| one.taken).peekable();
         taken.peek().is_some() && taken.all(|one| one.thinking >= EFFORT_CAP)
+    }
+
+    /// What a server that lists the depths it takes says (`reasoning_efforts`, sskrc/ai-router#20), taken as it is:
+    /// the depths it tells apart that the way carries (`sendable`), each listed depth with what it is read as.
+    pub fn declared(wire: Option<ThinkingWire>, efforts: &llm_wire::model_list::ListedEfforts, sendable: &[ThinkingLevel], checked_at: i64) -> Self {
+        let levels = efforts.distinct().into_iter().filter(|level| sendable.contains(level)).collect();
+        let tries = efforts
+            .taken()
+            .into_iter()
+            .map(|(level, read)| LevelTry { level, taken: true, thinking: 0, detail: None, declared: true, read_as: (read != level).then_some(read) })
+            .collect();
+        Self { wire, levels, tries, checked_at }
     }
 
     /// What the tries say: the depths the server took, when the shallowest of them thought clearly less than the
@@ -382,7 +400,7 @@ mod tests {
     }
 
     fn level(level: ThinkingLevel, taken: bool, thinking: u64) -> LevelTry {
-        LevelTry { level, taken, thinking, detail: None }
+        LevelTry { level, taken, thinking, detail: None, declared: false, read_as: None }
     }
 
     /// The depths count when the shallowest taken thinks clearly less than the deepest; a server that ignores them

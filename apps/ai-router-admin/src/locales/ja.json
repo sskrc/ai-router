@@ -1086,7 +1086,8 @@
       "hint": "利用者が選ばないときの Effort。"
     },
     "thinkingLevels": {
-      "hint": "チャットで選べる Effort。未選択なら上の既定を使います。"
+      "hint": "チャットで選べる Effort。未選択なら上の既定を使います。",
+      "readAs": "(= {{level}})"
     },
     "thinkingWire": {
       "reasoning_effort": "reasoning_effort で Effort を送る (OpenAI などのクラウド)",
@@ -1196,7 +1197,9 @@
         "no": "断られた",
         "noneLevels": "なし",
         "unchanged": "Effort を変えても考える量が変わらないので、選べるようにしません",
-        "capped": "どの Effort でも上限 (1,500) まで考え続けたので差が分からず、選べるようにしません"
+        "capped": "どの Effort でも上限 (1,500) まで考え続けたので差が分からず、選べるようにしません",
+        "declared": "サーバーの申告 (reasoning_efforts)",
+        "listed": "申告"
       },
       "images": {
         "answer": "答え: {{answer}}"

@@ -250,8 +250,14 @@ fn status_json(state: &AppState, rows: &[AiEndpoint]) -> Value {
         rows.iter()
             .map(|row| {
                 let health = state.liveness.health_of(&row.service, &row.url);
-                let server = row.id.as_deref().and_then(|id| llm.get(id)).and_then(|row| heard.from_server(row)).map(|said| {
-                    json!({"context_length": said.window, "images": said.images, "thinking": said.thinking, "tools": said.tools})
+                let server = row.id.as_deref().and_then(|id| llm.get(id)).and_then(|model| {
+                    let said = heard.from_server(model)?;
+                    // The depths the server lists, and the ones it reads as another (sskrc/ai-router#20).
+                    let aliases: serde_json::Map<String, Value> = heard
+                        .listed_efforts(model)
+                        .map(|efforts| efforts.taken().into_iter().filter(|(level, read)| level != read).map(|(level, read)| (level.as_str().to_string(), json!(read))).collect())
+                        .unwrap_or_default();
+                    Some(json!({"context_length": said.window, "images": said.images, "thinking": said.thinking, "tools": said.tools, "thinking_levels": said.thinking_levels, "thinking_aliases": aliases}))
                 });
                 let checked = row.id.as_deref().and_then(|id| llm.get(id)).and_then(|row| heard.checked(row)).map(crate::model_checks::checked_json);
                 json!({

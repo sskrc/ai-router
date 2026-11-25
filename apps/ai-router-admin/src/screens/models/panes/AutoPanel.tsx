@@ -50,6 +50,7 @@ const Details: React.FC<{ checked: Checked }> = ({ checked }) => {
         <>
           <p className={styles.line}>
             {t('rowEditor.auto.parts.effort')}: {effort.levels.length ? effort.levels.join(', ') : t(effort.capped ? 'rowEditor.auto.effort.capped' : 'rowEditor.auto.effort.unchanged')}
+            {effort.tries.some((one) => one.declared) && ` (${t('rowEditor.auto.effort.declared')})`}
           </p>
           <div className={styles.tableBox}>
             <table className={styles.table}>
@@ -57,9 +58,9 @@ const Details: React.FC<{ checked: Checked }> = ({ checked }) => {
               <tbody>
                 {effort.tries.map((one) => (
                   <tr key={one.level} className={effort.levels.includes(one.level) ? styles.chosen : undefined} title={one.detail}>
-                    <td className={styles.mono}>{one.level}</td>
+                    <td className={styles.mono}>{one.level}{one.read_as ? ` → ${one.read_as}` : ''}</td>
                     <td>{t(one.taken ? 'rowEditor.auto.effort.yes' : 'rowEditor.auto.effort.no')}</td>
-                    <td>{one.taken ? one.thinking.toLocaleString() : '-'}</td>
+                    <td>{one.declared ? t('rowEditor.auto.effort.listed') : one.taken ? one.thinking.toLocaleString() : '-'}</td>
                   </tr>
                 ))}
               </tbody>

@@ -127,3 +127,21 @@
 - 上限 (`--reasoning-effort-budget`) の無い llama-server では、`reasoning_effort` はテンプレートに値として渡るだけで、Gemma・LFM・bonsai のテンプレートは読まないと見ている。サーバーにこの引数を付ければ、もう一度「自動取得」を押して選べる深さが入る (サーバーの起動設定は利用者の側)。
 - `gemma4-12b` は 3 回目で読み込めた (それまでの 2 回は `failed to load`)。
 - **判定の直し:** `sync-xs` は low が 1,039 で止まり、medium・high は上限まで考えた。深い方が上限で切れているので本当の量はもっと多いのに、「浅いものが深いものの 6 割未満」(1,039 / 1,502 = 69%) を満たさず「変わらない」になっていた。いちばん深いものが上限まで考えたときは、いちばん浅いものが上限の 75% (1,125) 以下で止まっていれば「変わる」とした (`STOPPED_BELOW_CAP`)。直したものを dev に入れ、`sync-xs` を試し直した。
+
+## サーバーが申告する深さを読む (2026-11-25、sskrc/ai-router#20)
+
+利用者が Issue #20 に書いた: Bonsai2 の llama-server (dev の `:8110`) は、各モデルが受け付ける `reasoning_effort` の値を `/v1/models` の `reasoning_efforts` (弱い順、思考を切る `none` を含む) と `reasoning_effort_aliases` (読み替え) で返す。モデルを読み込む前でも返る。深さの指定は system プロンプトに 1 文足すだけで、思考の量を強制しない (なので、思考の量を数える `effort` 試験は Bonsai で `capped` になった)。
+
+dev で見ると、`:8110` (bonsai 2 行) は `["none", "minimal", "low", "medium", "high", "xhigh", "max"]` と読み替え `{"minimal": "low", "high": "xhigh", "max": "xhigh"}`、`:8100` (gemma4 2 行) も `["none", "minimal", "low", "medium", "high"]` (読み替え無し) を返す。P40 (`:8080`・`:8081`) は返さない。
+
+| 何 | どこ |
+| --- | --- |
+| 一覧の `reasoning_efforts`・`reasoning_effort_aliases` を読む (`ListedEfforts`: `none` の有無、各段が何として読まれるか、テンプレートが区別する段 = 読み替えのキーでない段)。`ModelFacts::efforts` に載せる。`none` があれば `toggle`、送り方は `reasoning_effort` (`/props` のテンプレートより先) | `llm-wire/src/model_list.rs`・`llm.rs` (足しただけ。RAG-System はこれらの型を組み立てていないことを確かめた) |
+| 行が選べる深さを持たないとき、申告の段階を選べる深さにする (`abilities_of`)。読む順は 行 → 試した結果 → サーバーの申告 のまま | `llm-wire/src/llm.rs` |
+| `effort` の試しは、申告があれば呼ばずにそれを使う (`EffortCheck::declared`。読み込まず、順番も取らない)。各段に `declared`・`read_as` | `router/src/model_checks.rs`・`model_checks/trial.rs` |
+| `status[].server` に `thinking_levels`・`thinking_aliases` | `router/src/admin.rs`・`row_facts.rs` (`listed_efforts`) |
+| 画面: 選べる Effort は 行 → 自動取得 → サーバーの申告。読み替えられる段に「(= xhigh)」。結果の詳細に「サーバーの申告」と「high → xhigh」 | `apps/ai-router-admin/src/` |
+
+- Issue の 3 つの案: (1) 申告を選べる深さの初期値にする → 行が空なら申告を使う (読み込み前でも)。(2) 読み替えを区別するか外す → **選べる深さからは外し**、画面のチェック欄には「(= xhigh)」と並べる (手で選ぶことはできる)。(3) `none` があれば `toggle` → そうした。
+- Issue の「今の AI-Router は `/props` の `chat_template_caps.reasoning_effort_levels` から深さを取る」は、AI-Router のコードには無かった (読んでいない)。
+- AI-Router の送り方 `reasoning_effort` はトップレベルの `reasoning_effort` を送るので、Issue の注意 (`"reasoning": {"effort"}` の形は無視される) には当たらない。

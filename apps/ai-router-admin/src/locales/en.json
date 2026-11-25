@@ -1086,7 +1086,8 @@
       "hint": "The depth used when the user has not chosen one."
     },
     "thinkingLevels": {
-      "hint": "The depths users can pick in the chat. With none ticked, the depth above is used."
+      "hint": "The depths users can pick in the chat. With none ticked, the depth above is used.",
+      "readAs": "(= {{level}})"
     },
     "thinkingWire": {
       "reasoning_effort": "Sends the thinking depth as reasoning_effort, as is (OpenAI and other clouds)",
@@ -1196,7 +1197,9 @@
         "no": "Refused",
         "noneLevels": "none",
         "unchanged": "the effort does not change how much it thinks; none is offered",
-        "capped": "every effort thought to the cap (1,500), so no difference could be seen; none is offered"
+        "capped": "every effort thought to the cap (1,500), so no difference could be seen; none is offered",
+        "declared": "as the server lists them (reasoning_efforts)",
+        "listed": "listed"
       },
       "images": {
         "answer": "answer: {{answer}}"

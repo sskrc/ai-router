@@ -73,6 +73,12 @@ fn said(error: &str, row: &LlmRow) -> String {
 /// Try `part` of the saved row `row`: take its turn, call it, let the model go if the trial loaded it.
 pub async fn run(state: &AppState, row: &AiEndpoint, part: Part) -> Result<Found, ApiError> {
     let model = llm_models(std::slice::from_ref(row)).into_iter().next().ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "not_llm"))?;
+    // The depths a server lists are its word, read without loading the model or taking its turn (sskrc/ai-router#20).
+    if part == Part::Effort {
+        if let Some(check) = declared_effort(state, &state.liveness.checks().fill(model.wire())).await {
+            return Ok(Found::Effort(check));
+        }
+    }
     let was_loaded = crate::benchmark::measure::in_table(state, row).is_some();
     let trial = async {
         let serving = &state.serving;
@@ -200,6 +206,16 @@ impl ReplySink for Counted {
     }
 }
 
+/// The depths the model's server lists (`reasoning_efforts`), on the way that carries them: the row's, else
+/// `reasoning_effort`, the way such a server reads them. `None` when it lists none (or cannot be asked).
+async fn declared_effort(state: &AppState, row: &LlmRow) -> Option<EffortCheck> {
+    let catalog = catalog();
+    let facts = LlmClient::new(row, &state.serving.http).facts_without_pull(&catalog).await.ok()?;
+    let efforts = facts.efforts?;
+    let wire = row.thinking_wire.or(facts.thinking.wire);
+    Some(EffortCheck::declared(wire, &efforts, row.provider.levels_on(wire), crate::util::now_ms()))
+}
+
 /// Each depth the way of telling the model carries (the way its thinking was found to take, else the row's), asked
 /// for with the long question: whether the server takes it, and how much the model thinks. The model must be
 /// known to think (its thinking tried, or the row saying so).
@@ -219,9 +235,9 @@ async fn effort(state: &AppState, row: &LlmRow) -> Result<EffortCheck, ApiError>
         let outcome = client.chat(&catalog, messages, None, true, &mut sink, async move { cap.notified().await }).await;
         let refused = catalog.refused_levels(&tried.id).contains(&level) || catalog.refuses_thinking(&tried.id);
         tries.push(match outcome {
-            Ok(_) if refused => LevelTry { level, taken: false, thinking: 0, detail: None },
-            Ok(_) => LevelTry { level, taken: true, thinking: sink.thinking, detail: None },
-            Err(error) if refusal_names_thinking(&error) => LevelTry { level, taken: false, thinking: 0, detail: Some(said(&error, row)) },
+            Ok(_) if refused => LevelTry { level, taken: false, thinking: 0, detail: None, declared: false, read_as: None },
+            Ok(_) => LevelTry { level, taken: true, thinking: sink.thinking, detail: None, declared: false, read_as: None },
+            Err(error) if refusal_names_thinking(&error) => LevelTry { level, taken: false, thinking: 0, detail: Some(said(&error, row)), declared: false, read_as: None },
             Err(error) => return Err(failed("check_failed", said(&error, row))),
         });
     }
@@ -421,6 +437,40 @@ mod tests {
         let entry = models["data"].as_array().unwrap().iter().find(|entry| entry["id"] == "m").unwrap().clone();
         assert_eq!((entry["thinking"].clone(), entry["images"].clone(), entry["context_length"].clone()), (json!("toggle"), json!(true), json!(16384)), "{entry}");
         assert_eq!(entry["thinking_levels"], json!(["minimal", "low", "medium", "high", "xhigh"]), "the depths found are offered: {entry}");
+    }
+
+    /// A server that lists the depths it takes (Bonsai2's llama-server, sskrc/ai-router#20) is taken at its word:
+    /// no call is made, the depths its template tells apart are offered, and the aliases are kept.
+    #[tokio::test]
+    async fn a_server_that_lists_its_depths_is_taken_at_its_word() {
+        let asked = Arc::new(Mutex::new(0usize));
+        let calls = asked.clone();
+        let app = axum::Router::new().fallback(move |uri: axum::http::Uri| {
+            let calls = calls.clone();
+            async move {
+                match uri.path() {
+                    "/v1/models" => axum::Json(json!({"object": "list", "data": [{"id": "m", "object": "model", "status": {"value": "unloaded"},
+                        "reasoning_efforts": ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+                        "reasoning_effort_aliases": {"minimal": "low", "high": "xhigh", "max": "xhigh"}}]})),
+                    "/v1/chat/completions" => {
+                        *calls.lock().unwrap() += 1;
+                        axum::Json(json!({}))
+                    }
+                    _ => axum::Json(json!({})),
+                }
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let env = Env::new(json!([{"service": "openai", "url": url, "model": "m", "id": "m", "group": "gpu1"}]));
+        let admin = env.token("admin", ADMIN);
+        let answer = check(&env, &admin, "effort").await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
+        let found = &answer.json()["found"];
+        assert_eq!((found["levels"].clone(), found["wire"].clone()), (json!(["low", "medium", "xhigh"]), json!("reasoning_effort")), "{found}");
+        assert_eq!(found["tries"].as_array().unwrap().iter().find(|one| one["level"] == "high").unwrap()["read_as"], "xhigh");
+        assert_eq!(*asked.lock().unwrap(), 0, "the model was not called");
     }
 
     /// A server that refuses the image: the model does not read one. A row that is not saved, or not an LLM's, is
