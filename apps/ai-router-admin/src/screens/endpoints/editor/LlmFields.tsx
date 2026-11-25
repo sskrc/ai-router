@@ -57,7 +57,7 @@ export const ModelFields: React.FC<RowEditorProps> = ({ row, kind, disabled, idP
     const { t } = useTranslation();
     const id = (field: string) => `${idPrefix}-${field}`;
     // What the auto fetch found comes before what the server says (model-checks-2026-11-25.md).
-    const targets = autoTargets(row, kind, checked);
+    const targets = autoTargets(row, kind, checked, server);
     const fetchedImages = targets.images ?? null;
     const fetchedWindow = targets.context_length ?? null;
     const saidWindow = fetchedWindow ?? server?.context_length ?? null;
@@ -138,7 +138,7 @@ export const ModelFields: React.FC<RowEditorProps> = ({ row, kind, disabled, idP
 export const ThinkingFields: React.FC<RowEditorProps> = ({ row, kind, disabled, idPrefix, onPatch, server, checked }) => {
     const { t } = useTranslation();
     const thinking: Thinking = row.thinking ?? 'auto';
-    const targets = autoTargets(row, kind, checked);
+    const targets = autoTargets(row, kind, checked, server);
     const fetched = targets.thinking ?? null;
     const said = fetched ?? server?.thinking ?? null;
     const effectiveThinking = thinking === 'auto' ? said : thinking;
@@ -165,11 +165,11 @@ export const ThinkingFields: React.FC<RowEditorProps> = ({ row, kind, disabled, 
         ...(kind?.thinking_wires ?? []).map((wire) => ({ value: wire, label: wire, meta: t(`rowEditor.thinkingWire.${wire}`) })),
     ];
     const id = (field: string) => `${idPrefix}-${field}`;
-    // The depths a caller may choose: the row's, else those the fetch found, else those the server lists
-    // (sskrc/ai-router#20). A depth the server reads as another is named with it.
-    const fetchedLevels = 'thinking_levels' in targets ? targets.thinking_levels ?? [] : null;
+    // The depths a caller may choose: the row's, else those the server lists now (sskrc/ai-router#20), else those
+    // the fetch found. A depth the server reads as another is named with it.
     const serverLevels = server?.thinking_levels?.length ? server.thinking_levels : null;
-    const offered: readonly Level[] = row.thinking_levels ?? (fetchedLevels?.length ? fetchedLevels : null) ?? serverLevels ?? fetchedLevels ?? [];
+    const fetchedLevels = serverLevels === null && 'thinking_levels' in targets ? targets.thinking_levels ?? [] : null;
+    const offered: readonly Level[] = row.thinking_levels ?? serverLevels ?? fetchedLevels ?? [];
     const readAs = (level: Level): Level | undefined =>
         checked?.effort?.tries.find((one) => one.level === level)?.read_as ?? server?.thinking_aliases?.[level];
     const thinks = effectiveThinking !== 'none';

@@ -384,7 +384,7 @@ async fn llm(state: &AppState, row: &AiEndpoint, cancel: &CancellationToken) -> 
     let serving = &state.serving;
     let model = llm_models(std::slice::from_ref(row)).into_iter().next().ok_or_else(|| Fail::new("internal", "LLM の行を読めませんでした。"))?;
     let client = |max_tokens: u64| {
-        LlmClient::new(&state.liveness.checks().fill(model.wire()), &serving.http).with_thinking(ThinkingAsk::Least).with_options(CallOptions { max_tokens: Some(max_tokens), ..CallOptions::default() })
+        LlmClient::new(&crate::row_facts::Heard::of(state).call_row(&model), &serving.http).with_thinking(ThinkingAsk::Least).with_options(CallOptions { max_tokens: Some(max_tokens), ..CallOptions::default() })
     };
     let messages = || vec![json!({"role": "user", "content": LLM_PROMPT})];
     // One token first, dropped: the model is loaded outside the clock.

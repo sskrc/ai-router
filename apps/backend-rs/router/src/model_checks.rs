@@ -222,7 +222,14 @@ impl Checks {
     /// The row as its calls take it: the fields it leaves empty (how the model thinks and the way of telling it,
     /// the depths a caller may choose, images, the window) from what was found when the model was tried. What the row says wins. An Ollama's
     /// window is not filled: it is what the router asks of it (`num_ctx`), and a row that states one asks for it.
-    pub fn fill(&self, mut row: LlmRow) -> LlmRow {
+    pub fn fill(&self, row: LlmRow) -> LlmRow {
+        self.fill_beside(row, None)
+    }
+
+    /// [`fill`](Self::fill), beside what the model's server says now (`facts`): the depths a server lists of the
+    /// model (sskrc/ai-router#20) are its word as it stands, and come before the depths a trial kept, which may be
+    /// of an earlier list. The row's own still win.
+    pub fn fill_beside(&self, mut row: LlmRow, facts: Option<&llm_wire::llm::ModelFacts>) -> LlmRow {
         let Some(checked) = self.of(&row) else { return row };
         if let Some(thinking) = &checked.thinking {
             row.thinking = row.thinking.or(Some(thinking.support));
@@ -230,7 +237,7 @@ impl Checks {
                 row.thinking_wire = thinking.wire;
             }
         }
-        if let Some(effort) = &checked.effort {
+        if let Some(effort) = checked.effort.as_ref().filter(|_| facts.and_then(|facts| facts.efforts).is_none()) {
             if row.thinking_levels.is_empty() {
                 row.thinking_levels = effort.levels.clone();
             }
@@ -461,6 +468,10 @@ mod tests {
         assert_eq!(filled.thinking_levels, [ThinkingLevel::Low, ThinkingLevel::High]);
         assert_eq!(checks.fill(LlmRow { thinking_levels: vec![ThinkingLevel::Medium], ..row.clone() }).thinking_levels, [ThinkingLevel::Medium], "the row's depths win");
         assert_eq!(checks.of(&row).unwrap().effort.as_ref(), Some(&effort));
+        // A server that lists its depths now is read before the depths a trial kept (sskrc/ai-router#20).
+        let lists = llm_wire::llm::ModelFacts { efforts: llm_wire::model_list::facts_of(&serde_json::json!({"id": "m", "reasoning_efforts": ["none", "low"]})).efforts, ..Default::default() };
+        assert!(checks.fill_beside(row.clone(), Some(&lists)).thinking_levels.is_empty(), "left to the server's list");
+        assert_eq!(checks.fill_beside(row.clone(), Some(&llm_wire::llm::ModelFacts::default())).thinking_levels, [ThinkingLevel::Low, ThinkingLevel::High], "a server that lists none");
         let written = checks.fill(LlmRow { thinking: Some(ThinkingSupport::Unsupported), images: Some(false), thinking_wire: Some(ReasoningEffort), ..row.clone() });
         assert_eq!((written.thinking, written.thinking_wire, written.images), (Some(ThinkingSupport::Unsupported), Some(ReasoningEffort), Some(false)), "the row's own wins");
         let other = checks.fill(LlmRow { model: "other".into(), ..row.clone() });

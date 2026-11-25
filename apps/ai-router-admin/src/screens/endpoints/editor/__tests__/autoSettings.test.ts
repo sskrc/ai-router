@@ -29,6 +29,11 @@ describe('the auto fetch of a model', () => {
         const none: Checked = { ...checked, thinking: { ...checked.thinking!, support: 'none', wire: null } };
         expect(autoPatch(autoTargets(row, openai, none)).drop).toEqual(['thinking_wire', 'thinking_levels']);
         expect(autoTargets({ ...row, service: 'ollama' }, ollama, checked).context_length).toBeUndefined();
+        // A server that lists its depths now: the field is left empty, to follow the list (sskrc/ai-router#20).
+        const lists = { context_length: null, images: null, thinking: 'toggle' as const, tools: null, thinking_levels: ['low' as const, 'xhigh' as const] };
+        expect(autoPatch(autoTargets(row, openai, checked, lists)).drop).toEqual(['thinking_levels']);
+        expect(autoStatus(row, openai, checked, lists).state).toBe('fetched');
+        expect(autoStatus({ ...row, thinking_levels: ['low', 'high'] }, openai, checked, lists).state).toBe('changed');
     });
 
     it('stands fetched while the fields hold what was found or are left empty, changed once one is set otherwise', () => {

@@ -7,6 +7,8 @@ use crate::api::{ApiError, AppState};
 use crate::completion::NoPull;
 use ai_router_core::arbiter::gpu::LeaseClass;
 use ai_router_core::thinking::{refusal_names_thinking, ThinkingAsk, ThinkingSupport, ThinkingWire};
+#[cfg(test)]
+use ai_router_core::thinking::ThinkingLevel;
 use ai_router_core::config::{llm_models, AiEndpoint, LlmModel};
 use ai_router_core::llm_slots::Caller;
 use axum::http::StatusCode;
@@ -471,6 +473,16 @@ mod tests {
         assert_eq!((found["levels"].clone(), found["wire"].clone()), (json!(["low", "medium", "xhigh"]), json!("reasoning_effort")), "{found}");
         assert_eq!(found["tries"].as_array().unwrap().iter().find(|one| one["level"] == "high").unwrap()["read_as"], "xhigh");
         assert_eq!(*asked.lock().unwrap(), 0, "the model was not called");
+
+        // A depth list kept earlier (a server since set otherwise) is not read over what the server lists now.
+        let key = crate::model_checks::Key::new(llm_wire::llm::LlmProvider::OpenAi, &url, "m");
+        let stale = EffortCheck { wire: Some(ThinkingWire::ReasoningEffort), levels: vec![ThinkingLevel::Minimal, ThinkingLevel::High], tries: Vec::new(), checked_at: 1 };
+        crate::model_checks::save_effort(&env.db, &key, &stale).unwrap();
+        env.state.liveness.set_checks(crate::model_checks::load(&env.db).unwrap());
+        env.hear(|_| crate::liveness::Reach::Up).await;
+        let models = env.get(&admin, "/v1/models").await.json();
+        let entry = models["data"].as_array().unwrap().iter().find(|entry| entry["id"] == "m").unwrap().clone();
+        assert_eq!((entry["thinking"].clone(), entry["thinking_levels"].clone()), (json!("toggle"), json!(["low", "medium", "xhigh"])), "the server's list as it is now: {entry}");
     }
 
     /// A server that refuses the image: the model does not read one. A row that is not saved, or not an LLM's, is

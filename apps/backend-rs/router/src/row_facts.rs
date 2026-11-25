@@ -144,7 +144,15 @@ impl<'a> Heard<'a> {
     pub fn abilities(&self, row: &LlmModel) -> Abilities {
         let wire = row.wire();
         let facts = self.register.facts(&wire);
-        LlmClient::new(&self.checks.fill(wire.clone()), self.http).abilities_of(facts, self.catalog)
+        LlmClient::new(&self.checks.fill_beside(wire.clone(), facts), self.http).abilities_of(facts, self.catalog)
+    }
+
+    /// `row` as a call of it takes it: what was found when its model was tried fills what the row leaves empty,
+    /// beside what its server said in the last round (`Checks::fill_beside`).
+    pub fn call_row(&self, row: &LlmModel) -> LlmRow {
+        let wire = row.wire();
+        let facts = self.register.facts(&wire).copied();
+        self.checks.fill_beside(wire, facts.as_ref())
     }
 
     /// What was found of `row`'s model when the admin tried it.

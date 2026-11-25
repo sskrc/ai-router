@@ -92,7 +92,7 @@ const ModelPane: React.FC<{
     }
     setRunning(null)
     setFailures(failed)
-    const { patch, drop } = autoPatch(autoTargets(row, kind, latest))
+    const { patch, drop } = autoPatch(autoTargets(row, kind, latest, status?.server))
     onAutoSet?.(patch, drop)
   }
 
@@ -144,7 +144,7 @@ const ModelPane: React.FC<{
       </p>
 
       {api && autoParts(kind).length > 0 && (
-        <AutoPanel status={autoStatus(row, kind, checked)} checked={checked} ready={checkReady && rowId !== undefined} disabled={disabled}
+        <AutoPanel status={autoStatus(row, kind, checked, status?.server)} checked={checked} ready={checkReady && rowId !== undefined} disabled={disabled}
           running={running} failures={failures} onRun={() => void runAuto()} />
       )}
 

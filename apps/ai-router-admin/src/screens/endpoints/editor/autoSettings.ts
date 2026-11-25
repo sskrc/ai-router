@@ -1,5 +1,5 @@
 import type { ThinkingLevel, ThinkingSupport, ThinkingWire } from '@sskrc/ai-router-types/aiSettings';
-import type { Checked, ModelCheckPart } from '../../../api/types';
+import type { Checked, ModelCheckPart, ServerSaid } from '../../../api/types';
 import { hasField } from './kinds';
 import type { AiServiceKind, BackendRow } from './kinds';
 
@@ -35,15 +35,16 @@ export function autoParts(kind: AiServiceKind | undefined): ModelCheckPart[] {
 
 /**
  * The values the trials set. An Ollama's window is not one: it is the `num_ctx` the router asks of it, and a row
- * that states one asks for that instead.
+ * that states one asks for that instead. Nor are the depths of a server that lists them now (`server.thinking_levels`,
+ * sskrc/ai-router#20): the field is left empty, so that the router reads the server's list as it stands.
  */
-export function autoTargets(row: BackendRow, kind: AiServiceKind | undefined, checked: Checked | null | undefined): AutoTargets {
+export function autoTargets(row: BackendRow, kind: AiServiceKind | undefined, checked: Checked | null | undefined, server?: ServerSaid | null): AutoTargets {
     const targets: AutoTargets = {};
     const thinking = checked?.thinking;
     if (thinking && hasField(kind, 'thinking')) targets.thinking = thinking.support;
     if (thinking && hasField(kind, 'thinking_wire')) targets.thinking_wire = thinking.wire;
     if (thinking && hasField(kind, 'thinking_levels')) {
-        const levels = thinking.support === 'none' ? [] : checked?.effort?.levels;
+        const levels = thinking.support === 'none' || server?.thinking_levels?.length ? [] : checked?.effort?.levels;
         if (levels !== undefined) targets.thinking_levels = levels.length ? levels : null;
     }
     if (checked?.images && hasField(kind, 'images')) targets.images = checked.images.supported;
@@ -94,11 +95,11 @@ const checkedAt = (checked: Checked, part: ModelCheckPart): number | undefined =
 /** Where the row stands: never fetched (or a part missing), fetched as it is, or changed by hand since. */
 export type AutoStatus = { state: 'never' } | { state: 'fetched' | 'changed'; at: number };
 
-export function autoStatus(row: BackendRow, kind: AiServiceKind | undefined, checked: Checked | null | undefined): AutoStatus {
+export function autoStatus(row: BackendRow, kind: AiServiceKind | undefined, checked: Checked | null | undefined, server?: ServerSaid | null): AutoStatus {
     if (!checked) return { state: 'never' };
     const times = neededParts(row, kind, checked).map((part) => checkedAt(checked, part));
     if (times.length === 0 || times.some((at) => at === undefined)) return { state: 'never' };
     const at = Math.max(...(times as number[]));
-    const targets = autoTargets(row, kind, checked);
+    const targets = autoTargets(row, kind, checked, server);
     return { state: AUTO_FIELDS.every((field) => holdsTarget(row, field, targets)) ? 'fetched' : 'changed', at };
 }
