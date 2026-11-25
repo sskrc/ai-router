@@ -20,7 +20,7 @@ API キー (アクセストークン) を取り消さずに一旦無効にする
 | トークンの無効 (`set_disabled`・`set_disabled_of`)。`authenticate` は全部のハッシュを比べたあと、取り消したものと同じに無効のものを断る | `router/src/tokens.rs` |
 | `models::resolve` が `Result<Target, Unresolved>` を返す (`NotFound`・`Disabled`)。方針で見えないものは無効でも `NotFound`。束は無効でない行だけを `members` に持つ (前のターンの行が無効なら `choose_member` はほかを選ぶ) | `router/src/models.rs` |
 | `GET /v1/models`・`GET /v1/capabilities` は無効なものを消さずに `down` と言う (`Availability`・`Reach` は `ai_router_client` の型で、値を足さない) | `models.rs` (`listing`)、`capabilities.rs` |
-| サービスの行の選び方: 無効な行を候補から外し、無効な行しか合わなければ `503 model_disabled` | `calls.rs` (`pick_row`・`load_rows`)、`embeddings.rs` (`pick`) |
+| サービスの行の選び方: 無効な行を候補から外し、無効な行しか合わなければ `503 model_disabled`。行の id で名指しした行が無効なら、ほかの行の `model` がその名前でも、そちらへ回さずに `503 model_disabled` (行の id はモデルの名前から作るので、同じモデルの 2 行で起きうる) | `calls.rs` (`pick_row`・`load_rows`)、`embeddings.rs` (`pick`) |
 | 高解像度化: この機械の GPU グループが無効なら `503 model_disabled`。`GET /v1/engines` は無効な行と、無効なグループの高解像度化を出さない | `calls.rs` (`begin_builtin`)、`engine_info.rs` |
 | 窓: 無効な行・束には開けない。開いている窓の束の行が無効になったら `503 model_disabled` | `window_api.rs`、`completion.rs` |
 | 対話 (WebSocket) は線の上の決まった code に合わせて `model_disabled` を `model_down` で言う | `dialogue.rs` (`told`) |
@@ -40,10 +40,12 @@ API キー (アクセストークン) を取り消さずに一旦無効にする
 
 ## 確かめたこと
 
-- `cargo test --workspace`: すべて通過 (router の lib は 507 件。足した試験: `disabled` 3・`tokens` 1・`cli` 1 と解析・`models` 1・`capabilities` 1・`completion` 1 (束の切り替わり・503・一覧の `down`・トークン)・`vision_api` 1 (サービスの行の切り替わり)・`admin` 1 と権限の表)。
+- `cargo test --workspace`: すべて通過 (router の lib は 508 件。足した試験: `disabled` 3・`tokens` 1・`cli` 1 と解析・`models` 1・`capabilities` 1・`completion` 1 (束の切り替わり・503・一覧の `down`・トークン)・`vision_api` 1 (サービスの行の切り替わり)・`embeddings` 1 (id で名指しした無効な行がモデル名の同じ別の行へ回らない。守りを外すと落ちることを確かめた)・`admin` 1 と権限の表)。
 - 管理画面: `typecheck`・`lint`・`vitest` (183 件) が通過。
 - 本物の `ai_router` (debug) とビルドした画面を headless Chrome で動かす一度きりの台本 (リポジトリには入れていない) で: トークンを無効にすると 401・戻すと 200、自分のトークンは断られて文が出る、グループを無効にするとツリーに印・名前の変更が止まる・束はほかのグループの行へ行く、もう一方の行も無効にすると束が `503 model_disabled`、トーストの「元に戻す」、束自体の無効と戻し、モデル一覧の無い種類のサーバーのペインに「グループごと無効」。全部通った。
-- インストーラ: `python3 -m unittest discover -s scripts/tests` (29 件) が通過。`bash -n setup/host/65-tokens.sh` が通り、`awk` の判定を `live`・`disabled`・`revoked`・無い名前の 4 通りで確かめた。**`scripts/check-shell.sh` は、この機械に `shellcheck` が無くて流せていない。**
+- インストーラ: `python3 -m unittest discover -s scripts/tests` (29 件) が通過。`bash -n setup/host/65-tokens.sh` が通り、`awk` の判定を `live`・`disabled`・`revoked`・無い名前の 4 通りで確かめた。`scripts/check-shell.sh` は、この機械に `shellcheck` が無いので、作業用の場所に `shellcheck-py` を入れて流し、通った。
+- 同じ台本を 390px 幅でも流し、トークンの表・グループ・モデル・バンドル・サーバーのペインが横にあふれない (`scrollWidth` が画面の幅以下) ことを確かめた。
+- 管理の操作が無効な行にも働くことは、`admin` の試験でアンロードが `model_disabled` で断られないことを見る。ベンチマークは `Call::begin`・`pick_row`・`resolve` を通らない (読んで確かめた)。
 - 手で足す DDL: 前の `schema.sql` で作ったファイルに `docs/ai-router.md` の 2 文を流すと、`Db::open` が今の形として開くことを、一時的な試験で確かめた (試験は残していない)。
 
 ## 運用者へ

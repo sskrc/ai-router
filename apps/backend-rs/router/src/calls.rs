@@ -117,6 +117,11 @@ pub fn pick_row<'a>(state: &AppState, token: &TokenRecord, rows: &'a [AiEndpoint
         .filter(|row| wanted.family.is_none_or(|family| family_of(&row.service) == Some(family)))
         .filter(|row| token.policy.allows_row(row))
         .collect();
+    // A row named by its id is that row: off, it is refused, not given to another row whose model has the name.
+    let named = wanted.model.map(str::trim).filter(|name| !name.is_empty());
+    if named.is_some_and(|name| usable.iter().any(|row| row.id.as_deref() == Some(name) && disabled.row_off(row))) {
+        return Err(crate::models::disabled_error());
+    }
     let on: Vec<&AiEndpoint> = usable.iter().copied().filter(|row| !disabled.row_off(row)).collect();
     if let Some(row) = pick_among(state, on, wanted) {
         return Ok(row);

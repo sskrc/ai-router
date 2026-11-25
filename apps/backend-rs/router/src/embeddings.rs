@@ -105,6 +105,10 @@ fn parse(value: &Value) -> Result<Asked, ApiError> {
 /// (`calls::pick_row`, disable-switches-2026-11-25.md).
 fn pick<'a>(policy: &Policy, rows: &'a [AiEndpoint], disabled: &crate::disabled::Disabled, liveness: &crate::liveness::Liveness, gpu: &ai_router_core::arbiter::gpu::GpuGroups, name: &str) -> Result<&'a AiEndpoint, ApiError> {
     let usable: Vec<&AiEndpoint> = rows.iter().filter(|row| family_of(&row.service) == Some(Family::Embedding) && policy.allows_row(row)).collect();
+    // A row named by its id is that row: off, it is refused, not given to another row whose model has the name.
+    if usable.iter().any(|row| row.id.as_deref() == Some(name) && disabled.row_off(row)) {
+        return Err(crate::models::disabled_error());
+    }
     let on: Vec<&AiEndpoint> = usable.iter().copied().filter(|row| !disabled.row_off(row)).collect();
     if let Some(row) = pick_among(on, liveness, gpu, name) {
         return Ok(row);

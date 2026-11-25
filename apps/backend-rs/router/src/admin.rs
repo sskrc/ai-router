@@ -879,10 +879,12 @@ mod tests {
         assert_eq!((missing.status, missing.code().as_str()), (StatusCode::NOT_FOUND, "not_found"));
         assert_eq!(put(&env, &admin, "/admin/disabled", json!({"kind": "server", "name": "x", "disabled": true})).await.code(), "invalid_json");
         put(&env, &admin, "/admin/disabled", json!({"kind": "row", "name": "local", "disabled": true})).await;
+        let unload = env.post_json(&admin, "/admin/endpoints/unload", &[], json!({"row_id": "local"})).await;
+        assert!(unload.status != StatusCode::SERVICE_UNAVAILABLE && unload.code() != "model_disabled", "the admin's own operations work on a row that is off: {}", unload.text());
         put(&env, &admin, "/admin/disabled", json!({"kind": "group", "name": "gpu1", "disabled": false})).await;
         assert_eq!(env.get(&admin, "/admin/disabled").await.json(), json!({"groups": [], "rows": ["local"], "bundles": []}));
 
-        // A table saved without the row drops it; the admin's own operations on a row that is off still work.
+        // A table saved without the row drops it.
         let without: Vec<Value> = table().as_array().unwrap().iter().filter(|row| row["id"] != "local").cloned().collect();
         assert_eq!(put(&env, &admin, "/admin/endpoints", json!({"rows": without})).await.status, StatusCode::OK);
         assert_eq!(env.get(&admin, "/admin/disabled").await.json()["rows"], json!([]));

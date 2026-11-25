@@ -594,6 +594,35 @@ async fn a_model_name_finds_a_row_that_is_up() {
     assert!(headers.get("x-ai-row").is_none(), "an id names its row, and that one is down");
 }
 
+/// A row the admin turned off is not chosen by its model name: the other row
+/// takes it. Named by its id it is refused, even when another row's model has
+/// that name; with every row off the request is `503 model_disabled`
+/// (disable-switches-2026-11-25.md).
+#[tokio::test]
+async fn a_row_turned_off_is_skipped_by_model_and_refused_by_id() {
+    use crate::disabled::{set, Kind};
+    let (a, b) = (Fake::default(), Fake::default());
+    let (url_a, url_b) = (serve_fake(a.clone()).await, serve_fake(b.clone()).await);
+    let rows = json!([
+        {"service": "embedding", "url": url_a, "id": "bge-m3", "group": "g1", "model": "bge-m3"},
+        {"service": "embedding", "url": url_b, "id": "second", "group": "g2", "model": "bge-m3"},
+    ]);
+    let env = env(rows, POLICY);
+    set(&env.state.db, Kind::Row, "second", true).unwrap();
+    let (status, headers, _) = embed(&env, &[], json!({"model": "bge-m3", "input": "x"})).await;
+    assert_eq!((status, headers.get("x-ai-row").unwrap().to_str().unwrap()), (StatusCode::OK, "bge-m3"));
+    set(&env.state.db, Kind::Row, "second", false).unwrap();
+    set(&env.state.db, Kind::Row, "bge-m3", true).unwrap();
+    let (status, _, body) = embed(&env, &[], json!({"model": "bge-m3", "input": "x"})).await;
+    assert_eq!((status, body["error"]["code"].as_str()), (StatusCode::SERVICE_UNAVAILABLE, Some("model_disabled")), "the id names the row that is off, not the other whose model has the name: {body}");
+    assert_eq!(b.calls().len(), 0);
+    set(&env.state.db, Kind::Row, "bge-m3", false).unwrap();
+    set(&env.state.db, Kind::Group, "g1", true).unwrap();
+    set(&env.state.db, Kind::Group, "g2", true).unwrap();
+    let (status, _, body) = embed(&env, &[], json!({"model": "second", "input": "x"})).await;
+    assert_eq!((status, body["error"]["code"].as_str()), (StatusCode::SERVICE_UNAVAILABLE, Some("model_disabled")));
+}
+
 /// The token's capabilities show the embedding rows with their model.
 #[tokio::test]
 async fn capabilities_name_the_embedding_model() {
