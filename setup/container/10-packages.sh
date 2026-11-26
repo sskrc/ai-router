@@ -165,6 +165,9 @@ ensure_docker_repo() {
 
 # python3 is the setup's own scripts' (the standard library and requests).
 # The venvs run the Python uv installs (managed_python), not this one.
+# libegl1: NVIDIA の Vulkan ドライバ (libGLX_nvidia) は glvnd の libEGL.so.1 が無いと
+# vkCreateInstance を返さず、realesrgan-ncnn-vulkan が CPU の llvmpipe で動く
+# (realsr-vulkan-on-llvmpipe-2026-11-26.md)。
 install_base_packages() {
   local -a docker=()
   log "Installing base packages with apt-fast"
@@ -183,7 +186,7 @@ install_base_packages() {
     libespeak-ng1 \
     va-driver-all vainfo \
     caddy tmux acl zstd nftables \
-    libgl1 libglib2.0-0 libvulkan1 libvulkan-dev mesa-vulkan-drivers vulkan-tools glslc spirv-headers libgomp1 tzdata \
+    libgl1 libegl1 libglib2.0-0 libvulkan1 libvulkan-dev mesa-vulkan-drivers vulkan-tools glslc spirv-headers libgomp1 tzdata \
     "${docker[@]}"
 }
 
