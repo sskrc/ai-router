@@ -373,15 +373,24 @@ textarea:focus-visible,
   background: var(--danger-soft);
 }
 
+/* Same shape as .ui-primary-action so it lines up with the cancel button beside it in a dialog footer. */
 .ui-danger-solid {
+  padding: var(--space-4) var(--space-8);
+  border: none;
+  border-radius: var(--radius-2);
   background: var(--danger-solid);
   color: var(--on-solid);
-  border: none;
+  font-size: var(--text-3);
+  font-weight: var(--weight-semibold);
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
   transition: background var(--duration-fast), box-shadow var(--duration-fast);
 }
 
-.ui-danger-solid:hover,
+.ui-danger-solid:hover:not(:disabled),
 .ui-danger-solid:focus-visible {
   background: var(--danger-solid-hover);
 }
