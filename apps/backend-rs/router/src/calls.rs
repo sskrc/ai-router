@@ -271,7 +271,7 @@ impl Call {
     /// (`Loading`), each when it changes (what a job tells as `queued` and `loading`).
     pub async fn engage_noting(&self, state: &AppState, wait: Duration, on_wait: impl FnMut(ModelWait) + Send) -> Result<Engaged, ApiError> {
         let started = std::time::Instant::now();
-        let engaged = engage_row_noting(state, &self.row, &self.owner, self.class, self.window.is_some(), wait, on_wait).await;
+        let engaged = engage_row_noting(state, &self.row, &self.owner, self.class, self.window.as_ref().is_some_and(WindowPermit::attached), wait, on_wait).await;
         self.waited_ms.store(started.elapsed().as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
         engaged
     }
@@ -279,7 +279,7 @@ impl Call {
     /// [`Self::engage_noting`] with the slot's wait and the GPU group's told apart ([`Waiting`]).
     pub async fn engage_staged(&self, state: &AppState, wait: Duration, on_wait: impl FnMut(Waiting) + Send) -> Result<Engaged, ApiError> {
         let started = std::time::Instant::now();
-        let engaged = engage_row_staged(state, &self.row, &self.owner, self.class, self.window.is_some(), wait, on_wait).await;
+        let engaged = engage_row_staged(state, &self.row, &self.owner, self.class, self.window.as_ref().is_some_and(WindowPermit::attached), wait, on_wait).await;
         self.waited_ms.store(started.elapsed().as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
         engaged
     }

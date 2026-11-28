@@ -72,6 +72,10 @@ pub const MODEL_WAIT: Duration = Duration::from_secs(600);
 /// How many requests may wait for one row's slots: past this a request is
 /// refused at once (section 4: a short queue, then 429).
 pub const MAX_WAITING_PER_ROW: usize = 32;
+/// How many times one `batch` step is stopped for an interactive call; past
+/// it, the step runs to its end, so that a long one does not start over for
+/// ever (batch-preemption-2026-11-29.md).
+pub const MAX_STOPS: u32 = 2;
 /// The largest request body: an image goes in as base64.
 pub const MAX_BODY_BYTES: usize = 64 << 20;
 /// How many conversations of one token (its end users on the bundles they
@@ -211,12 +215,19 @@ impl Serving {
         self.previous.lock().entry(token.to_string()).or_default().put((end_user.map(str::to_string), bundle.to_string()), row.to_string());
     }
 
-    /// A slot of `row` for `caller`, waited for up to `slot_wait`; `on_wait`
-    /// hears how many calls are ahead once the wait is past `slot_notice`,
-    /// and again when the number changes.
-    pub(crate) async fn take_slot(&self, row: &LlmModel, caller: Caller, on_wait: impl FnMut(usize)) -> Result<LlmSlot, ApiError> {
+    /// A slot of `row` for `caller` in `class` (the more urgent first), waited
+    /// for up to `slot_wait`; `on_wait` hears how many calls are ahead once the
+    /// wait is past `slot_notice`, and again when the number changes.
+    pub(crate) async fn take_slot(&self, row: &LlmModel, caller: Caller, class: LeaseClass, on_wait: impl FnMut(usize)) -> Result<LlmSlot, ApiError> {
         let patience = Patience { give_up_after: self.slot_wait, notice_after: self.slot_notice };
-        self.slots.acquire_noting(row, caller, patience, on_wait).await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "rows_busy").retry_after(5))
+        self.slots.acquire_for(&row.id, row.max_parallel, caller, class, patience, on_wait).await.map_err(|_| rows_busy())
+    }
+
+    /// [`Self::take_slot`] for a step that was stopped to make way: ahead of
+    /// the rest of its class.
+    async fn take_slot_again(&self, row: &LlmModel, caller: Caller, class: LeaseClass) -> Result<LlmSlot, ApiError> {
+        let patience = Patience { give_up_after: self.slot_wait, notice_after: self.slot_notice };
+        self.slots.acquire_again(&row.id, row.max_parallel, caller, class, patience, |_| {}).await.map_err(|_| rows_busy())
     }
 
     /// The row's model, for this call and no longer: another call of the same
@@ -235,6 +246,10 @@ impl Serving {
         }
         use_llm_noting(self.gpu, row, class, self.model_wait, on_wait).await.map(Some).map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_busy").retry_after(5))
     }
+}
+
+fn rows_busy() -> ApiError {
+    ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "rows_busy").retry_after(5)
 }
 
 /// Who within its token a request is for: `X-AI-End-User`, else the body's
@@ -452,7 +467,8 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
     // token's turn round its end users: not to the one that asks most, and
     // what a token says of its users does not reach another token's share.
     let caller = Caller::of(&token.id, end_user.as_deref());
-    let windowed = under_window.is_some();
+    // A request taken while its window closes holds a use of its own (`WindowPermit::attached`).
+    let windowed = under_window.as_ref().is_some_and(WindowPermit::attached);
 
     // An Anthropic row that takes the system messages in their place is sent
     // them there, and every thought; any other has the ones said joined to its
@@ -469,7 +485,7 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
         .with_options(request.options.clone())
         .with_system_messages(system_messages);
     let tools = (!request.tools.is_empty()).then(|| std::mem::take(&mut request.tools));
-    let held = Held { _permit: permit, _picked: picked, _window: under_window };
+    let mut held = Held { _permit: permit, _picked: picked, window: under_window };
     // The server tool's part of the request: its searches run between the
     // model's steps, all on this row (`web_search`). None: one step, as ever.
     let pending = request.searches.take_pending();
@@ -503,11 +519,48 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
         let reply = loop {
             // A step holds the row's slot and model for its call alone, not while
             // its searches run.
-            let slot = serving.take_slot(&row, caller.clone(), |_| {}).await?;
-            let model = serving.take_model(&row, class, windowed).await?;
             let (sent, sent_tools) = step_input(&mut messages, &mut tools, searching);
-            let reply = client.chat(&serving.catalog, sent, sent_tools, false, &mut (), std::future::pending()).await.map_err(|error| upstream_failed(&row, &error))?;
-            drop((slot, model));
+            // A `batch` step is stopped when an interactive call needs its slot
+            // or another model of its group, and runs again, its caller not told
+            // (batch-preemption-2026-11-29.md); at most `MAX_STOPS` times.
+            let mut stops = 0;
+            let reply = loop {
+                let slot = match stops {
+                    0 => serving.take_slot(&row, caller.clone(), class, |_| {}).await?,
+                    _ => serving.take_slot_again(&row, caller.clone(), class).await?,
+                };
+                let windowed = held.window.as_ref().is_some_and(WindowPermit::attached);
+                let model = serving.take_model(&row, class, windowed).await?;
+                let mut sink = ();
+                if class != LeaseClass::Batch || stops >= MAX_STOPS {
+                    break client.chat(&serving.catalog, sent.clone(), sent_tools.clone(), false, &mut sink, std::future::pending()).await.map_err(|error| upstream_failed(&row, &error))?;
+                }
+                // Streamed from the row and put together here as a whole reply is: a server stops
+                // generating when its stream is closed (PA-194), which a whole reply's server may not.
+                let call = client.chat(&serving.catalog, sent.clone(), sent_tools.clone(), true, &mut sink, std::future::pending());
+                let window_use = held.window.as_ref().and_then(WindowPermit::model_use);
+                let model_wanted = async {
+                    match (&model, &window_use) {
+                        (Some(held), _) => held.asked_to_yield(LeaseClass::Interactive).await,
+                        (None, Some((key, id))) if serving.gpu.asked_to_yield(key, id, LeaseClass::Interactive).await => {}
+                        _ => std::future::pending().await,
+                    }
+                };
+                // The call is dropped (its connection closed, and the server stops) before what follows.
+                tokio::select! {
+                    reply = call => break reply.map_err(|error| upstream_failed(&row, &error))?,
+                    _ = slot.preemptible() => {}
+                    _ = model_wanted => {
+                        // The window's use goes to the interactive caller: the step holds a use of its own when it runs again.
+                        if let Some(window) = held.window.as_mut() {
+                            window.detach();
+                        }
+                    }
+                }
+                drop((slot, model));
+                stops += 1;
+                tracing::info!(row = %row.id, stops, "a batch step made way for an interactive call; it runs again");
+            };
             let Some(turn) = turn.as_mut() else { break reply };
             match turn.plan(reply) {
                 web_search::Step::Last(shown) => break turn.finish(shown),
@@ -561,7 +614,7 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
             // goes away while it waits leaves the queue.
             let told = AtomicBool::new(false);
             let slot = tokio::select! {
-                slot = serving.take_slot(&task_row, caller.clone(), |ahead| {
+                slot = serving.take_slot(&task_row, caller.clone(), class, |ahead| {
                     if wait_events {
                         told.store(true, Ordering::Relaxed);
                         let _ = sender.try_send(Piece::Wait { stage: WaitStage::Slot, ahead: Some(ahead) });
@@ -744,7 +797,7 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
 struct Held {
     _permit: Permit,
     _picked: Picked,
-    _window: Option<WindowPermit>,
+    window: Option<WindowPermit>,
 }
 
 /// A piece of a streamed reply, from the task that makes it to the response.

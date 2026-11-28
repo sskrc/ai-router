@@ -1626,6 +1626,81 @@ async fn a_request_that_waits_too_long_for_the_model_is_refused() {
     assert_eq!(running.await.unwrap().0, StatusCode::OK);
 }
 
+/// Opens a window for `model` and starts a request under it, which has
+/// reached `upstream` when this returns.
+async fn batch_running(env: &Env, model: &str, upstream: &Fake) -> (String, tokio::task::JoinHandle<(StatusCode, HeaderMap, String)>) {
+    let (status, _, body) = raw(&env.app, "POST", &env.token, "/v1/windows", &[], Some(json!({"work": {"model": model}, "pending": 9, "wait_seconds": 1}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = json_of(&body)["window_id"].as_str().unwrap().to_string();
+    let batch = {
+        let (app, token, id, model) = (env.app.clone(), env.token.clone(), id.clone(), model.to_string());
+        tokio::spawn(async move { call(&app, &token, "/v1/chat/completions", &[("x-ai-window", id.as_str())], request_in(Dialect::OpenAi, &model, false)).await })
+    };
+    while upstream.requests().is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    (id, batch)
+}
+
+/// An interactive request that finds the row's one slot taken by a batch
+/// request stops it: the interactive one is answered first, and the batch one
+/// runs again and is answered as if nothing happened (batch-preemption-2026-11-29.md).
+#[tokio::test]
+async fn an_interactive_request_stops_a_batch_one_on_its_row_and_the_batch_one_runs_again() {
+    let upstream = Fake::slow(400);
+    let rows = json!([row("openai", &openai_upstream(upstream.clone()).await, "oa", "g1", json!({"max_parallel": 1}))]);
+    let env = env(rows, json!([]), BATCH);
+    let (_, batch) = batch_running(&env, "oa", &upstream).await;
+    let started = std::time::Instant::now();
+    let (status, headers, _) = call(&env.app, &env.token, "/v1/chat/completions", &[], request_in(Dialect::OpenAi, "oa", false)).await;
+    assert_eq!((status, headers.get("x-ai-class").unwrap().to_str().unwrap()), (StatusCode::OK, "interactive"));
+    assert!(started.elapsed() < Duration::from_millis(750), "it did not wait for the batch request to end: {:?}", started.elapsed());
+    assert!(!batch.is_finished(), "the batch request is still being answered");
+    let (status, headers, body) = batch.await.unwrap();
+    assert_eq!((status, headers.get("x-ai-class").unwrap().to_str().unwrap()), (StatusCode::OK, "batch"), "{body}");
+    assert_eq!(json_of(&body)["choices"][0]["message"]["content"], "hello", "a whole answer, as ever");
+    assert_eq!(upstream.requests().len(), 3, "the batch request was sent again");
+    let streamed: Vec<bool> = upstream.requests().iter().map(|sent| sent["stream"] == true).collect();
+    assert_eq!(streamed, [true, false, true], "a batch step that may be stopped is streamed from the row, so that closing it stops the server; the interactive one is asked for whole, as it asked");
+}
+
+/// An interactive request for another model of the group does not wait for the
+/// window's renewal nor for the batch request in hand: the request is stopped,
+/// the window lets the model go, and the batch request runs again after,
+/// holding a use of its own; the window's caller hears `yield` when it renews.
+#[tokio::test]
+async fn an_interactive_request_for_another_model_stops_the_batch_under_a_window() {
+    let (first, second) = (Fake::slow(400), Fake::new());
+    let rows = json!([
+        row("openai", &openai_upstream(first.clone()).await, "one", "g1", json!({"max_parallel": 2})),
+        row("openai", &openai_upstream(second.clone()).await, "two", "g1", json!({"model": "qwen"})),
+    ]);
+    let env = env(rows, json!([]), BATCH);
+    let (id, batch) = batch_running(&env, "one", &first).await;
+    let started = std::time::Instant::now();
+    let (status, ..) = call(&env.app, &env.token, "/v1/chat/completions", &[], request_in(Dialect::OpenAi, "two", false)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(started.elapsed() < Duration::from_millis(350), "the chat did not wait for the batch request: {:?}", started.elapsed());
+    let (status, _, body) = batch.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(first.requests().len(), 2, "the batch request was sent again");
+    let (status, _, body) = raw(&env.app, "POST", &env.token, &format!("/v1/windows/{id}/renew"), &[], None).await;
+    assert_eq!((status, json_of(&body)["state"].as_str(), json_of(&body)["reason"].as_str()), (StatusCode::OK, Some("yield"), Some("urgent")), "{body}");
+}
+
+/// A request for a job does not stop the batch request in hand: it goes after.
+#[tokio::test]
+async fn a_job_request_waits_for_the_batch_request_in_hand() {
+    let upstream = Fake::slow(300);
+    let rows = json!([row("openai", &openai_upstream(upstream.clone()).await, "oa", "g1", json!({"max_parallel": 1}))]);
+    let env = env(rows, json!([]), BATCH);
+    let (_, batch) = batch_running(&env, "oa", &upstream).await;
+    let (status, ..) = call(&env.app, &env.token, "/v1/chat/completions", &[("x-ai-priority", "user_job")], request_in(Dialect::OpenAi, "oa", false)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(batch.is_finished(), "the batch request ended first");
+    assert_eq!(upstream.requests().len(), 2, "nothing was sent again");
+}
+
 /// What the arbiter holds is for an admin token to read.
 #[tokio::test]
 async fn the_arbiters_state_is_for_an_admin_token() {

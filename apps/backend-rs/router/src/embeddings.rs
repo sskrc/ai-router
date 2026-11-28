@@ -241,8 +241,9 @@ pub async fn embeddings(State(state): State<AppState>, Extension(principal): Ext
     // a 503). Under a window the window holds it. Taken before the first slot: the call
     // waits for the model without holding the server's turn from others.
     let _used = row_takes_gpu(&row).then(|| serving.choice.use_row(&row));
-    let _use: Option<ModelHeld> = match (&_window, &model) {
-        (None, Some(key)) => Some(use_key_in(serving.gpu, key, class, serving.model_wait).await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_busy").retry_after(5))?),
+    let windowed = _window.as_ref().is_some_and(crate::windows::WindowPermit::attached);
+    let _use: Option<ModelHeld> = match (windowed, &model) {
+        (false, Some(key)) => Some(use_key_in(serving.gpu, key, class, serving.model_wait).await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_busy").retry_after(5))?),
         _ => None,
     };
     let mut vectors: Vec<Vec<f32>> = Vec::with_capacity(asked.inputs.len());

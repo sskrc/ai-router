@@ -14,7 +14,10 @@
 //!    model queues behind a waiter of the same or a more urgent class, so
 //!    that the waiter is not starved by it. A user of a less urgent class
 //!    (batch work) is asked to let go at its next item
-//!    ([`ModelUse::yield_requested`]).
+//!    ([`ModelUse::yield_requested`]); one that waits to be told
+//!    ([`GpuGroups::asked_to_yield`]) hears it as the waiter comes, and a
+//!    `batch` call stops at once for an interactive one
+//!    (batch-preemption-2026-11-29.md).
 //! 4. With no sizes known, the models are loaded one at a time, as before.
 //!    A group whose budget ([`GpuGroups::set_budget`])
 //!    and sizes ([`GpuGroups::observe_size`]) are known takes as many as fit:
@@ -238,7 +241,21 @@ impl ModelGroup {
     /// Whether a use of `key` of `class` is asked to let go: a waiter of a
     /// more urgent class wants another model.
     fn yield_requested(&self, key: &ModelKey, class: LeaseClass) -> bool {
-        self.waiting.iter().any(|waiter| waiter.key != *key && waiter.class < class)
+        self.urgent_waiter(key, class).is_some()
+    }
+
+    /// The most urgent class of the waiters more urgent than `class` that wait
+    /// for the room `key` holds: another model, which does not get its room
+    /// with `key` in use and would with it idle. A waiter that fits beside it,
+    /// or makes its room from idle models, is not one (with a budget, the
+    /// models that fit are loaded together).
+    fn urgent_waiter(&self, key: &ModelKey, class: LeaseClass) -> Option<LeaseClass> {
+        self.waiting
+            .iter()
+            .filter(|waiter| waiter.key != *key && waiter.class < class)
+            .filter(|waiter| matches!(self.room_with(&waiter.key, None), Room::Busy) && !matches!(self.room_with(&waiter.key, Some(key)), Room::Busy))
+            .map(|waiter| waiter.class)
+            .min()
     }
 
     fn step(&mut self, request: &Request<'_>, now: Instant) -> Step {
@@ -271,6 +288,12 @@ impl ModelGroup {
 
     /// What using `key` takes (rule 4). Does not change the table.
     fn room_for(&self, key: &ModelKey) -> Room {
+        self.room_with(key, None)
+    }
+
+    /// [`Self::room_for`], with the model `idle` counted as if nobody used it.
+    fn room_with(&self, key: &ModelKey, idle: Option<&ModelKey>) -> Room {
+        let in_use = |other: &ModelKey, row: &Row| !row.uses.is_empty() && idle != Some(other);
         if self.rows.contains_key(key) && !self.evicting.contains(key) {
             return Room::Free;
         }
@@ -279,10 +302,10 @@ impl ModelGroup {
         }
         // Rule 2: the others must be idle.
         let others: Vec<(&ModelKey, &Row)> = self.rows.iter().filter(|(other, _)| *other != key).collect();
-        if let Some(room) = self.room_by_size(key, &others) {
+        if let Some(room) = self.room_by_size(key, &others, in_use) {
             return room;
         }
-        if others.iter().any(|(_, row)| !row.uses.is_empty()) {
+        if others.iter().any(|(other, row)| in_use(other, row)) {
             return Room::Busy;
         }
         if others.is_empty() {
@@ -295,7 +318,7 @@ impl ModelGroup {
     /// The sized form of rule 4; `None` when the sizes it needs are not all
     /// known, or the model would not fit the budget alone (then it is taken
     /// one at a time, as a model of unknown size is: it is not kept out).
-    fn room_by_size(&self, key: &ModelKey, others: &[(&ModelKey, &Row)]) -> Option<Room> {
+    fn room_by_size(&self, key: &ModelKey, others: &[(&ModelKey, &Row)], in_use: impl Fn(&ModelKey, &Row) -> bool) -> Option<Room> {
         let available = self.budget?.available();
         let need = self.size_of(key)?;
         let mut used = 0u64;
@@ -309,7 +332,7 @@ impl ModelGroup {
             return Some(Room::Free);
         }
         // Idle models, the one used longest ago first, until it fits.
-        let mut idle: Vec<(&ModelKey, &Row)> = others.iter().copied().filter(|(_, row)| row.uses.is_empty()).collect();
+        let mut idle: Vec<(&ModelKey, &Row)> = others.iter().copied().filter(|(other, row)| !in_use(other, row)).collect();
         idle.sort_by_key(|(_, row)| row.last_used);
         let mut freed = Vec::new();
         for (other, row) in idle {
@@ -341,6 +364,8 @@ pub(super) struct GroupModels {
 pub(super) struct ModelTable {
     groups: Mutex<HashMap<String, ModelGroup>>,
     changed: Notify,
+    /// A request came into a group's queue ([`GpuGroups::asked_to_yield`]).
+    queued: Notify,
     next_seq: AtomicU64,
     /// Tells this table's uses from a use another run of the arbiter gave
     /// out before it restarted.
@@ -353,6 +378,7 @@ impl Default for ModelTable {
         Self {
             groups: Mutex::new(HashMap::new()),
             changed: Notify::new(),
+            queued: Notify::new(),
             next_seq: AtomicU64::new(0),
             epoch: uuid::Uuid::new_v4().simple().to_string()[..8].to_string(),
             evictor: OnceLock::new(),
@@ -451,7 +477,7 @@ impl ModelTable {
             notified.as_mut().enable();
             let now = Instant::now();
             let last = now >= deadline;
-            let (step, lapsed, waits) = {
+            let (step, lapsed, waits, came) = {
                 let mut groups = self.groups.lock();
                 let group = groups.entry(key.group.clone()).or_default();
                 let lapsed = group.prune(now);
@@ -463,7 +489,8 @@ impl ModelTable {
                     Step::Evict(_) => true,
                     Step::Wait => !last,
                 };
-                if stays && !group.waiting.iter().any(|waiter| waiter.seq == seq) {
+                let came = stays && !group.waiting.iter().any(|waiter| waiter.seq == seq);
+                if came {
                     group.waiting.push(Waiter { seq, class, key: key.clone() });
                 }
                 let waits = match step {
@@ -471,8 +498,11 @@ impl ModelTable {
                     Step::Evict(_) => Some(ModelWait::Loading),
                     Step::Wait => Some(ModelWait::Queued { ahead: group.waiting.iter().filter(|other| other.seq != seq && (other.class, other.seq) < (class, seq)).count() }),
                 };
-                (step, lapsed, waits)
+                (step, lapsed, waits, came)
             };
+            if came {
+                self.queued.notify_waiters();
+            }
             // What the request is told changes only when its wait does.
             if let Some(waits) = waits {
                 if told != Some(waits) {
@@ -558,6 +588,16 @@ impl ModelTable {
             self.changed.notify_waiters();
         }
         renewed
+    }
+
+    /// For the use `id` of `key`: `None` when it is not held any more, else the
+    /// most urgent class of a waiter for another model that is more urgent
+    /// than the use.
+    fn urgency(&self, key: &ModelKey, id: &str) -> Option<Option<LeaseClass>> {
+        let groups = self.groups.lock();
+        let group = groups.get(&key.group)?;
+        let used = group.rows.get(key)?.uses.iter().find(|used| used.id == id)?;
+        Some(group.urgent_waiter(key, used.class))
     }
 
     fn yield_requested(&self, key: &ModelKey, id: &str) -> bool {
@@ -770,7 +810,9 @@ impl ModelTable {
                             users: live.len(),
                             size: row.size,
                             idle_seconds: live.is_empty().then(|| now.saturating_duration_since(row.last_used).as_secs()),
-                            yield_requested: live.iter().any(|used| group.yield_requested(key, used.class)),
+                            // Only batch work gives way: a job or an interactive call runs to its end
+                            // (batch-preemption-2026-11-29.md).
+                            yield_requested: live.iter().any(|used| used.class == LeaseClass::Batch && group.yield_requested(key, used.class)),
                         }
                     })
                     .collect();
@@ -799,6 +841,11 @@ impl ModelUse<'_> {
     /// work steps aside for the more urgent).
     pub fn yield_requested(&self) -> bool {
         self.groups.models.yield_requested(&self.key, &self.id)
+    }
+
+    /// [`GpuGroups::asked_to_yield`] for this use.
+    pub async fn asked_to_yield(&self, by: LeaseClass) -> bool {
+        self.groups.asked_to_yield(&self.key, &self.id, by).await
     }
 }
 
@@ -841,6 +888,30 @@ impl GpuGroups {
     /// and give back with.
     pub async fn use_model_leased(&self, key: &ModelKey, class: LeaseClass, holder: &str, lease: Duration, wait: Duration) -> Option<String> {
         self.models.acquire(key, class, Some(holder), Some(lease), wait, &mut |_| {}).await.map(|(id, _)| id)
+    }
+
+    /// Waits until a request of `by` or a more urgent class waits for another
+    /// model of the group than `key`, which the use `id` is of a less urgent
+    /// class than: `true` then, `false` once the use is not held any more.
+    /// Heard as the request comes into the queue, not at a renewal
+    /// (batch-preemption-2026-11-29.md).
+    pub async fn asked_to_yield(&self, key: &ModelKey, id: &str, by: LeaseClass) -> bool {
+        loop {
+            let (queued, changed) = (self.models.queued.notified(), self.models.changed.notified());
+            tokio::pin!(queued, changed);
+            queued.as_mut().enable();
+            changed.as_mut().enable();
+            match self.models.urgency(key, id) {
+                None => return false,
+                Some(Some(class)) if class <= by => return true,
+                Some(_) => {}
+            }
+            tokio::select! {
+                _ = &mut queued => {}
+                _ = &mut changed => {}
+                _ = tokio::time::sleep(RECHECK) => {}
+            }
+        }
     }
 
     /// Extends the use `id` of `holder` by `lease`.
@@ -1116,6 +1187,8 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(batch.yield_requested() && job.yield_requested());
         drop(batch);
+        let shown = gpu.snapshot().into_iter().flat_map(|group| group.models).find(|snapshot| snapshot.model == "gemma4").unwrap();
+        assert!(!shown.yield_requested, "the board does not say a job gives way: it runs to its end");
         drop(job);
         waiter.await.unwrap().unwrap();
 
@@ -1130,6 +1203,74 @@ mod tests {
         assert!(batch.yield_requested(), "an embedding's batch work gives way too");
         drop(batch);
         waiter.await.unwrap().unwrap();
+    }
+
+    /// A use that waits to be asked to yield hears it as soon as a request of
+    /// the class it names waits for another model, not for a less urgent one,
+    /// and stops waiting once it is given back.
+    #[tokio::test(start_paused = true)]
+    async fn a_use_hears_at_once_that_a_more_urgent_request_waits() {
+        let (gpu, _recorder) = table();
+        let batch = gpu.use_model(&key("gemma4"), LeaseClass::Batch, Duration::ZERO).await.unwrap();
+        let mut interactive = Box::pin(batch.asked_to_yield(LeaseClass::Interactive));
+        let job = {
+            let gpu = gpu.clone();
+            tokio::spawn(async move { gpu.use_model(&key("qwen"), LeaseClass::UserJob, WAIT).await.map(|_| ()) })
+        };
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(futures::FutureExt::now_or_never(&mut interactive).is_none(), "a job is not interactive");
+        assert!(batch.asked_to_yield(LeaseClass::UserJob).await, "but a job is asked for");
+        let chat = {
+            let gpu = gpu.clone();
+            tokio::spawn(async move { gpu.use_model(&key("qwen"), LeaseClass::Interactive, WAIT).await.map(|_| ()) })
+        };
+        assert!(tokio::time::timeout(Duration::from_secs(1), &mut interactive).await.expect("heard before a recheck"));
+        drop(interactive);
+        let (key_of, id) = (batch.key().clone(), batch.id.clone());
+        drop(batch);
+        chat.await.unwrap().unwrap();
+        job.await.unwrap().unwrap();
+        assert!(!gpu.asked_to_yield(&key_of, &id, LeaseClass::Interactive).await, "a use given back is not asked");
+    }
+
+    /// With a budget, a waiter that makes its room by unloading an idle model
+    /// does not ask a batch use to yield, not even for the moment it unloads:
+    /// only one that needs the batch model's room does.
+    #[tokio::test(start_paused = true)]
+    async fn only_a_waiter_that_needs_the_room_asks_a_batch_use_to_yield() {
+        let (gpu, recorder) = table();
+        gpu.set_budget("gpu1", Some(12 << 30), 0);
+        for (model, gb) in [("m1", 6u64), ("m2", 5), ("m3", 4), ("big", 10)] {
+            gpu.observe_size(&key(model), gb << 30);
+        }
+        let batch = gpu.use_model(&key("m1"), LeaseClass::Batch, Duration::ZERO).await.unwrap();
+        // m3 is loaded and idle; m1 and m3 take 10 of 12, and m2 (5) fits once m3 goes.
+        drop(gpu.use_model(&key("m3"), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+        let watch = {
+            let (gpu, key, id) = (gpu.clone(), key("m1"), batch.id.clone());
+            tokio::spawn(async move { gpu.asked_to_yield(&key, &id, LeaseClass::Interactive).await })
+        };
+        tokio::task::yield_now().await;
+        // m3 takes long to unload: m2 waits in the queue all that time.
+        recorder.slow.store(true, Ordering::Relaxed);
+        let chat = {
+            let gpu = gpu.clone();
+            tokio::spawn(async move { gpu.use_model(&key("m2"), LeaseClass::Interactive, WAIT).await.map(drop) })
+        };
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        assert_eq!(gpu.snapshot()[0].model_waiting, 1, "m2 waits while m3 is unloaded");
+        assert!(!watch.is_finished() && !batch.yield_requested(), "m1 is not in m2's way");
+        chat.abort();
+        let _ = chat.await;
+        recorder.slow.store(false, Ordering::Relaxed);
+        // A model that needs m1's room does ask it.
+        let big = {
+            let gpu = gpu.clone();
+            tokio::spawn(async move { gpu.use_model(&key("big"), LeaseClass::Interactive, WAIT).await.map(drop) })
+        };
+        assert!(tokio::time::timeout(Duration::from_secs(1), watch).await.expect("heard at once").unwrap(), "big needs m1's room");
+        drop(batch);
+        big.await.unwrap().expect("granted");
     }
 
     /// A use is given back when its holder panics.

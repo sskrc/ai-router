@@ -84,7 +84,7 @@ pub async fn run(state: &AppState, row: &AiEndpoint, part: Part) -> Result<Found
     let was_loaded = crate::benchmark::measure::in_table(state, row).is_some();
     let trial = async {
         let serving = &state.serving;
-        let _slot = serving.take_slot(&model, Caller::of("admin-check", None), |_| {}).await?;
+        let _slot = serving.take_slot(&model, Caller::of("admin-check", None), LeaseClass::UserJob, |_| {}).await?;
         let _held = serving.take_model(&model, LeaseClass::UserJob, false).await?;
         // What was found of the model before stands for what this trial does not try (how it thinks, for the image).
         let row = state.liveness.checks().fill(model.wire());

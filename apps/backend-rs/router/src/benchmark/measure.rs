@@ -299,7 +299,7 @@ async fn take_turn(state: &AppState, row: &AiEndpoint, family: Family, cancel: &
         match family {
             Family::Llm => {
                 let model = llm_models(std::slice::from_ref(row)).into_iter().next().ok_or_else(|| Fail::new("internal", "LLM の行を読めませんでした。"))?;
-                let slot = serving.take_slot(&model, Caller::of(owner, None), |_| {}).await.map_err(|_| busy("rows_busy"))?;
+                let slot = serving.take_slot(&model, Caller::of(owner, None), CLASS, |_| {}).await.map_err(|_| busy("rows_busy"))?;
                 parts.push(Box::new(slot));
                 let held = serving.take_model(&model, CLASS, false).await.map_err(|_| busy("model_busy"))?;
                 parts.push(Box::new(held));

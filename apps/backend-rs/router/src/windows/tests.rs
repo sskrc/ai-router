@@ -331,3 +331,58 @@ async fn two_requests_at_once_make_one_window() {
     assert_eq!(rig.windows.snapshot().windows.len(), 1);
     assert_eq!(users(rig.gpu, "m1"), 1);
 }
+
+/// An interactive caller that waits for another model is heard at once, not at
+/// the next renewal: the window closes, a request its caller sends before it
+/// hears `yield` is taken holding a use of its own, and the window's use goes
+/// as soon as no request leans on it (batch-preemption-2026-11-29.md).
+#[tokio::test(start_paused = true)]
+async fn an_interactive_caller_is_heard_at_once_and_the_window_lets_go() {
+    let rig = new_rig();
+    let a = rig.open("a", "m1", 100).await.unwrap();
+    let mut running = rig.windows.enter("a", &a.id, &["m1"]).unwrap();
+    assert!(running.attached());
+    assert_eq!(running.model_use().map(|(key, _)| key), Some(key("m1")), "the window holds the model for it");
+    let chat = {
+        let gpu = rig.gpu;
+        tokio::spawn(async move { gpu.use_model(&key("m2"), LeaseClass::Interactive, Duration::from_secs(120)).await.map(drop) })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(rig.windows.snapshot().windows[0].yielding, Some(Why::Urgent), "closing before any renewal");
+    assert!(!chat.is_finished(), "a request leans on the window's use");
+
+    let next = rig.windows.enter("a", &a.id, &["m1"]).expect("the caller has not heard yet");
+    assert!(!next.attached() && next.model_use().is_none(), "it holds a use of its own");
+    // The running request is stopped for the chat: it lets go of the window's use.
+    running.detach();
+    tokio::time::timeout(Duration::from_secs(1), chat).await.expect("the chat has its model at once").unwrap().expect("granted");
+    assert_eq!(*rig.recorder.evicted.lock(), ["m1"]);
+
+    tokio::time::advance(Duration::from_secs(25)).await;
+    let renewed = rig.windows.renew("a", &a.id, None).expect("the grace runs from the renewal, not from the chat's coming");
+    assert_eq!(renewed.yield_for, Some(Why::Urgent), "the caller hears it at its renewal");
+    assert_eq!(renewed.expires_in_seconds, 30);
+    assert_eq!(rig.windows.enter("a", &a.id, &["m1"]).err(), Some(Refusal::Closing), "and sends no more");
+    drop((running, next));
+    rig.windows.close("a", &a.id);
+}
+
+/// A job that waits for another model closes the window too, but the
+/// requests in hand run to their end before the window's use goes.
+#[tokio::test(start_paused = true)]
+async fn a_job_waits_for_the_requests_in_hand() {
+    let rig = new_rig();
+    let a = rig.open("a", "m1", 100).await.unwrap();
+    let running = rig.windows.enter("a", &a.id, &["m1"]).unwrap();
+    let job = {
+        let gpu = rig.gpu;
+        tokio::spawn(async move { gpu.use_model(&key("m2"), LeaseClass::UserJob, Duration::from_secs(120)).await.map(drop) })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(rig.windows.snapshot().windows[0].yielding, Some(Why::Urgent));
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert!(!job.is_finished(), "the request in hand is not stopped for a job");
+    drop(running);
+    tokio::time::timeout(Duration::from_secs(1), job).await.expect("the job has its model once it ended").unwrap().expect("granted");
+    rig.windows.close("a", &a.id);
+}

@@ -31,6 +31,16 @@
 //!
 //! The router remembers nothing across a restart: a window lapses a lease
 //! after its last renewal, and the caller starts again.
+//!
+//! A more urgent caller is heard as it comes, not at the next renewal
+//! (batch-preemption-2026-11-29.md). The window starts to close then (the
+//! caller is told `yield` at its renewal, as before), and gives its use of the
+//! model back as soon as no request under it leans on it: at once, for an
+//! interactive caller, whose wait stops the requests that may be stopped
+//! (they run again later, holding a use of their own, and their callers are
+//! not told); when the requests in hand end, for a job. A request that comes
+//! before the caller heard `yield` is taken the same way, holding a use of its
+//! own behind the more urgent caller, rather than refused.
 
 use crate::config::ArbiterConfig;
 use parking_lot::Mutex;
@@ -130,7 +140,8 @@ pub enum Refusal {
     Unknown,
     /// The window is for another model.
     WrongRow,
-    /// The window was told to yield: no new request goes in.
+    /// The window was told to yield, and its caller heard it: no new request
+    /// goes in.
     Closing,
     /// `max_in_flight` requests are running already.
     Full,
@@ -139,6 +150,9 @@ pub enum Refusal {
 struct Closing {
     why: Why,
     deadline: Instant,
+    /// The caller was told (a renewal answered `yield`): a request under the
+    /// window is refused from then on.
+    told: bool,
 }
 
 struct Window {
@@ -151,7 +165,11 @@ struct Window {
     oldest_age_seconds: u64,
     max_in_flight: usize,
     in_flight: usize,
-    /// The arbiter's use of the model, for the window's length.
+    /// The requests in flight that lean on the window's use of the model
+    /// (the others hold a use of their own, [`WindowPermit::detach`]).
+    attached: usize,
+    /// The arbiter's use of the model, until the window closes and no request
+    /// leans on it.
     use_id: Option<String>,
     expires: Instant,
     closing: Option<Closing>,
@@ -200,13 +218,46 @@ pub struct Windows {
 pub struct WindowPermit {
     windows: Arc<Windows>,
     id: String,
+    /// Whether the request leans on the window's use of the model.
+    attached: bool,
+}
+
+impl WindowPermit {
+    /// Whether the window's use of the model holds the model for this
+    /// request; when not, the request takes a use of its own.
+    pub fn attached(&self) -> bool {
+        self.attached
+    }
+
+    /// The window's use of the model (its model and id), while it holds one
+    /// for this request.
+    pub fn model_use(&self) -> Option<(ModelKey, String)> {
+        if !self.attached {
+            return None;
+        }
+        let state = self.windows.state.lock();
+        let window = state.windows.get(&self.id)?;
+        Some((window.key.clone(), window.use_id.clone()?))
+    }
+
+    /// The request stops leaning on the window's use (it was stopped for an
+    /// interactive caller and takes a use of its own when it runs again).
+    pub fn detach(&mut self) {
+        if std::mem::replace(&mut self.attached, false) {
+            self.windows.let_go(&self.id, |window| window.attached = window.attached.saturating_sub(1));
+        }
+    }
 }
 
 impl Drop for WindowPermit {
     fn drop(&mut self) {
-        if let Some(window) = self.windows.state.lock().windows.get_mut(&self.id) {
+        let attached = self.attached;
+        self.windows.let_go(&self.id, |window| {
             window.in_flight = window.in_flight.saturating_sub(1);
-        }
+            if attached {
+                window.attached = window.attached.saturating_sub(1);
+            }
+        });
     }
 }
 
@@ -337,11 +388,50 @@ impl Windows {
         ours && !state.windows.values().any(|window| window.key.group == key.group && window.key != *key && self.protected(window, now))
     }
 
+    /// Changes the window `id` by `change`, and gives its use of the model back
+    /// when it closes and no request leans on it any more.
+    fn let_go(&self, id: &str, change: impl FnOnce(&mut Window)) {
+        let released = {
+            let mut state = self.state.lock();
+            let Some(window) = state.windows.get_mut(id) else { return };
+            change(window);
+            self.release_if_idle(window)
+        };
+        if released {
+            self.changed.notify_waiters();
+        }
+    }
+
+    /// Gives back the use of a window that makes way for a more urgent caller
+    /// and that no request leans on; whether it did. A window closing for
+    /// another reason keeps it until its caller gives it back or it lapses.
+    fn release_if_idle(&self, window: &mut Window) -> bool {
+        if window.closing.as_ref().is_none_or(|closing| closing.why != Why::Urgent) || window.attached > 0 {
+            return false;
+        }
+        let Some(use_id) = window.use_id.take() else { return false };
+        self.gpu.release_model(&use_id, &window.id);
+        true
+    }
+
+    /// A more urgent caller waits for another model of the window's group:
+    /// the window closes (the caller hears `yield` at its next renewal) and
+    /// gives its use back once no request leans on it.
+    /// The grace runs from when the caller hears it, at its renewal, as before.
+    fn urgent(&self, id: &str) {
+        self.let_go(id, |window| {
+            if window.closing.is_none() {
+                window.closing = Some(Closing { why: Why::Urgent, deadline: window.expires, told: false });
+            }
+        });
+        self.changed.notify_waiters();
+    }
+
     fn granted(&self, window: &Window) -> Granted {
         Granted { id: window.id.clone(), row: window.row.clone(), max_in_flight: window.max_in_flight, lease_seconds: self.config.lease.as_secs() }
     }
 
-    async fn try_open(&self, token: &str, work: &Work, max_in_flight: usize, ask: Ask) -> Option<Granted> {
+    async fn try_open(self: &Arc<Self>, token: &str, work: &Work, max_in_flight: usize, ask: Ask) -> Option<Granted> {
         let marker = (token.to_string(), work.key.clone());
         {
             let mut state = self.lock();
@@ -383,11 +473,22 @@ impl Windows {
             oldest_age_seconds: ask.oldest_age_seconds,
             max_in_flight,
             in_flight: 0,
-            use_id,
+            attached: 0,
+            use_id: use_id.clone(),
             expires: now + self.config.lease,
             closing: None,
         };
         let granted = self.granted(&window);
+        // A job or an interactive caller that comes to wait for another model is
+        // heard at once (`GpuGroups::asked_to_yield`); the watch ends with the use.
+        if let Some(use_id) = use_id {
+            let (windows, key, id) = (self.clone(), work.key.clone(), window.id.clone());
+            tokio::spawn(async move {
+                if windows.gpu.asked_to_yield(&key, &use_id, LeaseClass::UserJob).await {
+                    windows.urgent(&id);
+                }
+            });
+        }
         state.windows.insert(window.id.clone(), window);
         state.demands.retain(|demand| !(demand.token == token && demand.key == work.key));
         state.served.insert(token.to_string(), now);
@@ -402,7 +503,7 @@ impl Windows {
     /// A window for `work` for the token: the one it holds, or a new one when
     /// its turn comes, waiting up to `wait` (at most [`MAX_WAIT`]). `None`
     /// when none was given in that time; the caller asks again.
-    pub async fn open(&self, token: &str, work: &Work, ask: Ask, max_in_flight: usize, wait: Duration) -> Option<Granted> {
+    pub async fn open(self: &Arc<Self>, token: &str, work: &Work, ask: Ask, max_in_flight: usize, wait: Duration) -> Option<Granted> {
         let deadline = Instant::now() + wait.min(MAX_WAIT);
         self.post(token, work, ask);
         loop {
@@ -444,6 +545,10 @@ impl Windows {
                 window.pending = ask.pending;
                 window.oldest_age_seconds = ask.oldest_age_seconds;
             }
+            // Closing and not told yet: the caller hears it now, and its grace runs from here.
+            if let Some(closing) = window.closing.as_mut().filter(|closing| !closing.told) {
+                closing.deadline = now + self.config.grace;
+            }
             (window.key.clone(), window.started, window.use_id.clone(), window.closing.as_ref().map(|closing| closing.deadline))
         };
         // A window told to yield is not extended past the time it was given.
@@ -484,13 +589,17 @@ impl Windows {
                 None
             };
             if let Some(why) = why {
-                window.closing = Some(Closing { why, deadline: now + self.config.grace });
+                window.closing = Some(Closing { why, deadline: now + self.config.grace, told: true });
                 window.expires = now + self.config.grace;
                 if let Some(use_id) = &use_id {
                     self.gpu.renew_model(use_id, id, self.config.grace);
                 }
             }
         }
+        if let Some(closing) = window.closing.as_mut() {
+            closing.told = true;
+        }
+        let released = self.release_if_idle(window);
         let answer = Renewed {
             yield_for: window.closing.as_ref().map(|closing| closing.why),
             max_in_flight: window.max_in_flight,
@@ -498,7 +607,7 @@ impl Windows {
         };
         let newly = told && answer.yield_for.is_some();
         drop(state);
-        if newly {
+        if newly || released {
             // What waits for the model may look at it again.
             self.changed.notify_waiters();
         }
@@ -524,14 +633,20 @@ impl Windows {
         if !rows.contains(&window.row.as_str()) {
             return Err(Refusal::WrongRow);
         }
-        if window.closing.is_some() {
+        if window.closing.as_ref().is_some_and(|closing| closing.told) {
             return Err(Refusal::Closing);
         }
         if window.in_flight >= window.max_in_flight {
             return Err(Refusal::Full);
         }
         window.in_flight += 1;
-        Ok(WindowPermit { windows: self.clone(), id: id.to_string() })
+        // Closing, and the caller not told yet: the request is taken, holding a
+        // use of its own behind the caller the window makes way for.
+        let attached = window.closing.is_none();
+        if attached {
+            window.attached += 1;
+        }
+        Ok(WindowPermit { windows: self.clone(), id: id.to_string(), attached })
     }
 
     /// The row of the window `id` of `token`: what a request under it is for.

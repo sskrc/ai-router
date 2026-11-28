@@ -43,6 +43,18 @@ impl ModelHeld {
     pub fn is_fresh(&self) -> bool {
         self.fresh
     }
+
+    /// Ends when a request of `by` or a more urgent class waits for another
+    /// model of the group (`GpuGroups::asked_to_yield`); never for a hosted
+    /// row, which holds no device, or once the use is given back.
+    pub async fn asked_to_yield(&self, by: LeaseClass) {
+        if let Some(used) = &self._use {
+            if used.asked_to_yield(by).await {
+                return;
+            }
+        }
+        std::future::pending::<()>().await
+    }
 }
 
 /// Whether a row's calls take a device of ours (or of an AI node of ours):

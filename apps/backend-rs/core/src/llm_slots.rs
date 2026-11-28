@@ -30,8 +30,15 @@
 //!
 //! The class of a call goes before the users' turns: a call of a more urgent
 //! class (`LeaseClass`) is given a slot before any of a less urgent one, and
-//! the turns of the users are taken within a class. The chat's calls are all
-//! `Interactive`, which leaves the order as it was. The AI-Router's embedding
+//! the turns of the users are taken within a class. The compatible chat API
+//! gives its calls their own class (`acquire_for`; before 2026-11-29 it gave
+//! every call `Interactive`, urgent-during-batch-2026-11-25.md G1).
+//!
+//! A slot is not taken from its holder, with one exception: a `batch` call
+//! that said it may be stopped ([`LlmSlot::preemptible`]) is told to stop
+//! when an `Interactive` call waits and no slot is free, and comes back
+//! ([`LlmSlots::acquire_again`]) at the head of its class, behind every more
+//! urgent call (batch-preemption-2026-11-29.md). The AI-Router's embedding
 //! server is kept by the same queue (`acquire_for`, ai-router-2026-11-01.md
 //! section 9): its caller gives the server one batch at a time and takes a
 //! slot for each, so a search's query passes the rest of an index's thousand
@@ -154,11 +161,26 @@ struct Queue {
     served_users: HashMap<Caller, u64>,
     grants: u64,
     arrivals: u64,
+    /// The slots held now, by the number of their grant.
+    holders: HashMap<u64, Holder>,
+}
+
+/// A held slot, as the queue sees it.
+struct Holder {
+    class: LeaseClass,
+    /// Told to stop when an interactive call needs the slot; `None` for a
+    /// call that may not be stopped, or one already told.
+    stop: Option<oneshot::Sender<()>>,
+    /// Told to stop: its slot is on its way to the call it makes way for.
+    told: bool,
 }
 
 struct Waiter {
     ticket: u64,
     class: LeaseClass,
+    /// A call stopped to make way, back in the queue: ahead of the rest of its
+    /// class.
+    again: bool,
     caller: Caller,
     wake: oneshot::Sender<LlmSlot>,
 }
@@ -190,6 +212,8 @@ fn interleave<T: Copy>(lines: Vec<Vec<T>>) -> Vec<T> {
 pub struct LlmSlot {
     rows: Rows,
     row: String,
+    /// The number of its grant.
+    id: u64,
 }
 
 impl Queue {
@@ -207,13 +231,15 @@ impl Queue {
     fn order(&self) -> Vec<u64> {
         let mut order = Vec::with_capacity(self.waiting.len());
         for class in [LeaseClass::Interactive, LeaseClass::UserJob, LeaseClass::Batch] {
+            // The calls that were stopped to make way go first, as they came back.
+            order.extend(self.waiting.iter().filter(|waiter| waiter.class == class && waiter.again).map(|waiter| waiter.ticket));
             order.extend(self.order_in(class));
         }
         order
     }
 
     fn order_in(&self, class: LeaseClass) -> Vec<u64> {
-        let waiting: Vec<&Waiter> = self.waiting.iter().filter(|waiter| waiter.class == class).collect();
+        let waiting: Vec<&Waiter> = self.waiting.iter().filter(|waiter| waiter.class == class && !waiter.again).collect();
         let parties = grouped(waiting, |waiter| &*waiter.caller.party, |waiter| self.served.get(&waiter.caller.party).copied().unwrap_or(0));
         let lines = parties
             .into_iter()
@@ -235,14 +261,40 @@ impl Queue {
             self.grants += 1;
             self.served.insert(waiter.caller.party.clone(), self.grants);
             self.served_users.insert(waiter.caller, self.grants);
-            granted.push((waiter.wake, LlmSlot { rows: rows.clone(), row: row.to_string() }));
+            self.holders.insert(self.grants, Holder { class: waiter.class, stop: None, told: false });
+            granted.push((waiter.wake, LlmSlot { rows: rows.clone(), row: row.to_string(), id: self.grants }));
         }
         if self.served.len() > 64 || self.served_users.len() > 64 {
             let floor = self.grants.saturating_sub(REMEMBERED_GRANTS);
             self.served.retain(|_, grant| *grant > floor);
             self.served_users.retain(|_, grant| *grant > floor);
         }
+        self.preempt();
         granted
+    }
+
+    /// Tells as many `batch` calls that may be stopped to stop as there are
+    /// interactive calls waiting with no slot on its way to them: the ones
+    /// given their slot last first, which lose the least.
+    fn preempt(&mut self) {
+        let wanted = self.waiting.iter().filter(|waiter| waiter.class == LeaseClass::Interactive).count();
+        let coming = self.holders.values().filter(|holder| holder.told).count() + self.limit.saturating_sub(self.held);
+        let mut needed = wanted.saturating_sub(coming);
+        if needed == 0 {
+            return;
+        }
+        let mut stoppable: Vec<u64> = self.holders.iter().filter(|(_, holder)| holder.class == LeaseClass::Batch && holder.stop.is_some()).map(|(id, _)| *id).collect();
+        stoppable.sort_unstable_by(|a, b| b.cmp(a));
+        for id in stoppable {
+            if needed == 0 {
+                break;
+            }
+            let Some(holder) = self.holders.get_mut(&id) else { continue };
+            if holder.stop.take().is_some_and(|stop| stop.send(()).is_ok()) {
+                holder.told = true;
+                needed -= 1;
+            }
+        }
     }
 }
 
@@ -260,6 +312,7 @@ impl Drop for LlmSlot {
             let mut rows = self.rows.lock();
             let Some(queue) = rows.get_mut(&self.row) else { return };
             queue.held = queue.held.saturating_sub(1);
+            queue.holders.remove(&self.id);
             let granted = queue.grant(&self.rows, &self.row);
             if queue.idle() {
                 rows.remove(&self.row);
@@ -267,6 +320,33 @@ impl Drop for LlmSlot {
             granted
         };
         hand_over(granted);
+    }
+}
+
+impl LlmSlot {
+    /// Says that the call holding this slot may be stopped for an interactive
+    /// call that waits for the row. The future ends when it is told to stop
+    /// (at once, if one waits already); it never ends for a slot that is not
+    /// `batch`, or one not told. The call that stops gives the slot back and
+    /// waits again with [`LlmSlots::acquire_again`].
+    pub fn preemptible(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let (stop, stopped) = oneshot::channel();
+        {
+            let mut rows = self.rows.lock();
+            if let Some(queue) = rows.get_mut(&self.row) {
+                if let Some(holder) = queue.holders.get_mut(&self.id) {
+                    if holder.class == LeaseClass::Batch && !holder.told {
+                        holder.stop = Some(stop);
+                        queue.preempt();
+                    }
+                }
+            }
+        }
+        async move {
+            if stopped.await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
     }
 }
 
@@ -334,9 +414,37 @@ impl LlmSlots {
         user: impl Into<Caller>,
         class: LeaseClass,
         patience: Patience,
+        on_wait: impl FnMut(usize),
+    ) -> Result<LlmSlot, SlotTimeout> {
+        self.wait_for(key, limit, user.into(), class, false, patience, on_wait).await
+    }
+
+    /// [`Self::acquire_for`] for a call that was stopped to make way
+    /// ([`LlmSlot::preemptible`]): it goes ahead of every call of its class
+    /// that has not run yet, behind the more urgent ones.
+    pub async fn acquire_again(
+        &self,
+        key: &str,
+        limit: usize,
+        user: impl Into<Caller>,
+        class: LeaseClass,
+        patience: Patience,
+        on_wait: impl FnMut(usize),
+    ) -> Result<LlmSlot, SlotTimeout> {
+        self.wait_for(key, limit, user.into(), class, true, patience, on_wait).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn wait_for(
+        &self,
+        key: &str,
+        limit: usize,
+        caller: Caller,
+        class: LeaseClass,
+        again: bool,
+        patience: Patience,
         mut on_wait: impl FnMut(usize),
     ) -> Result<LlmSlot, SlotTimeout> {
-        let caller = user.into();
         let (wake, mut slot) = oneshot::channel();
         let ticket = {
             let mut rows = self.rows.lock();
@@ -344,7 +452,7 @@ impl LlmSlots {
             queue.limit = limit.max(1);
             queue.arrivals += 1;
             let ticket = queue.arrivals;
-            queue.waiting.push(Waiter { ticket, class, caller, wake });
+            queue.waiting.push(Waiter { ticket, class, again, caller, wake });
             ticket
         };
         // Every call goes through the queue, so that the slots are given in
@@ -570,6 +678,89 @@ mod tests {
             task.await.unwrap();
         }
         assert_eq!(*order.lock(), ["d-chat", "c-job", "a-batch-1", "b-batch", "a-batch-2"]);
+    }
+
+    async fn queued(slots: &LlmSlots, key: &str, count: usize) {
+        while slots.waiting_for(key) < count {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    fn stopped(stop: &mut (impl std::future::Future<Output = ()> + Unpin)) -> bool {
+        futures::FutureExt::now_or_never(stop).is_some()
+    }
+
+    /// An interactive call that finds no slot stops a `batch` call that said it
+    /// may be stopped; the stopped call comes back ahead of the batch calls that
+    /// have not run, behind the interactive one (batch-preemption-2026-11-29.md).
+    #[tokio::test]
+    async fn an_interactive_call_stops_a_batch_call_and_it_comes_back_first() {
+        let slots = Arc::new(LlmSlots::default());
+        let patience = Patience::up_to(LONG);
+        let held = slots.acquire_for("row", 1, "rag", LeaseClass::Batch, patience, |_| {}).await.unwrap();
+        let mut stop = Box::pin(held.preemptible());
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let later = tokio::spawn({
+            let (slots, order) = (slots.clone(), order.clone());
+            async move {
+                let slot = slots.acquire_for("row", 1, "other", LeaseClass::Batch, patience, |_| {}).await.unwrap();
+                order.lock().push("batch that waited");
+                drop(slot);
+            }
+        });
+        queued(&slots, "row", 1).await;
+        tokio::task::yield_now().await;
+        assert!(!stopped(&mut stop), "a batch call that waits does not stop another");
+        let chat = tokio::spawn({
+            let (slots, order) = (slots.clone(), order.clone());
+            async move {
+                let slot = slots.acquire_for("row", 1, "chat", LeaseClass::Interactive, patience, |_| {}).await.unwrap();
+                order.lock().push("interactive");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                drop(slot);
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(2), &mut stop).await.expect("the batch call is told to stop");
+        drop(held);
+        let again = slots.acquire_again("row", 1, "rag", LeaseClass::Batch, patience, |_| {}).await.unwrap();
+        order.lock().push("stopped batch");
+        drop(again);
+        for task in [later, chat] {
+            task.await.unwrap();
+        }
+        assert_eq!(*order.lock(), ["interactive", "stopped batch", "batch that waited"]);
+    }
+
+    /// Only an interactive call stops anything, only a `batch` call that said it
+    /// may be stopped is stopped, and not while a slot is free.
+    #[tokio::test]
+    async fn a_job_or_a_free_slot_stops_nothing() {
+        let slots = Arc::new(LlmSlots::default());
+        let patience = Patience::up_to(LONG);
+        let batch = slots.acquire_for("row", 2, "rag", LeaseClass::Batch, patience, |_| {}).await.unwrap();
+        let mut stop = Box::pin(batch.preemptible());
+        let _chat = slots.acquire_for("row", 2, "chat", LeaseClass::Interactive, patience, |_| {}).await.unwrap();
+        assert!(!stopped(&mut stop), "the interactive call had a free slot");
+        let job = tokio::spawn({
+            let slots = slots.clone();
+            async move { slots.acquire_for("row", 2, "job", LeaseClass::UserJob, patience, |_| {}).await.map(drop) }
+        });
+        queued(&slots, "row", 1).await;
+        tokio::task::yield_now().await;
+        assert!(!stopped(&mut stop), "a job waits for the batch call to end");
+        drop(batch);
+        job.await.unwrap().unwrap();
+
+        let unstoppable = slots.acquire_for("one", 1, "rag", LeaseClass::Batch, patience, |_| {}).await.unwrap();
+        let chat = tokio::spawn({
+            let slots = slots.clone();
+            async move { slots.acquire_for("one", 1, "chat", LeaseClass::Interactive, patience, |_| {}).await.map(drop) }
+        });
+        queued(&slots, "one", 1).await;
+        // Said only now: an interactive call that waits already stops it at once.
+        tokio::time::timeout(Duration::from_secs(2), unstoppable.preemptible()).await.expect("told at once");
+        drop(unstoppable);
+        chat.await.unwrap().unwrap();
     }
 
     /// A call stops waiting at its end, leaves the queue, and the row goes
