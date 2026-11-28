@@ -184,7 +184,7 @@ POST /admin/endpoints/unload   {"row_id": "<行の id>"}
 → 200 {"released": true | false, "detail"?: "<補足>"}
 ```
 
-- `released: false` は失敗の HTTP 状態ではなく、理由を `detail` に日本語で言います: 行がモデルを持つ LLM の行でない・Anthropic の行 (下ろす仕組みが無い)・`router_mode` が真でない `openai` 行・モデルを今使っている処理がある・サーバーが断った・まだ載っている、など。行の id が無ければ `404 not_found`。下ろし方は、Ollama は `keep_alive: 0`、`router_mode` が真の llama-server は `POST /models/unload`、`strata` 行は `POST /v1/unload` (処理中は `409` で、`released: false` と理由) で、GPU の順番待ちが別のモデルのために下ろすときと同じです。
+- `released: false` は失敗の HTTP 状態ではなく、理由を `detail` に日本語で言います: 行がモデルを持つ LLM の行でない・Anthropic の行 (下ろす仕組みが無い)・`router_mode` が真でない `openai` 行・モデルを今使っている処理がある・サーバーが断った・まだ載っている、など。行の id が無ければ `404 not_found`。下ろし方は、Ollama は `keep_alive: 0`、`router_mode` が真の llama-server は `POST /models/unload`、`strata` 行は `POST /v1/unload` (処理中は `409` で、`released: false` と理由。行の URL が llama-swap なら、`/health` が JSON でないのでそうと分かり、`POST /api/models/unload/<行の model>` でその行のモデルだけを下ろし、`GET /running` で消えたのを確かめる。sskrc/ai-router#21) で、GPU の順番待ちが別のモデルのために下ろすときと同じです。
 
 ### 6.3 `POST /admin/benchmarks`・`GET /admin/benchmarks`・`DELETE /admin/benchmarks` (R2。実装済み)
 

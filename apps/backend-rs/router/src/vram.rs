@@ -622,6 +622,30 @@ mod tests {
         assert!(gpu.is_loaded(&endpoint_key(&table[0])), "a server that is down is not taken for one that let go");
     }
 
+    /// Two `strata` rows at one llama-swap (strata-llama-swap-2026-11-28.md, #21):
+    /// its `/health` is a plain `OK`, and `/running` names each running model as the
+    /// rows do. The one it runs is loaded, the other leaves.
+    #[tokio::test]
+    async fn strata_rows_behind_llama_swap_say_what_it_runs() {
+        let http = ai_router_core::http::Clients::new().unwrap().llm();
+        let swap = serve(
+            Router::new()
+                .route("/health", get(|| async { "OK" }))
+                .route("/running", get(|| async { Json(json!({"running": [{"model": "b", "state": "ready"}]})) })),
+        )
+        .await;
+        let two = rows(&json!([
+            {"service": "strata", "url": swap, "id": "a", "group": "V100", "model": "a"},
+            {"service": "strata", "url": swap, "id": "b", "group": "V100", "model": "b"}
+        ]).to_string());
+        let gpu = gpu();
+        drop(gpu.use_model(&endpoint_key(&two[0]), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        measure(gpu, &two, &http).await;
+        assert!(gpu.is_loaded(&endpoint_key(&two[1])), "the model it runs is added");
+        assert!(!gpu.is_loaded(&endpoint_key(&two[0])), "the one it does not run leaves");
+    }
+
     /// The case that was missed: a Strata that holds a model the router did not load (it
     /// restarted since), in the group of another model. The round puts it in the table;
     /// the call of the other model then has the arbiter unload it, through Strata's own

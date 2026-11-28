@@ -199,7 +199,8 @@ impl LlmProvider {
     }
 
     /// Whether the server lets go of a model when told ([`LlmServer::release`]):
-    /// Ollama's `keep_alive: 0`, Strata's `POST /v1/unload`.
+    /// Ollama's `keep_alive: 0`, Strata's `POST /v1/unload` (or, behind a
+    /// llama-swap, its `POST /api/models/unload/<model>`).
     pub fn unloads(self) -> bool {
         matches!(self, Self::Ollama | Self::Strata)
     }
@@ -402,16 +403,19 @@ impl LlmServer {
     }
 
     /// The models the server holds in memory, for the arbiter's table to follow
-    /// (`GET /health` of Strata; `GET /models` of a llama-server in router mode, the
+    /// (`GET /health` of Strata, `GET /running` of a llama-swap in front of it;
+    /// `GET /models` of a llama-server in router mode, the
     /// `status` of each model). The servers that do not say, say [`Resident::NoSay`].
     pub async fn resident(&self, timeout: Duration) -> Resident {
         match &self.wire {
-            Wire::Anthropic { http, endpoint } if self.strata => match crate::strata::health(http, endpoint, timeout).await {
+            Wire::Anthropic { http, endpoint } if self.strata => match crate::strata::holds(http, endpoint, timeout).await {
                 Err(()) => Resident::Unreachable,
-                Ok(health) => match health.loaded {
+                Ok(crate::strata::Holds::Strata(health)) => match health.loaded {
                     None => Resident::NoSay,
                     Some(loaded) => Resident::Models { loaded: if loaded { health.model.into_iter().collect() } else { Vec::new() }, single: true },
                 },
+                // A llama-swap names its models as the rows do (strata-llama-swap-2026-11-28.md).
+                Ok(crate::strata::Holds::Swap(running)) => Resident::Models { loaded: running, single: false },
             },
             Wire::OpenAi { http, endpoint } if self.router_mode => {
                 let root = oai::Endpoint { base_url: endpoint.server_root(), api_key: endpoint.api_key.clone() };
@@ -479,7 +483,7 @@ impl LlmServer {
                     RouterUnload::StillLoaded => Release::StillLoaded,
                 }
             }
-            Wire::Anthropic { http, endpoint } if self.strata => crate::strata::unload(http, endpoint, crate::strata::UNLOAD_CHECKS, crate::strata::UNLOAD_PAUSE).await,
+            Wire::Anthropic { http, endpoint } if self.strata => crate::strata::unload(http, endpoint, model, crate::strata::Checks::STRATA, crate::strata::Checks::SWAP).await,
             Wire::OpenAi { .. } | Wire::Anthropic { .. } => Release::NoWay,
         }
     }
@@ -3215,7 +3219,8 @@ mod tests {
         state.busy.store(false, Ordering::SeqCst);
         state.never_goes.store(true, Ordering::SeqCst);
         let (client, endpoint) = wire_of(&strata(&url));
-        assert_eq!(crate::strata::unload(&client, &endpoint, 3, Duration::from_millis(1)).await, Release::StillLoaded);
+        let quick = crate::strata::Checks { count: 3, pause: Duration::from_millis(1) };
+        assert_eq!(crate::strata::unload(&client, &endpoint, "m", quick, quick).await, Release::StillLoaded);
 
         // The ordinary case: one unload, `{}` as JSON with the bearer, then gone.
         state.never_goes.store(false, Ordering::SeqCst);
@@ -3237,6 +3242,114 @@ mod tests {
         let address = closed.local_addr().unwrap();
         drop(closed);
         assert_eq!(strata(&format!("http://{address}")).release("m").await, Release::Unlisted);
+    }
+
+    /// A `strata` row whose URL is a llama-swap (strata-llama-swap-2026-11-28.md,
+    /// #21): `/health` is a plain `OK`, so `/running` says what is held (by the
+    /// config's names; a `stopped` entry is not held), and the row's model alone
+    /// is unloaded through `POST /api/models/unload/<model>` with the row's key.
+    /// A model it does not run is sent nothing; `/v1/unload` and `GET /unload`
+    /// (every model) are never sent.
+    #[tokio::test]
+    async fn a_strata_row_behind_llama_swap_unloads_its_model_alone() {
+        use axum::routing::{get, post};
+        use std::sync::{Arc, Mutex};
+        /// A request the server was sent: its path and `Authorization`.
+        type Sent = (String, Option<String>);
+        #[derive(Clone, Default)]
+        struct Swap {
+            /// (model, state) of `/running`.
+            running: Arc<Mutex<Vec<(String, String)>>>,
+            /// What was sent to it other than `/health` and `/running`: path, `Authorization`.
+            sent: Arc<Mutex<Vec<Sent>>>,
+            /// It answers the unload, and keeps the model.
+            never_goes: Arc<Mutex<bool>>,
+        }
+        let state = Swap::default();
+        *state.running.lock().unwrap() = vec![("inkling-2-mini".into(), "ready".into()), ("qwen-next".into(), "ready".into()), ("old".into(), "stopped".into())];
+        let app = axum::Router::new()
+            .route("/health", get(|| async { "OK" }))
+            .route(
+                "/running",
+                get(|axum::extract::State(swap): axum::extract::State<Swap>| async move {
+                    let running: Vec<Value> = swap.running.lock().unwrap().iter().map(|(model, state)| json!({"model": model, "state": state, "cmd": "server.py", "ttl": 0})).collect();
+                    axum::Json(json!({"running": running}))
+                }),
+            )
+            .route(
+                "/api/models/unload/*model",
+                post(|axum::extract::State(swap): axum::extract::State<Swap>, axum::extract::Path(model): axum::extract::Path<String>, headers: axum::http::HeaderMap| async move {
+                    let bearer = headers.get("authorization").and_then(|value| value.to_str().ok()).map(str::to_string);
+                    swap.sent.lock().unwrap().push((format!("/api/models/unload/{model}"), bearer));
+                    if !*swap.never_goes.lock().unwrap() {
+                        swap.running.lock().unwrap().retain(|(name, _)| *name != model);
+                    }
+                    "OK"
+                }),
+            )
+            .fallback(|axum::extract::State(swap): axum::extract::State<Swap>, uri: axum::http::Uri| async move {
+                swap.sent.lock().unwrap().push((uri.path().to_string(), None));
+                (StatusCode::NOT_FOUND, "404 page not found")
+            })
+            .with_state(state.clone());
+        let url = serve(app).await;
+        let row = |url: &str| LlmServer::new(LlmProvider::Strata, url, Some("sk-swap".to_string()), &http());
+
+        // What it holds: the running models by name, not the stopped one; each row's own name.
+        assert_eq!(row(&url).resident(Duration::from_secs(5)).await, Resident::Models { loaded: vec!["inkling-2-mini".into(), "qwen-next".into()], single: false });
+
+        // The row's model alone goes, with the bearer; the other stays.
+        assert_eq!(row(&url).release("inkling-2-mini").await, Release::Gone);
+        assert_eq!(*state.sent.lock().unwrap(), [("/api/models/unload/inkling-2-mini".to_string(), Some("Bearer sk-swap".to_string()))]);
+        assert_eq!(state.running.lock().unwrap().iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["qwen-next", "old"]);
+
+        // Not running (nor `stopped`): nothing is sent. A `/v1` on the row's URL is the same server.
+        assert_eq!(row(&format!("{url}/v1")).release("inkling-2-mini").await, Release::Gone);
+        assert_eq!(row(&url).release("old").await, Release::Gone);
+        assert_eq!(state.sent.lock().unwrap().len(), 1, "a model that is not running is sent no unload");
+
+        // Accepted but never gone.
+        *state.never_goes.lock().unwrap() = true;
+        let (client, endpoint) = match &row(&url).wire {
+            Wire::Anthropic { http, endpoint } => (http.clone(), endpoint.clone()),
+            _ => unreachable!("Strata is spoken to as Anthropic is"),
+        };
+        let quick = crate::strata::Checks { count: 3, pause: Duration::from_millis(1) };
+        assert_eq!(crate::strata::unload(&client, &endpoint, "qwen-next", quick, quick).await, Release::StillLoaded);
+        assert!(state.sent.lock().unwrap().iter().all(|(path, _)| path.starts_with("/api/models/unload/")), "no /v1/unload, no GET /unload");
+
+        // A llama-swap that refuses (a wrong key) says so.
+        let refusing = axum::Router::new()
+            .route("/health", get(|| async { "OK" }))
+            .route("/running", get(|| async { axum::Json(json!({"running": [{"model": "m", "state": "ready"}]})) }))
+            .route("/api/models/unload/*model", post(|| async { (StatusCode::UNAUTHORIZED, "unauthorized: invalid or missing API key") }));
+        assert_eq!(row(&serve(refusing).await).release("m").await, Release::Refused(StatusCode::UNAUTHORIZED));
+
+        // A server whose `/health` is not JSON and has no `/running` says nothing it can be read by.
+        let neither = axum::Router::new().route("/health", get(|| async { "OK" }));
+        let neither = serve(neither).await;
+        assert_eq!(row(&neither).release("m").await, Release::Unlisted);
+        assert_eq!(row(&neither).resident(Duration::from_secs(5)).await, Resident::Unreachable);
+
+        // A name that is not a URL's own is escaped, and a `/` is kept.
+        let names = Arc::new(Mutex::new(Vec::new()));
+        let swap = axum::Router::new()
+            .route("/health", get(|| async { "OK" }))
+            .route("/running", get(|| async { axum::Json(json!({"running": [{"model": "org/m q4", "state": "starting"}]})) }))
+            .route(
+                "/api/models/unload/*model",
+                post({
+                    let names = names.clone();
+                    move |uri: axum::http::Uri| async move {
+                        names.lock().unwrap().push(uri.path().to_string());
+                        "OK"
+                    }
+                }),
+            );
+        let swap = serve(swap).await;
+        let quick_server = crate::strata::unload(&client, &crate::openai_compat::Endpoint { base_url: swap, api_key: None }, "org/m q4", quick, quick).await;
+        assert_eq!(quick_server, Release::StillLoaded, "a `starting` model is held");
+        assert_eq!(*names.lock().unwrap(), ["/api/models/unload/org/m%20q4"]);
     }
 
     /// Ollama's list is `models[].name` of `/api/tags`; which of them are in

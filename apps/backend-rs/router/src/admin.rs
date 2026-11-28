@@ -1526,4 +1526,28 @@ mod tests {
         assert_eq!(unload(&env, &admin, "row-strata").await.json(), json!({"released": true}), "already gone");
         assert_eq!(unloads.load(Ordering::SeqCst), 2, "the second ask sent nothing");
     }
+
+    /// A `strata` row whose URL is a llama-swap (strata-llama-swap-2026-11-28.md,
+    /// #21) is unloaded through its `POST /api/models/unload/<model>`: that row's
+    /// model alone, the other row's stays.
+    #[tokio::test]
+    async fn a_strata_row_behind_llama_swap_is_unloaded_by_its_model() {
+        use std::sync::{Arc, Mutex};
+        let running = Arc::new(Mutex::new(vec!["inkling".to_string(), "qwen".to_string()]));
+        let (r1, r2) = (running.clone(), running.clone());
+        let app = axum::Router::new()
+            .route("/health", axum::routing::get(|| async { "OK" }))
+            .route("/running", axum::routing::get(move || { let running = r1.clone(); async move { axum::Json(json!({"running": running.lock().unwrap().iter().map(|model| json!({"model": model, "state": "ready"})).collect::<Vec<_>>()})) } }))
+            .route("/api/models/unload/*model", axum::routing::post(move |axum::extract::Path(model): axum::extract::Path<String>| { let running = r2.clone(); async move { running.lock().unwrap().retain(|name| *name != model); "OK" } }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let env = Env::new(json!([
+            {"service": "strata", "url": url, "model": "inkling", "id": "row-inkling", "group": "V100", "api_key": "SWAP-KEY"},
+            {"service": "strata", "url": url, "model": "qwen", "id": "row-qwen", "group": "V100", "api_key": "SWAP-KEY"}
+        ]));
+        let admin = env.token("admin", ADMIN);
+        assert_eq!(unload(&env, &admin, "row-inkling").await.json(), json!({"released": true}));
+        assert_eq!(*running.lock().unwrap(), ["qwen"]);
+    }
 }

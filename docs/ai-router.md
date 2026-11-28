@@ -565,7 +565,7 @@ LLM の呼び出しは、行の枠を取ったあと、**その行のモデル�
 - 載っているモデルはすぐ使えます。別のグループのモデルとは待ち合いません。
 - 使っている呼び出しがあるモデルは、ほかのために下ろしません。同じグループの別のモデルが要るときは、空くまで、クラスの順 (同じクラスは到着順) で待ちます。待つのは最長 600 秒で、過ぎると `503 model_busy` です。
 - 公開 API の行 (OpenAI・Anthropic など) は GPU を使わないので、使用を取りません。
-- 下ろすのは、順番待ちが持ち主として渡された操作 (`ai_router_core::gpu_group::EndpointEvictor`): Ollama はそのモデルだけ `keep_alive: 0`、AI サービスは `/api/ai/unload`、llama-server の router mode の行 (`router_mode` が真の `openai` 行) は `POST /models/unload`、別の機械のエンジンは系統ごとの道 (`tts-wrapper` は `POST /unload`・`triposr` は `POST /unload`・`hyperflow` は `POST /api/offload`)。`router_mode` が無い `openai` 行は何も送りません ([ai-features.md](ai-features.md))。
+- 下ろすのは、順番待ちが持ち主として渡された操作 (`ai_router_core::gpu_group::EndpointEvictor`): Ollama はそのモデルだけ `keep_alive: 0`、AI サービスは `/api/ai/unload`、llama-server の router mode の行 (`router_mode` が真の `openai` 行) は `POST /models/unload`、`strata` 行は `POST /v1/unload` (行の URL が llama-swap なら `POST /api/models/unload/<行の model>`。何が載っているかも `/health` でなく `GET /running` で読む。sskrc/ai-router#21)、別の機械のエンジンは系統ごとの道 (`tts-wrapper` は `POST /unload`・`triposr` は `POST /unload`・`hyperflow` は `POST /api/offload`)。`router_mode` が無い `openai` 行は何も送りません ([ai-features.md](ai-features.md))。
 - **VRAM の予算**: グループの量が分かり、載せるモデルの大きさも分かるときは、予算 (量 − 余白) に入るだけ同じグループに一緒に載せます。入らなければ、使っていないモデルを、最後に使ったのが古い順に、入るまで下ろします。分からないとき (量が分からない・大きさを一度も見ていない) は、今までどおり 1 つずつです。
   - 量: `[groups.<名前>]` の `vram_mb`、または `gpu_index` を `nvidia-smi --query-gpu=index,memory.total` で読む。どちらも無く、グループが AI-Router と同じ機械の (127.0.0.1 の) サービスのもので、GPU が 1 枚なら、その GPU。ほかのグループは、書かなければ分からないままです。
   - 大きさ: 10 秒ごとの巡回が、Ollama の `/api/ps` の `size_vram`、AI サービスの `/api/ai/status` の `vram_bytes` (モデルを載せているときだけ。ai-worker・whisper・埋め込みのサービスが返す。そのプロセスが使っている量) を読みます。見た大きさは、モデルを下ろしたあとも、次に載せるときの大きさとして覚えます。
