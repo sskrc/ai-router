@@ -43,7 +43,7 @@ POST /tts                       読み上げ。リクエストは JSON、成功�
     - AI-Router が送る欄は text, voice, speed と、呼び手が `POST /v1/audio/speech` で頼んだときだけ pitch (−1〜1)・intonation (0〜4)・volume (0〜4)・kana (true のときだけ)。他の欄 (engine, speaker など) は送ってこない。受けない欄は既定値で動くこと。
     - text は 1〜1000 文字 (Unicode の文字数)。超えたら 413。AI-Router は長い文を文の終わりで 1000 字以内に切って 1 片ずつ送り、返ってきた WAV を自分で 1 つに繋ぐ。
     - speed は 0.5〜2.0。範囲外は 422。
-    - kana: true の文が AquesTalk 風記法として読めないときは、422 で本体 {"detail": {"problems": [...]}, "error": {"code": "invalid_kana", "message": "..."}} にする。AI-Router はこの 422 を呼び手へ 422 invalid_kana で返す (problems の位置は返らない)。
+    - kana: true の文が AquesTalk 風記法として読めないときは、422 で本体 {"detail": {"problems": [...]}, "error": {"code": "invalid_kana", "message": "..."}} にする。AI-Router はこの 422 を呼び手へ 422 invalid_kana で返し、problems の各要素の position (0 以上の整数)・character (文字列か null)・reason (英数字と _ - の 32 字まで) を error.problems に写す (形の違う要素は捨てる。100 件まで)。
     - voice は次の綴りだけ: "voicevox:<数>", "coeiroink:<数>" (<数> は ASCII の数字だけ、符号なし・先頭の 0 なし・u32 に収まる)。他の綴りは 422。
       (COEIROINK の "coeiroink:<uuid>:<数>" も受けてよいが、AI-Router は送らない。)
     - 無いスタイル (COEIROINK に入れていない番号、VOICEVOX の歌のスタイル) は、HTTP 404 で、本体 {"detail": "style 99 is not installed", "error": {"code": "unknown_voice", "message": "..."}} にする。

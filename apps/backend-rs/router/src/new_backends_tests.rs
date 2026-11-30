@@ -274,6 +274,9 @@ async fn a_reading_by_the_wrapper_takes_its_settings() {
     r.tts.set(WrapperBehavior { refuse_kana: true, ..Default::default() });
     let refused = say(json!({"input": "タナカタロー", "voice": "voicevox.3", "kana": true})).await;
     assert_eq!((refused.status, refused.code().as_str()), (StatusCode::UNPROCESSABLE_ENTITY, "invalid_kana"));
+    // Where it does not read, for a screen to mark, and as a line for people (sskrc/ai-router#23 C).
+    assert_eq!(refused.json()["error"]["problems"], json!([{"position": 0, "character": "タ", "reason": "accent_notfound"}]));
+    assert_eq!(refused.json()["error"]["detail"], json!("accent_notfound at 0 (タ)"));
     let plain = say(json!({"input": "タナカタロー", "voice": "voicevox.3"})).await;
     assert_eq!(plain.status, StatusCode::OK, "{}", plain.text());
 }

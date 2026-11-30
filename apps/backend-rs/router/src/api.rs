@@ -15,7 +15,7 @@ use axum::response::{IntoResponse, Response};
 use axum::extract::DefaultBodyLimit;
 use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -61,11 +61,19 @@ pub struct ApiError {
     code: &'static str,
     retry_after: Option<u64>,
     detail: Option<String>,
+    problems: Option<Value>,
 }
 
 impl ApiError {
     pub fn new(status: StatusCode, code: &'static str) -> Self {
-        Self { status, code, retry_after: None, detail: None }
+        Self { status, code, retry_after: None, detail: None, problems: None }
+    }
+
+    /// Say where, as a list a screen marks (`error.problems`): the places of a kana notation that
+    /// does not read (`invalid_kana`). `error.detail` stays a text for people.
+    pub fn problems(mut self, problems: Value) -> Self {
+        self.problems = Some(problems);
+        self
     }
 
     /// Say why, for the admin API: the reasons a policy, a table or a bundle
@@ -110,6 +118,9 @@ impl IntoResponse for ApiError {
         let note = crate::activity::Failed { code: self.code.to_string(), message: self.detail.clone().unwrap_or_else(|| self.code.to_string()) };
         if let Some(detail) = self.detail {
             body["error"]["detail"] = json!(detail);
+        }
+        if let Some(problems) = self.problems {
+            body["error"]["problems"] = problems;
         }
         let mut response = (self.status, Json(body)).into_response();
         response.extensions_mut().insert(note);

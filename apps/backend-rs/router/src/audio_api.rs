@@ -345,9 +345,32 @@ fn parse_reading(body: &Bytes) -> Result<Reading, ApiError> {
 fn map_speech_error(row: &ai_router_core::config::AiEndpoint, error: &str) -> ApiError {
     match (tts_wrapper::is_voice_refusal(error), tts_wrapper::is_kana_refusal(error)) {
         (true, _) => invalid("unknown_voice"),
-        (_, true) => ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_kana"),
+        (_, true) => kana_refused(error),
         _ => upstream_failed(row, error),
     }
+}
+
+/// The most characters of the sentence an `invalid_kana` says in `error.detail`.
+const KANA_DETAIL_MAX_CHARS: usize = 300;
+
+/// `422 invalid_kana` with where the notation does not read: `error.problems` (each `position`,
+/// `character`, `reason`, as the wrapper's `/kana/check` says them, checked by the core) for a screen
+/// to mark, and the same as a line for people in `error.detail` (sskrc/ai-router#23 C).
+fn kana_refused(error: &str) -> ApiError {
+    let problems = tts_wrapper::kana_problems(error);
+    let refused = ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_kana").problems(json!(problems));
+    if problems.is_empty() {
+        return refused;
+    }
+    let said = problems
+        .iter()
+        .map(|problem| match &problem.character {
+            Some(character) => format!("{} at {} ({character})", problem.reason, problem.position),
+            None => format!("{} at {}", problem.reason, problem.position),
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    refused.detail(said.chars().take(KANA_DETAIL_MAX_CHARS).collect())
 }
 
 /// Forward a single piece's WAV stream into `tx`, stripping its WAV header when `strip_header` is true.

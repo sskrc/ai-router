@@ -224,6 +224,9 @@ async fn a_broken_kana_notation_is_the_notations_refusal() {
     let error = wrapper.speech(&reading("タナカタロー", "voicevox.3"), &settings, QUICK).await.unwrap_err();
     assert!(is_kana_refusal(&error), "{error}");
     assert!(!is_voice_refusal(&error), "{error}");
+    // Where it does not read goes with the refusal (sskrc/ai-router#23 C).
+    assert_eq!(kana_problems(&error), vec![KanaProblem { position: 0, character: Some("タ".to_string()), reason: "accent_notfound".to_string() }]);
+    assert!(kana_problems("HTTP 422 invalid_kana: x\nproblems=[]").is_empty(), "only a kana refusal's line has problems");
     // The same text as plain text (no `kana`) is read.
     wrapper.speech(&reading("タナカタロー", "voicevox.3"), &ReadingSettings::default(), QUICK).await.unwrap();
 }
@@ -406,4 +409,26 @@ async fn a_streamed_reading_accepts_streaming_wav_and_refuses_bad_ones() {
     mock.set(WrapperBehavior { not_a_wav: true, ..Default::default() });
     let error = wrapper.speech_stream(&reading("こんにちは", "voicevox.3"), &ReadingSettings::default(), QUICK).await.unwrap_err();
     assert!(error.contains("not a WAV"), "{error}");
+}
+
+/// The problems of a refusal are checked before they go anywhere: a place that fits, a reason that is a
+/// token, a character of a few characters with nothing unseen, at most a hundred (sskrc/ai-router#23 C).
+#[test]
+fn a_refusals_problems_are_checked() {
+    let body = serde_json::json!({"detail": {"problems": [
+        {"position": 3, "character": "ア", "reason": "accent_twice"},
+        {"position": 4, "character": null, "reason": "empty_phrase"},
+        {"position": 5, "character": "\u{202e}ア\u{200b}イウエオカ", "reason": "unknown_text"},
+        {"position": -1, "character": "ア", "reason": "accent_top"},
+        {"position": 4294967296u64, "character": "ア", "reason": "accent_top"},
+        {"position": 6, "character": "ア", "reason": "not a token: /etc/passwd"},
+        {"position": 7, "reason": "accent_notfound"},
+        "not a problem",
+    ]}});
+    let problems = problems_of(&body);
+    let shown: Vec<(u32, Option<&str>, &str)> = problems.iter().map(|problem| (problem.position, problem.character.as_deref(), problem.reason.as_str())).collect();
+    assert_eq!(shown, vec![(3, Some("ア"), "accent_twice"), (4, None, "empty_phrase"), (5, Some("アイウエ"), "unknown_text"), (7, None, "accent_notfound")]);
+    let many = serde_json::json!({"detail": {"problems": (0..500).map(|at| serde_json::json!({"position": at, "character": "ア", "reason": "unknown_text"})).collect::<Vec<_>>()}});
+    assert_eq!(problems_of(&many).len(), 100);
+    assert!(problems_of(&serde_json::json!({"detail": "text"})).is_empty());
 }

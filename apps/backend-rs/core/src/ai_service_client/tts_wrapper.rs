@@ -90,11 +90,53 @@ pub fn is_voice_refusal(error: &str) -> bool {
 
 /// Whether `error` (of [`TtsWrapper::speech`]) is the wrapper refusing the text as kana
 /// notation (`kana: true` and the notation does not read: its `422` with `error.code`
-/// `invalid_kana`). The caller's mistake, like a voice that is not there; the positions
-/// of the problems are the wrapper's `detail`, which this line does not carry — a screen
-/// that shows them asks the wrapper's `/kana/check` itself.
+/// `invalid_kana`). The caller's mistake, like a voice that is not there; where the notation
+/// is wrong is [`kana_problems`] of the same line.
 pub fn is_kana_refusal(error: &str) -> bool {
     error.starts_with(KANA_REFUSED)
+}
+
+/// What the line of a kana refusal carries after its words: the problems, as JSON.
+const KANA_PROBLEMS_MARK: &str = "\nproblems=";
+/// The most problems of one notation kept, and the most characters of one problem's character.
+const KANA_PROBLEMS_MAX: usize = 100;
+const KANA_CHARACTER_MAX_CHARS: usize = 4;
+
+/// One place where a kana notation does not read (the wrapper's `detail.problems`, `/kana/check`):
+/// the character's place in the text (0-based, in characters), the character (none past the end),
+/// and why, named after VOICEVOX's parse errors (`accent_notfound`, `unknown_text`, ...).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
+pub struct KanaProblem {
+    pub position: u32,
+    pub character: Option<String>,
+    pub reason: String,
+}
+
+/// The problems a kana refusal's line carries ([`is_kana_refusal`]); none for any other line.
+pub fn kana_problems(error: &str) -> Vec<KanaProblem> {
+    if !is_kana_refusal(error) {
+        return Vec::new();
+    }
+    error.rsplit_once(KANA_PROBLEMS_MARK).and_then(|(_, problems)| serde_json::from_str(problems).ok()).unwrap_or_default()
+}
+
+/// The problems of a refusal's body (`detail.problems`), checked: a place that fits a `u32`, a reason
+/// that is a short token, a character of a few characters with nothing unseen; at most
+/// [`KANA_PROBLEMS_MAX`]. What is not of that shape is left out.
+fn problems_of(body: &Value) -> Vec<KanaProblem> {
+    let Some(problems) = body.pointer("/detail/problems").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    problems
+        .iter()
+        .filter_map(|problem| {
+            let position = u32::try_from(problem.get("position")?.as_u64()?).ok()?;
+            let reason = problem.get("reason")?.as_str().filter(|reason| is_code(reason))?.to_string();
+            let character = problem.get("character").and_then(Value::as_str).map(|character| clip(character, KANA_CHARACTER_MAX_CHARS)).filter(|character| !character.is_empty());
+            Some(KanaProblem { position, character, reason })
+        })
+        .take(KANA_PROBLEMS_MAX)
+        .collect()
 }
 
 /// The wrapper's own name of one of the router's voice ids: `voicevox.3` is `voicevox:3`,
@@ -143,9 +185,12 @@ struct Failed {
 /// unknown_voice: ...`, the line [`super::heavy::Refusal`] reads back), and the `error.message`
 /// (else FastAPI's `detail`).
 async fn failure(response: reqwest::Response) -> String {
-    let status = response.status().as_u16();
-    let body = crate::http::read_error_body(response).await;
-    let failed = serde_json::from_str::<Failed>(&body).ok();
+    failure_of(response.status().as_u16(), &crate::http::read_error_body(response).await)
+}
+
+/// [`failure`] of a body already read.
+fn failure_of(status: u16, body: &str) -> String {
+    let failed = serde_json::from_str::<Failed>(body).ok();
     let text = |value: &Value| value.as_str().map(str::to_string).filter(|text| !text.trim().is_empty());
     let code = failed.as_ref().and_then(|failed| failed.error.as_ref()?.get("code")?.as_str()).filter(|code| is_code(code)).map(str::to_string);
     let said = failed.as_ref().and_then(|failed| {
@@ -190,6 +235,27 @@ fn says_no_voice(said: &str) -> bool {
 /// is `invalid_kana` (the wrapper checks the notation before any engine starts).
 fn says_kana_refusal(said: &str) -> bool {
     said.starts_with("HTTP 422 invalid_kana")
+}
+
+/// A failed reply of a route that reads a text in a voice (`/tts`, `/tts/stream`, `/kana`) as one
+/// line. Only a 404 that says the style is not there is the voice's refusal, and only a 422 coded
+/// `invalid_kana` is the notation's (with its problems after [`KANA_PROBLEMS_MARK`]). A 404 of
+/// another thing (an engine's name, a route) and a 422 of another kind (the engine refused the
+/// text, or the reading as a whole) are the wrapper's failures: the caller is not told its voice
+/// or its notation is wrong.
+async fn refusal(response: reqwest::Response) -> String {
+    let status = response.status().as_u16();
+    let body = crate::http::read_error_body(response).await;
+    let said = failure_of(status, &body);
+    match status {
+        404 if says_no_voice(&said) => format!("{VOICE_REFUSED}: {said}"),
+        422 if says_kana_refusal(&said) => {
+            let problems = serde_json::from_str::<Value>(&body).map(|body| problems_of(&body)).unwrap_or_default();
+            // The line is one line up to the mark (`said` has no line break: `clip` takes them out).
+            format!("{KANA_REFUSED}: {said}{KANA_PROBLEMS_MARK}{}", serde_json::to_string(&problems).unwrap_or_else(|_| "[]".to_string()))
+        }
+        _ => said,
+    }
 }
 
 /// A refused key as a line the screens show (the wrapper's own 401).
@@ -476,16 +542,7 @@ impl TtsWrapper {
             if let Some(refused) = refused_key(status) {
                 return Err(refused);
             }
-            let said = failure(response).await;
-            // Only a 404 that says the style is not there is the voice's refusal, and only a 422
-            // coded `invalid_kana` is the notation's. A 404 of another thing (an engine's name,
-            // a route) and a 422 of another kind (the engine refused the text, or the reading
-            // as a whole) are the wrapper's failures: the caller is not told its voice is wrong.
-            return Err(match status.as_u16() {
-                404 if says_no_voice(&said) => format!("{VOICE_REFUSED}: {said}"),
-                422 if says_kana_refusal(&said) => format!("{KANA_REFUSED}: {said}"),
-                _ => said,
-            });
+            return Err(refusal(response).await);
         }
         if response.content_length().is_some_and(|length| length > SPEECH_MAX_BYTES) {
             return Err("the speech is larger than its limit".to_string());
