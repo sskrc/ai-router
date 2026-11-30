@@ -89,7 +89,6 @@
         "count": "{{count}}",
         "yes": "Yes",
         "no": "—",
-        "revoked": "Revoked",
         "unknown": "Unknown",
         "disabled": "Disabled"
       },

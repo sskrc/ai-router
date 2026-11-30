@@ -89,7 +89,6 @@
         "count": "{{count}} 件",
         "yes": "可",
         "no": "—",
-        "revoked": "取り消し済み",
         "unknown": "不明",
         "disabled": "無効"
       },

@@ -108,7 +108,7 @@
   color: var(--text-secondary);
 }
 
-.revoked > * {
+.off > * {
   opacity: 0.55;
 }
 
