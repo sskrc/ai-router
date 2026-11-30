@@ -700,6 +700,8 @@ async fn mesh_trellis2(state: &AppState, row: &AiEndpoint, cancel: &Cancellation
         remove_background: true,
         foreground_ratio: trellis2::FOREGROUND_RATIO_DEFAULT,
     };
+    // An engine left idle has let its models go: its job reads them from the disk first, which the time then includes.
+    let included = engine.models_in_memory(Duration::from_secs(10)).await == Some(false);
     checked_cancel(cancel)?;
     let give_up_at = Instant::now() + state.benchmarks.limits().total.min(trellis2::JOB_MAX_WAIT);
     let started = Instant::now();
@@ -715,7 +717,11 @@ async fn mesh_trellis2(state: &AppState, row: &AiEndpoint, cancel: &Cancellation
     engine.delete_job(&request.id, Duration::from_secs(30)).await;
     fetched.map_err(|error| upstream(row, &error))?;
     checked_cancel(cancel)?;
-    Ok(duration_measured("512x512 の絵 1 枚からの 3D メッシュ (パイプライン 512、glb)".to_string(), elapsed))
+    let mut measured = duration_measured("512x512 の絵 1 枚からの 3D メッシュ (パイプライン 512、glb)".to_string(), elapsed);
+    if included {
+        measured.summary.push_str(" (モデルの読み込みを含む)");
+    }
+    Ok(measured)
 }
 
 /// Whether the engine of an own-API row says its model is not loaded, so that its job loads it.

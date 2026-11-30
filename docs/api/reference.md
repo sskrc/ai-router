@@ -436,7 +436,7 @@ curl -sS -N $AI_ROUTER_URL/v1/jobs -H "Authorization: Bearer $AI_ROUTER_TOKEN" \
 
 - 入力が要るのに無いと `400 input_missing`、要らないのに書くと `400 input_not_expected`。系統が方針に無ければ `403 service_not_allowed`。方針の `jobs` が `false` だと `403 jobs_not_allowed`。
 - 順番: ジョブはトークンとクラスごとの同時実行数に数え、行の枠をクラスの順で待ちます。エンジンは 1 つずつしか受けないので、2 件目は `queued` のまま待ちます (最長 30 分で `failed` / `model_busy`)。`upscale` は `batch` と窓を受けません (`400 batch_not_supported`・`window_not_supported`)。
-- `failed` の `error.code` (最後の出来事): `engine_failed`・`conversion_failed`・`unreadable_image`・`image_too_large`・`out_of_memory` (メッシュ: 呼び手が `mc_resolution` を下げて頼み直す。動画: エンジンのジョブが `code: out_of_memory` で失敗した。短く・小さくして頼み直す)・`audio_too_long`・`model_busy`・`file_too_large` (出力が 1 ファイルの上限に収まらない)・`internal`。出力は残りません。
+- `failed` の `error.code` (最後の出来事): `engine_failed`・`conversion_failed`・`unreadable_image`・`image_too_large`・`out_of_memory` (メッシュ: TripoSR の行は `mc_resolution` を下げて、TRELLIS.2 の行は `pipeline` を `512` にするか別の `seed` で頼み直す。動画: エンジンのジョブが `code: out_of_memory` で失敗した。短く・小さくして頼み直す)・`audio_too_long`・`model_busy`・`file_too_large` (出力が 1 ファイルの上限に収まらない)・`internal`。出力は残りません。
 - 別の機械のエンジン (`tts-wrapper`・`triposr`・`hyperflow`) の行で動くもの (読み上げの声・`mesh`・`video`) の仕様と注意は [ai-router.md の「別の機械のエンジン」](../ai-router.md#別の機械のエンジン-tts-wrappertriposrhyperflow) にあります。
 
 ### 3.16 音声対話 GET /v1/dialogue

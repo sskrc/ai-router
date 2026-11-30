@@ -439,6 +439,14 @@ impl Trellis2 {
         Ok(EngineState { busy, loaded, vram_bytes: None })
     }
 
+    /// Whether the engine's models are in its memory (`model_in_memory` of `GET /api/status`): an engine
+    /// left idle for 10 minutes lets its child process go, and its next job reads the models from the disk
+    /// first (some 150 to 180 s on the V100). `None` when it does not say.
+    pub async fn models_in_memory(&self, timeout: Duration) -> Option<bool> {
+        let response = self.request(reqwest::Method::GET, "api/status").timeout(timeout).send().await.ok()?;
+        json_of(response).await.ok()?.get("model_in_memory").and_then(Value::as_bool)
+    }
+
     /// `GET /api/info`: the pipelines and what a job of each took.
     pub async fn info(&self, timeout: Duration) -> Result<Trellis2Info, String> {
         let response = self.request(reqwest::Method::GET, "api/info").timeout(timeout).send().await.map_err(send_error)?;

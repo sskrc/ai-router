@@ -728,6 +728,7 @@ async fn a_trellis2_row_is_measured_by_one_job_of_its_defaults() {
     let one = result(&report, "trellis");
     assert_eq!(one["status"], "ok", "{one}");
     assert!(metric(one, "duration_ms") > 0.0);
+    assert!(one.to_string().contains("モデルの読み込みを含む"), "an idle engine reads its models first: {one}");
     let sent = engine.last_start().unwrap();
     assert_eq!((sent["pipeline"].as_str(), sent["format"].as_str()), (Some("512"), Some("glb")));
     assert!(engine.last_image().is_some_and(|image| image.len() > 100_000), "the 512x512 sample");

@@ -193,7 +193,7 @@ async fn status(State(server): State<Arc<Server>>, headers: HeaderMap) -> Respon
     let jobs = server.jobs.lock();
     let running = jobs.values().any(|job| job.state == "running");
     let queue = jobs.values().filter(|job| job.state == "queued").count();
-    Json(json!({"status": "ok", "running": running, "queue": queue, "model_in_memory": true, "model_on_gpu": running, "vram_reserved_mb": if running { 4200 } else { 0 }})).into_response()
+    Json(json!({"status": "ok", "running": running, "queue": queue, "model_in_memory": !jobs.is_empty(), "model_on_gpu": running, "vram_reserved_mb": if running { 4200 } else { 0 }})).into_response()
 }
 
 async fn info(State(server): State<Arc<Server>>, headers: HeaderMap) -> Response {

@@ -20,6 +20,12 @@ sskrc/ai-router#22。方針: [trellis2-mesh-2026-11-30.md](../plan/open/trellis2
 | 管理画面: 種類の一覧 (アイコン `Cuboid`)・独自 API の系統・重い生成系・ロケール・手で保つ型 | `apps/ai-router-admin/src/`、`apps/ai-types/src/aiSettings.generated.ts` |
 | 文書 | `docs/backends/trellis2.md` (新。`GET /admin/docs` にも入れた)、`backends/README.md`、`api/reference.md`、`ai-router.md`、`api/admin-api.md`、`api/glossary.md`、`ai-service-protocols.md` |
 
+## Issue の更新に合わせたこと (同じ日の続き)
+
+- 「決めてほしいこと 7」(ジョブ中にエンジンが止まるので巡回で down にしない) は、エンジンが推論を子プロセスに分けて直したので、入れない。
+- 待機中のエンジンはモデルを読まず、最初のジョブが読み込み (146〜184 秒) を待つ。ベンチマークは、`/api/status` の `model_in_memory` が `false` のとき、時間に「(モデルの読み込みを含む)」と付ける (`Trellis2::models_in_memory`、`benchmark/measure.rs`)。偽のエンジンも、最初のジョブまでは `model_in_memory: false` と言うようにした。
+- 文書: 取り消しの実測 (23.8 秒)、seed で再現するメモリ不足の頼み直し方、巡回の扱い。
+
 ## 前提と、残した小さなこと
 
 - **パイプラインごとの大きさが効くのは、GPU グループのメモリの総量が分かっているときだけ**。別の機械のグループは、設定ファイルの `[groups.<グループ>] vram_mb` が要る (dev の設定には V100 のグループが無いので、dev では今も 1 つずつ載る)。試験 `another_model_fits_beside_a_512_job_and_not_beside_a_1024_one` が、総量があるときの動きを見る。
