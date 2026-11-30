@@ -62,6 +62,29 @@ sync_lxd_gpu_devices() {
   cleanup_lxd_gpu_devices_from "${#device_ids[@]}"
 }
 
+# Whether the container's GPU devices are already the ones sync_lxd_gpu_devices
+# would write for these ids (scripts/setup/lxd_gpu_devices.py).
+lxd_gpu_devices_same() {
+  lxc query "/1.0/instances/$LXD_CONTAINER_NAME" |
+    python3 -I "$SCRIPT_DIR/scripts/setup/lxd_gpu_devices.py" same "$@"
+}
+
+# Stop the container as a shutdown does, giving its services time to end (no
+# unit sets TimeoutStopSec, so systemd's 90 s is the longest one waits); only
+# one that has not stopped by then is stopped by force (sskrc/ai-router#16).
+LXD_STOP_TIMEOUT_SECONDS=120
+stop_lxd_container_gently() {
+  local status
+  status="$(lxc info "$LXD_CONTAINER_NAME" 2>/dev/null | awk -F': ' '/^Status:/ {print $2; exit}')" || true
+  [[ "$status" == "RUNNING" ]] || return 0
+  log "Stopping LXD container to change its devices or settings: $LXD_CONTAINER_NAME"
+  if lxc stop --timeout "$LXD_STOP_TIMEOUT_SECONDS" "$LXD_CONTAINER_NAME" >/dev/null 2>&1; then
+    return 0
+  fi
+  log "The container did not stop within ${LXD_STOP_TIMEOUT_SECONDS}s; stopping it by force"
+  lxc stop --force "$LXD_CONTAINER_NAME" >/dev/null 2>&1 || true
+}
+
 upsert_proxy() {
   local container="$1" name="$2" listen_addr="$3" listen_port="$4" connect_port="$5" proxy_protocol="${6:-false}"
   lxc config device remove "$container" "$name" >/dev/null 2>&1 || true
@@ -170,9 +193,15 @@ launch_container() {
       -c security.syscalls.intercept.setxattr=true
   fi
 
-  lxc config set "$LXD_CONTAINER_NAME" security.nesting true
-  lxc config set "$LXD_CONTAINER_NAME" security.syscalls.intercept.mknod true
-  lxc config set "$LXD_CONTAINER_NAME" security.syscalls.intercept.setxattr true
+  # The settings LXD reads when the container starts: set only when they differ,
+  # and a change is a reason to restart it.
+  local restart=false key
+  for key in security.nesting security.syscalls.intercept.mknod security.syscalls.intercept.setxattr; do
+    if [[ "$(lxc config get "$LXD_CONTAINER_NAME" "$key" 2>/dev/null || true)" != "true" ]]; then
+      lxc config set "$LXD_CONTAINER_NAME" "$key" true
+      restart=true
+    fi
+  done
 
   local gpu_plan_output gpu_device_ids
   gpu_plan_output="$(gpu_attach_plan_from_setting)"
@@ -182,28 +211,25 @@ launch_container() {
     gpu_device_ids=()
   fi
 
-  if (( ${#gpu_device_ids[@]} == 0 )); then
-    lxc stop --force "$LXD_CONTAINER_NAME" >/dev/null 2>&1 || true
-    cleanup_lxd_gpu_devices_from 0
-    local container_start_rc
-    if start_lxd_container_with_fallback; then
-      return 0
-    else
-      container_start_rc=$?
-      return "$container_start_rc"
+  # A container that already has these GPUs, as this setup writes them, keeps
+  # running: a setup run used to stop it by force and write the devices again
+  # every time, cutting the jobs and streams it was serving (sskrc/ai-router#16).
+  if lxd_gpu_devices_same "${gpu_device_ids[@]}"; then
+    if [[ "$restart" == "true" ]]; then
+      stop_lxd_container_gently
     fi
+    start_lxd_container_with_fallback || return $?
+    return 0
   fi
 
-  log "Adding GPU passthrough to LXD container"
-  lxc stop --force "$LXD_CONTAINER_NAME" >/dev/null 2>&1 || true
-  sync_lxd_gpu_devices "${gpu_device_ids[@]}"
-  local container_start_rc
-  if start_lxd_container_with_fallback; then
-    return 0
+  stop_lxd_container_gently
+  if (( ${#gpu_device_ids[@]} == 0 )); then
+    cleanup_lxd_gpu_devices_from 0
   else
-    container_start_rc=$?
-    return "$container_start_rc"
+    log "Adding GPU passthrough to LXD container"
+    sync_lxd_gpu_devices "${gpu_device_ids[@]}"
   fi
+  start_lxd_container_with_fallback || return $?
 }
 
 # The GPUs the container ended up with (a GPU it would not start with is left
