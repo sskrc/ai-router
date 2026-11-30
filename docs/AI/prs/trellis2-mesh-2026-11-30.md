@@ -20,6 +20,11 @@ sskrc/ai-router#22。方針: [trellis2-mesh-2026-11-30.md](../plan/open/trellis2
 | 管理画面: 種類の一覧 (アイコン `Cuboid`)・独自 API の系統・重い生成系・ロケール・手で保つ型 | `apps/ai-router-admin/src/`、`apps/ai-types/src/aiSettings.generated.ts` |
 | 文書 | `docs/backends/trellis2.md` (新。`GET /admin/docs` にも入れた)、`backends/README.md`、`api/reference.md`、`ai-router.md`、`api/admin-api.md`、`api/glossary.md`、`ai-service-protocols.md` |
 
+## 前提と、残した小さなこと
+
+- **パイプラインごとの大きさが効くのは、GPU グループのメモリの総量が分かっているときだけ**。別の機械のグループは、設定ファイルの `[groups.<グループ>] vram_mb` が要る (dev の設定には V100 のグループが無いので、dev では今も 1 つずつ載る)。試験 `another_model_fits_beside_a_512_job_and_not_beside_a_1024_one` が、総量があるときの動きを見る。
+- 行の 1 つのキー (`endpoint_key`、モデルの欄が空) を見る所には、パイプラインのキーで取った TRELLIS.2 のジョブは映らない: 管理画面の「載っているモデル」の行の対応付け (`admin.rs`。行の id が付かない)、行選びの「混んでいるか」(`calls.rs`)。ベンチマークと窓は行のキー (大きさ不明 = 1 つずつ) で取る。どれも害は小さく、巡回がパイプラインのキーを片付ける。
+
 ## RAG-System への影響 (次に crate の tarball を上げるとき)
 
 - `ai-contract` の `Family` に値が 1 つ増えた。`Family` を `_` 無しで全部挙げる `match` は、コンパイルが止まる。
@@ -27,6 +32,6 @@ sskrc/ai-router#22。方針: [trellis2-mesh-2026-11-30.md](../plan/open/trellis2
 
 ## 確かめたこと
 
-- `cargo test --workspace` (試験を足した: クライアント 8 件、`mesh` ジョブの TRELLIS.2 の道 7 件、`params` の検査と系統の決め方、ベンチマーク 1 件)・`cargo clippy --workspace --all-targets` (警告なし)。
+- `cargo test --workspace` (試験を足した: クライアント 8 件、`mesh` ジョブの TRELLIS.2 の道 8 件、`params` の検査と系統の決め方、ベンチマーク 1 件)・`cargo clippy --workspace --all-targets` (警告なし)。
 - `python3 -m unittest discover -s scripts/tests`。ai-worker の試験は dev の venv で 166 件通った (手元の Python には依存が無く、前から import で落ちる)。
 - 管理画面の `pnpm typecheck`・`pnpm lint`・`pnpm test` (192 件)。`scripts/check-doc-links.py`。

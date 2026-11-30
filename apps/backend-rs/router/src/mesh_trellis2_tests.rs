@@ -216,3 +216,28 @@ async fn the_engines_say_what_trellis2_takes() {
             "min_foreground_ratio": 0.5, "max_foreground_ratio": 1.0}})
     );
 }
+
+/// With the group's memory known (`[groups.<group>] vram_mb`), another sized model of the group fits beside a `512`
+/// job and not beside a `1024_cascade` one: the room a job takes is its pipeline's.
+#[tokio::test]
+async fn another_model_fits_beside_a_512_job_and_not_beside_a_1024_one() {
+    use ai_router_core::arbiter::models::ModelKey;
+    let r = rig().await;
+    let gpu = r.env.state.serving.gpu;
+    gpu.set_budget("g1", Some(16 * 1024 * 1024 * 1024), 0);
+    let other = ModelKey::new("g1", "whisper", "");
+    gpu.observe_size(&other, 8 * 1024 * 1024 * 1024);
+    for (pipeline, fits) in [("512", true), ("1024_cascade", false)] {
+        r.mock.set(Trellis2Behavior { polls_to_finish: 10, ..Trellis2Behavior::default() });
+        let stream = r.started(json!({"kind": "mesh", "params": {"pipeline": pipeline}})).await;
+        for _ in 0..400 {
+            if gpu.loaded_models().iter().any(|held| held.service == "trellis2" && held.users > 0) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(gpu.fits_now(&other), fits, "{pipeline}");
+        assert_eq!(r.over(stream).await.0["state"], "done");
+        r.settled().await;
+    }
+}

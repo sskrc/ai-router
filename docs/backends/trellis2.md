@@ -25,13 +25,14 @@ GET  /api/status          死活。200 の JSON オブジェクト。軽くす�
     - running (真偽値)・queue (整数) のどちらかが「動いている」なら仕事中。model_on_gpu は、モデルが GPU にあるか (段ごとに載せ降ろしするなら、ジョブが無いときは false)。
 GET  /api/info            受ける欄と、パイプラインごとの実測。200。
     {"pipelines": {"512": {"measured_seconds": 57, "measured_peak_vram_mb": 4800}, "1024_cascade": {"measured_seconds": 272, "measured_peak_vram_mb": 14500}}, ...}
-    - pipelines はオブジェクト (名前 → 中身) か、{"name": ...} の配列。名前は英数字と _ - の 32 字まで。
+    - pipelines はオブジェクト (名前 → 中身)。AI-Router は {"name": ...} の配列も受ける。名前は英数字と _ - の 32 字まで。measured_seconds など、ほかの欄は読まない。
     - measured_peak_vram_mb は、そのパイプラインの 1 ジョブの GPU メモリの最大 (MB)。AI-Router はこれをジョブの間に取る大きさにする。無ければ大きさ不明として 1 つずつ載せる。
 POST /api/jobs            ジョブを作る。JSON。新しいジョブは 202、同じ id のジョブがもうあれば作らずに 200 でそのジョブを返す。
     {"id": "job_0123abcd...", "image": "<PNG の base64>", "format": "glb", "pipeline": "512", "seed": 7,
      "ss_steps": 12, "shape_steps": 12, "tex_steps": 12, "ss_guidance": 7.5, "shape_guidance": 7.5, "tex_guidance": 1.0,
      "decimation_target": 500000, "texture_size": 2048, "texture_format": "webp", "remesh": true, "remove_background": true, "foreground_ratio": 1.0}
     → {"id": "job_0123abcd...", "state": "queued", "seed": 7, "created": true}
+    - (AI-Router が読むのは答えの id だけ。同じ id のときの状態は 200・202 のどちらでもよい)
     - AI-Router は上の欄を全部送る。id は AI-Router のジョブの id (英数字と _ - の 1〜64 字)。答えの id はこの id と同じにする。
     - 答えが届かなかったとき、AI-Router は同じ id で送り直す (二重に作らないこと)。
     - 範囲外は 400 {"error": {"code": "invalid_params", ...}}。待ち行列 (8 件) が満杯なら 429 queue_full と Retry-After (秒)。429 はジョブを作っていないことを意味する。
@@ -92,7 +93,9 @@ AI-Router の `trellis2` の行は、次の場面でエンジンを呼びます�
 
 ## GPU の順番待ち (パイプラインごとの大きさ)
 
-TRELLIS.2 は段ごとにモデルを載せ降ろしするので、待機中はほぼ 0、ジョブ中の最大はパイプラインで大きく違います (V100 の実測で `512` は約 4.8 GB、`1024_cascade` は約 14.5 GB)。AI-Router は、ジョブごとに**パイプラインを名前にしたモデル** (GPU グループ・`trellis2`・`"512"` の組) の順番を取り、その大きさを `/api/info` の `measured_peak_vram_mb` にします。`512` のジョブは、同じ GPU の他のモデルと並べられる大きさだけを取ります。
+TRELLIS.2 は段ごとにモデルを載せ降ろしするので、待機中はほぼ 0、ジョブ中の最大はパイプラインで大きく違います (V100 の実測で `512` は約 4.8 GB、`1024_cascade` は約 14.5 GB)。AI-Router は、ジョブごとに**パイプラインを名前にしたモデル** (GPU グループ・`trellis2`・`"512"` の組) の順番を取り、その大きさを `/api/info` の `measured_peak_vram_mb` にします。
+
+**これが効くのは、GPU グループのメモリの総量が分かっているときだけ**です。別の機械のグループは `nvidia-smi` で読めないので、設定ファイルに `[groups.<グループ>] vram_mb = 16384` を書いてください。書かなければ、そのグループのモデルは 1 つずつ載り、`512` のジョブでも GPU を独り占めします (前と同じ)。総量があれば、`512` のジョブの間は、大きさの分かっている他のモデルが並んで載れます (`1024_cascade` の間は載れません)。大きさを言わないエンジン (同じグループの `hyperflow` など) は、どちらのパイプラインとも並ばず、1 つずつです。
 
 ジョブのあと、エンジンが `model_on_gpu: false` と言えば、そのモデルを順番待ちの表から外します (大きさは覚えておく)。巡回でも同じです。他の呼び手のジョブが動いていて `true` のままなら、表に残り、場所が要るときに `POST /api/offload` で降ろさせます。
 
@@ -156,4 +159,4 @@ TRELLIS.2 は段ごとにモデルを載せ降ろしするので、待機中は�
 
 - エンジンの仕様: sskrc/ai-router#22 (V100 16GB での実装と実測)。
 - AI-Router 側: `apps/backend-rs/core/src/ai_service_client/trellis2.rs` (クライアント)、`apps/backend-rs/router/src/mesh_job.rs` (ジョブ)、試験用の偽のエンジン `mock_trellis2.rs`。
-- **本物のエンジンには、まだ当てていません。**
+- **本物のエンジンには、まだ当てていません。** Issue に書かれていない形 (`/api/info` の本体の全体、同じ id のときの答え) は、AI-Router がどちらでも受けるように読んでいます。
