@@ -40,7 +40,7 @@ GET  /speakers?engine=voicevox  200 話者の配列。VOICEVOX を起動して�
     - engine= が無い・知らないときは 400 を返す (AI-Router は付けて呼ぶ)。
 POST /tts                       読み上げ。リクエストは JSON、成功は 200 で WAV を 1 つ返す。
     {"text": "こんにちは。", "voice": "voicevox:3", "speed": 1.0}
-    - AI-Router が送る欄は text, voice, speed と、呼び手が `POST /v1/audio/speech` で頼んだときだけ pitch (−1〜1)・intonation (0〜4)・volume (0〜4)・kana (true のときだけ)。他の欄 (engine, speaker など) は送ってこない。受けない欄は既定値で動くこと。
+    - AI-Router が送る欄は text, voice, speed と、呼び手が `POST /v1/audio/speech` で頼んだときだけ pitch (−1〜1)・intonation (0〜4)・volume (0〜4)・pre_phoneme_length と post_phoneme_length (0〜5 秒)・kana (true のときだけ)。他の欄 (engine, speaker など) は送ってこない。受けない欄は既定値で動くこと。
     - text は 1〜1000 文字 (Unicode の文字数)。超えたら 413。AI-Router は長い文を文の終わりで 1000 字以内に切って 1 片ずつ送り、返ってきた WAV を自分で 1 つに繋ぐ。
     - speed は 0.5〜2.0。範囲外は 422。
     - kana: true の文が AquesTalk 風記法として読めないときは、422 で本体 {"detail": {"problems": [...]}, "error": {"code": "invalid_kana", "message": "..."}} にする。AI-Router はこの 422 を呼び手へ 422 invalid_kana で返し、problems の各要素の position (0 以上の整数)・character (文字列か null)・reason (英数字と _ - の 32 字まで) を error.problems に写す (形の違う要素は捨てる。100 件まで)。
@@ -190,7 +190,7 @@ AI-Router が読むのは `name`・`styles[].id`・`styles[].name`・`styles[].t
 | `voice` | **`voicevox:<数>`** か **`coeiroink:<数>`**。AI-Router の声の `id` (`voicevox.3`) の `.` を `:` にしたもの。`<数>` は ASCII の数字 10 桁まで・`u32` に収まる・符号なし・先頭の 0 なし |
 | `speed` | 0.5〜2.0 |
 
-| `pitch`・`intonation`・`volume` | 呼び手が頼んだときだけ。−1〜1・0〜4・0〜4。長い入力を切ったときは、全部の片に同じ値 |
+| `pitch`・`intonation`・`volume`・`pre_phoneme_length`・`post_phoneme_length` | 呼び手が頼んだときだけ。−1〜1・0〜4・0〜4・0〜5 秒・0〜5 秒。長い入力を切ったときは、全部の片に同じ値 |
 | `kana` | 呼び手が `true` を頼んだときだけ `true`。このとき `text` は切らずに 1 片で送る (1,000 字を超えると呼び手に `input_too_long`) |
 
 ほかのラッパー独自の欄 (`engine`・`speaker`・`sampling_rate` など) は **送りません** (ラッパー側の既定値で動くこと)。

@@ -30,6 +30,9 @@ pub struct ReadingSettings {
     pub intonation: Option<f64>,
     /// The volume, 0 to 4.
     pub volume: Option<f64>,
+    /// The silence before and after the voice, in seconds, 0 to 5 (sskrc/ai-router#23).
+    pub pre_phoneme_length: Option<f64>,
+    pub post_phoneme_length: Option<f64>,
     /// The text is kana notation (`kana: true` at the wrapper).
     pub kana: bool,
 }
@@ -43,7 +46,14 @@ impl ReadingSettings {
     /// The names of the fields asked (`kana` only when `true`): what a row of another
     /// engine leaves out and says it did (`X-AI-Ignored`).
     pub fn asked(&self) -> Vec<&'static str> {
-        [("pitch", self.pitch.is_some()), ("intonation", self.intonation.is_some()), ("volume", self.volume.is_some()), ("kana", self.kana)]
+        [
+            ("pitch", self.pitch.is_some()),
+            ("intonation", self.intonation.is_some()),
+            ("volume", self.volume.is_some()),
+            ("pre_phoneme_length", self.pre_phoneme_length.is_some()),
+            ("post_phoneme_length", self.post_phoneme_length.is_some()),
+            ("kana", self.kana),
+        ]
             .into_iter()
             .filter_map(|(name, asked)| asked.then_some(name))
             .collect()
@@ -72,6 +82,8 @@ pub const SPEED: SettingRange = SettingRange { min: 0.5, max: 2.0, default: 1.0 
 pub const PITCH: SettingRange = SettingRange { min: -1.0, max: 1.0, default: 0.0 };
 pub const INTONATION: SettingRange = SettingRange { min: 0.0, max: 4.0, default: 1.0 };
 pub const VOLUME: SettingRange = SettingRange { min: 0.0, max: 4.0, default: 1.0 };
+/// The silence before and after the voice (`pre_phoneme_length`, `post_phoneme_length`), in seconds.
+pub const PHONEME_LENGTH: SettingRange = SettingRange { min: 0.0, max: 5.0, default: 0.1 };
 
 /// The speech engine of a row.
 #[derive(Debug, Clone)]

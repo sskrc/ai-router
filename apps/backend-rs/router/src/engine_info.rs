@@ -21,7 +21,7 @@ use ai_router_client::engines::{ClipEngines, DialogueEngines, Engines, ImageEngi
 use ai_router_core::ai_service_client::heavy::{EngineAbout, ImageCapabilities, SeparationModel, Voice, JOB_OUTPUTS_MAX};
 use ai_router_core::ai_service_client::music::{MusicCapabilities, MusicEngine as MusicClient};
 use ai_router_core::ai_service_client::haru_server::{self, HaruServer};
-use ai_router_core::ai_service_client::speech::{SettingRange, SpeechEngine, INTONATION, PITCH, SPEED, VOLUME};
+use ai_router_core::ai_service_client::speech::{SettingRange, SpeechEngine, INTONATION, PHONEME_LENGTH, PITCH, SPEED, VOLUME};
 use ai_router_core::ai_service_client::{hyperflow, trellis2, triposr, tts_wrapper, AiService};
 use ai_router_core::ai_services::{family_of, Family};
 use ai_router_core::config::AiEndpoint;
@@ -118,7 +118,7 @@ fn speech_params(wrapper: bool) -> Vec<(String, SpeechParam)> {
     let number = |name: &str, range: SettingRange| (name.to_string(), SpeechParam { min: Some(range.min), max: Some(range.max), default: range.default.into() });
     let mut params = vec![number("speed", SPEED)];
     if wrapper {
-        params.extend([number("pitch", PITCH), number("intonation", INTONATION), number("volume", VOLUME)]);
+        params.extend([number("pitch", PITCH), number("intonation", INTONATION), number("volume", VOLUME), number("pre_phoneme_length", PHONEME_LENGTH), number("post_phoneme_length", PHONEME_LENGTH)]);
         params.push(("kana".to_string(), SpeechParam { min: None, max: None, default: false.into() }));
     }
     params

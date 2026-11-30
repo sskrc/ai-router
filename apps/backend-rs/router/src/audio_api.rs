@@ -16,7 +16,8 @@
 //! takes, read piece by piece, and joined into one WAV. `voice` is one of the
 //! engine's, and with none named a row whose engine has the voice is the one
 //! that reads (`engine_info`); the answer is PCM WAV (`response_format` may be `wav` only).
-//! A wrapper row also takes its settings (`pitch`, `intonation`, `volume`, `kana`),
+//! A wrapper row also takes its settings (`pitch`, `intonation`, `volume`, the silences before and
+//! after the voice `pre_phoneme_length` and `post_phoneme_length`, `kana`),
 //! the same for every piece; a text in kana notation is not cut (a cut in the middle of
 //! the notation breaks its accents) and is one piece or `input_too_long`. A row of another
 //! engine leaves them out and says so in `X-AI-Ignored` (`GET /v1/engines` says which
@@ -36,7 +37,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use ai_router_core::ai_service_client::heavy::SPEECH_TEXT_MAX_CHARS;
-use ai_router_core::ai_service_client::speech::{ReadingSettings, SpeechEngine, INTONATION, PITCH, SPEED, VOLUME};
+use ai_router_core::ai_service_client::speech::{ReadingSettings, SpeechEngine, INTONATION, PHONEME_LENGTH, PITCH, SPEED, VOLUME};
 use ai_router_core::ai_service_client::{
     tts_wrapper, AiService, SpeechRequest, TranscribeOptions, TranscribeStreamEvent, Voice,
 };
@@ -332,7 +333,14 @@ fn parse_reading(body: &Bytes) -> Result<Reading, ApiError> {
         None => false,
         Some(stream) => stream.as_bool().ok_or_else(|| invalid("invalid_stream"))?,
     };
-    let settings = ReadingSettings { pitch: setting("pitch", PITCH, "invalid_pitch")?, intonation: setting("intonation", INTONATION, "invalid_intonation")?, volume: setting("volume", VOLUME, "invalid_volume")?, kana };
+    let settings = ReadingSettings {
+        pitch: setting("pitch", PITCH, "invalid_pitch")?,
+        intonation: setting("intonation", INTONATION, "invalid_intonation")?,
+        volume: setting("volume", VOLUME, "invalid_volume")?,
+        pre_phoneme_length: setting("pre_phoneme_length", PHONEME_LENGTH, "invalid_phoneme_length")?,
+        post_phoneme_length: setting("post_phoneme_length", PHONEME_LENGTH, "invalid_phoneme_length")?,
+        kana,
+    };
     // The engine's own sound is WAV; the other formats OpenAI offers are not made.
     if let Some(format) = text("response_format")?.filter(|format| !format.is_empty()) {
         if format != "wav" {

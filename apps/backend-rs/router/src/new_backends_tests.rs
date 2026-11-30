@@ -193,7 +193,8 @@ async fn the_engines_list_the_wrappers_voices_without_starting_voicevox() {
     assert_eq!(
         answer["tts"]["params"],
         json!({"speed": {"min": 0.5, "max": 2.0, "default": 1.0}, "pitch": {"min": -1.0, "max": 1.0, "default": 0.0},
-               "intonation": {"min": 0.0, "max": 4.0, "default": 1.0}, "volume": {"min": 0.0, "max": 4.0, "default": 1.0}, "kana": {"default": false}}),
+               "intonation": {"min": 0.0, "max": 4.0, "default": 1.0}, "volume": {"min": 0.0, "max": 4.0, "default": 1.0},
+               "pre_phoneme_length": {"min": 0.0, "max": 5.0, "default": 0.1}, "post_phoneme_length": {"min": 0.0, "max": 5.0, "default": 0.1}, "kana": {"default": false}}),
         "the wrapper's settings, with its ranges"
     );
     let credits: Vec<&str> = answer["tts"]["about"]["credits"].as_array().unwrap().iter().map(|credit| credit["text"].as_str().unwrap()).collect();

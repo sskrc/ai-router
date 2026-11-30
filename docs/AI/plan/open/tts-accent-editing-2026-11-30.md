@@ -17,7 +17,7 @@
 | # | 段 | 状態 |
 | --- | --- | --- |
 | 1 | C: `422 invalid_kana` に `error.problems` (`position`・`character`・`reason`) を付ける。core が、ラッパーの `detail.problems` を確かめて 1 行の誤りに持たせ、ルーターが取り出す | ✅ |
-| 2 | 前後の無音: `pre_phoneme_length`・`post_phoneme_length` (0〜5 秒) を読み上げの設定に足し、ラッパーに送り、`tts.params` に出す | |
+| 2 | 前後の無音: `pre_phoneme_length`・`post_phoneme_length` (0〜5 秒) を読み上げの設定に足し、ラッパーに送り、`tts.params` に出す | ✅ |
 | 3 | D (声の欄): `GET /v1/engines` の `tts.voices[]` に `speaker`・`style`・`speaker_uuid` を足す (ラッパーの行だけ。protocol のエンジンの言うものは消す)。TypeScript の型を作り直す | |
 | 4 | A: `POST /v1/audio/accent-phrases`。ラッパーの `POST /kana` で読みと声の検査をし、VOICEVOX の声は `/raw/voicevox/accent_phrases` (`is_kana`) でその声の高さと長さを足す | |
 | 5 | B: `POST /v1/audio/speech` の `accent_phrases`。VOICEVOX は高さ・長さの欠けを `/raw/voicevox/mora_data` で補い、`/raw/voicevox/synthesis` で作る。COEIROINK は記法に書き直して `POST /tts` | |

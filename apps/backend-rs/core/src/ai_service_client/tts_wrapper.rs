@@ -31,7 +31,7 @@
 
 use super::heavy::{Credit, EngineAbout, SpeechRequest, Voice, SPEECH_MAX_BYTES, SPEECH_TEXT_MAX_CHARS};
 use super::own_api::EngineState;
-use super::speech::{ReadingSettings, INTONATION, PITCH, SPEED, VOLUME};
+use super::speech::{ReadingSettings, INTONATION, PHONEME_LENGTH, PITCH, SPEED, VOLUME};
 use crate::http::RowServer;
 use bytes::Bytes;
 use futures::StreamExt;
@@ -516,6 +516,9 @@ impl TtsWrapper {
         if settings.volume.is_some_and(|volume| !VOLUME.contains(volume)) {
             return Err("the volume is 0 to 4".to_string());
         }
+        if [settings.pre_phoneme_length, settings.post_phoneme_length].into_iter().flatten().any(|length| !PHONEME_LENGTH.contains(length)) {
+            return Err("the silence before and after the voice is 0 to 5 seconds".to_string());
+        }
         let Some(voice) = wrapper_voice(request.voice) else {
             return Err(format!("{VOICE_REFUSED} (it is not a voicevox.<number> or coeiroink.<number>)"));
         };
@@ -528,6 +531,12 @@ impl TtsWrapper {
         }
         if let Some(volume) = settings.volume {
             body["volume"] = json!(volume);
+        }
+        if let Some(length) = settings.pre_phoneme_length {
+            body["pre_phoneme_length"] = json!(length);
+        }
+        if let Some(length) = settings.post_phoneme_length {
+            body["post_phoneme_length"] = json!(length);
         }
         if settings.kana {
             body["kana"] = json!(true);

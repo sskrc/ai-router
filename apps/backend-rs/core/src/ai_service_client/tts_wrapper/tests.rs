@@ -193,19 +193,24 @@ async fn a_reading_is_a_wav_from_tts() {
     assert_eq!(mock.last_tts().unwrap()["voice"], "coeiroink:141");
 }
 
-/// The settings a reading is given go with it (`pitch`・`intonation`・`volume`・`kana`); one
+/// The settings a reading is given go with it (`pitch`・`intonation`・`volume`・the silences・`kana`); one
 /// outside its range is refused before the wrapper is asked.
 #[tokio::test]
 async fn a_reading_sends_the_settings_it_is_given() {
     let mock = MockTtsWrapper::start().await;
     let wrapper = wrapper(&mock, None);
-    let settings = ReadingSettings { pitch: Some(0.1), intonation: Some(1.5), volume: Some(2.0), kana: true };
+    let settings = ReadingSettings { pitch: Some(0.1), intonation: Some(1.5), volume: Some(2.0), pre_phoneme_length: Some(0.0), post_phoneme_length: Some(0.5), kana: true };
     wrapper.speech(&reading("タナカ'タロー", "voicevox.3"), &settings, QUICK).await.unwrap();
-    assert_eq!(mock.last_tts().unwrap(), serde_json::json!({"text": "タナカ'タロー", "voice": "voicevox:3", "speed": 1.0, "pitch": 0.1, "intonation": 1.5, "volume": 2.0, "kana": true}));
+    assert_eq!(
+        mock.last_tts().unwrap(),
+        serde_json::json!({"text": "タナカ'タロー", "voice": "voicevox:3", "speed": 1.0, "pitch": 0.1, "intonation": 1.5, "volume": 2.0, "pre_phoneme_length": 0.0, "post_phoneme_length": 0.5, "kana": true})
+    );
     for settings in [
         ReadingSettings { pitch: Some(1.5), ..ReadingSettings::default() },
         ReadingSettings { intonation: Some(4.5), ..ReadingSettings::default() },
         ReadingSettings { volume: Some(-0.5), ..ReadingSettings::default() },
+        ReadingSettings { pre_phoneme_length: Some(-0.1), ..ReadingSettings::default() },
+        ReadingSettings { post_phoneme_length: Some(5.5), ..ReadingSettings::default() },
     ] {
         let before = mock.requests("/tts");
         assert!(wrapper.speech(&reading("あ", "voicevox.3"), &settings, QUICK).await.is_err(), "{settings:?}");

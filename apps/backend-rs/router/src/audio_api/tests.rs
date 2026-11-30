@@ -403,11 +403,11 @@ async fn a_reading_that_cannot_be_made_is_refused_with_a_code() {
 async fn the_wrappers_settings_are_left_out_by_another_engine_and_said() {
     let r = rig().await;
     let token = r.env.token("app", WIDE_FILES);
-    let answer = r.env.post_json(&token, "/v1/audio/speech", &[], json!({"model": "voice", "input": "タロー'、コンニチワ'", "intonation": 2.0, "pitch": 0.1, "kana": true, "volume": null})).await;
+    let answer = r.env.post_json(&token, "/v1/audio/speech", &[], json!({"model": "voice", "input": "タロー'、コンニチワ'", "intonation": 2.0, "pitch": 0.1, "kana": true, "volume": null, "post_phoneme_length": 0.3})).await;
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
-    assert_eq!(answer.header("x-ai-ignored").as_deref(), Some("pitch,intonation,kana"), "the fields asked (a null is not), and kana is read as plain text");
+    assert_eq!(answer.header("x-ai-ignored").as_deref(), Some("pitch,intonation,post_phoneme_length,kana"), "the fields asked (a null is not), and kana is read as plain text");
     let sent = r.engine.last_body("speech").unwrap();
-    for field in ["pitch", "intonation", "volume", "kana"] {
+    for field in ["pitch", "intonation", "volume", "post_phoneme_length", "kana"] {
         assert!(sent.get(field).is_none(), "{field} was sent: {sent}");
     }
     assert_eq!(sent["text"], "タロー'、コンニチワ'");
@@ -416,6 +416,7 @@ async fn the_wrappers_settings_are_left_out_by_another_engine_and_said() {
     assert_eq!((plain.status, plain.header("x-ai-ignored")), (StatusCode::OK, None));
     // Out of range is still refused, whatever the row.
     assert_eq!(r.env.post_json(&token, "/v1/audio/speech", &[], json!({"model": "voice", "input": "a", "intonation": 4.5})).await.code(), "invalid_intonation");
+    assert_eq!(r.env.post_json(&token, "/v1/audio/speech", &[], json!({"model": "voice", "input": "a", "pre_phoneme_length": 5.5})).await.code(), "invalid_phoneme_length");
 }
 
 /// The first piece of the wrapper's reading is given the time of an engine's start besides; no other piece, no other engine.
