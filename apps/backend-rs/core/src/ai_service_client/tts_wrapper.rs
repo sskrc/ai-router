@@ -344,10 +344,17 @@ impl Running {
     }
 }
 
+/// The `type`s of a VOICEVOX style that reads a text: `talk`, and `streaming_talk` (VOICEVOX 0.25 and
+/// later say this of every reading style: it reads, and can stream too). The sung and frame ones
+/// (`sing`, `singing_teacher`, `frame_decode`) are not, nor is a kind not known yet: it may not read
+/// (sskrc/ai-router#24, voicevox-streaming-talk-2026-11-30.md).
+const VOICEVOX_READING_STYLES: [&str; 2] = ["talk", "streaming_talk"];
+
 /// The voices of one engine's `GET /speakers` list. `engine` is the id's first word; what the
 /// engine says is cut and checked: a style needs a number that fits a `u32` (it is the id), and
-/// VOICEVOX's sung and frame styles are left out (a reading is `talk`), and so is a style with
-/// no name to show (its speaker's and its own are empty once cleaned).
+/// a VOICEVOX style whose `type` is not one of [`VOICEVOX_READING_STYLES`] is left out (one with
+/// no `type` reads), and so is a style with no name to show (its speaker's and its own are empty
+/// once cleaned).
 fn voices_of(engine: &str, speakers: &Value) -> Vec<Voice> {
     let mut seen: HashSet<u32> = HashSet::new();
     let mut voices = Vec::new();
@@ -365,7 +372,7 @@ fn voices_of(engine: &str, speakers: &Value) -> Vec<Voice> {
             let Some(id) = style.get("id").and_then(Value::as_u64).and_then(|id| u32::try_from(id).ok()) else {
                 continue;
             };
-            if engine == "voicevox" && style.get("type").is_some_and(|kind| kind.as_str() != Some("talk")) {
+            if engine == "voicevox" && style.get("type").is_some_and(|kind| !kind.as_str().is_some_and(|kind| VOICEVOX_READING_STYLES.contains(&kind))) {
                 continue;
             }
             if !seen.insert(id) {

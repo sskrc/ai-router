@@ -193,6 +193,10 @@ fn voicevox_list(behavior: &WrapperBehavior) -> Vec<Value> {
                 {"name": "float", "id": 5.5, "type": "talk"},
                 {"name": "no id", "type": "talk"},
                 {"name": "sung", "id": 6000, "type": "sing"},
+                {"name": "teacher", "id": 6001, "type": "singing_teacher"},
+                {"name": "frame", "id": 6002, "type": "frame_decode"},
+                {"name": "a kind not known yet", "id": 6003, "type": "whisper_talk"},
+                {"name": "not a word", "id": 6004, "type": 1},
                 {"name": "also fine", "id": 7, "type": "talk"}
             ]}),
             json!({"engine": "voicevox", "name": " \u{061c} ", "styles": [
@@ -207,7 +211,9 @@ fn voicevox_list(behavior: &WrapperBehavior) -> Vec<Value> {
         .map(|index| {
             let base = (index * 10) as u64;
             json!({"engine": "voicevox", "name": format!("Speaker {index}"), "speaker_uuid": format!("uuid-{index}"), "styles": [
-                {"name": "ノーマル", "id": base + 1, "type": "talk", "voice": format!("voicevox:{}", base + 1)},
+                // VOICEVOX 0.25 and later say `streaming_talk` of a style that reads (sskrc/ai-router#24); an
+                // older one `talk`. Both are here.
+                {"name": "ノーマル", "id": base + 1, "type": "streaming_talk", "voice": format!("voicevox:{}", base + 1)},
                 {"name": "あまあま", "id": base + 2, "type": "talk", "voice": format!("voicevox:{}", base + 2)},
                 {"name": "ハミング", "id": base + 3000, "type": "sing", "voice": format!("voicevox:{}", base + 3000)}
             ]})

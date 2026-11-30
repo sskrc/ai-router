@@ -87,7 +87,7 @@ COEIROINKのスタイルIDはインストール済みキャラ間で一意なの
 ```json
 [
   {"engine": "voicevox", "name": "ずんだもん", "speaker_uuid": "388f246b-...",
-   "styles": [{"name": "ノーマル", "id": 3, "type": "talk", "voice": "voicevox:3"}]},
+   "styles": [{"name": "ノーマル", "id": 3, "type": "streaming_talk", "voice": "voicevox:3"}]},
   {"engine": "coeiroink", "name": "アメノちゃん", "speaker_uuid": "cc31327e-...",
    "styles": [{"name": "のーまる", "id": 140, "voice": "coeiroink:cc31327e-...:140"}]}
 ]

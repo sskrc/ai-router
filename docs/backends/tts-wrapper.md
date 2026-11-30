@@ -34,9 +34,9 @@ GET  /speakers?engine=coeiroink 200 話者の配列。COEIROINK の話者はデ�
 GET  /speakers?engine=voicevox  200 話者の配列。VOICEVOX を起動してよい (AI-Router は /engines が voicevox.running=true のときだけ呼ぶ)。
     話者の形 (どちらも同じ):
     [{"engine": "voicevox", "name": "ずんだもん", "speaker_uuid": "388f246b-...",
-      "styles": [{"name": "ノーマル", "id": 3, "type": "talk"}]}]
+      "styles": [{"name": "ノーマル", "id": 3, "type": "streaming_talk"}]}]
     - AI-Router が読むのは name (文字列), speaker_uuid (英数字と - の 64 字まで。画像と規約を聞くのに使う), styles[].id (0 以上 4294967295 以下の JSON の整数), styles[].name, styles[].type だけ。
-    - VOICEVOX の style は type が "talk" 以外 (歌・フレーム) なら読み上げに出さない。type が無ければ読み上げ可。COEIROINK は type を付けなくてよい。
+    - VOICEVOX の style の type は、エンジンの言うまま返す。AI-Router は "talk" と "streaming_talk" (VOICEVOX 0.25 以降の読み上げのスタイルはどれもこれ) だけを読み上げに使い、ほか (sing・singing_teacher・frame_decode・まだ無い種類) は読み上げに出さない。type が無ければ読み上げ可。COEIROINK は type を付けなくてよい。
     - id は同じエンジンの中で一意 (COEIROINK のスタイル番号はキャラの間で一意)。
     - engine= が無い・知らないときは 400 を返す (AI-Router は付けて呼ぶ)。
 POST /tts                       読み上げ。リクエストは JSON、成功は 200 で WAV を 1 つ返す。
@@ -134,7 +134,7 @@ AI-Router は、上の 7 つ以外の `/raw/*` と `POST /engines/{name}/load`�
 ### アクセントと話者の画像 (sskrc/ai-router#23)
 
 - **アクセント句を得る** (`POST /v1/audio/accent-phrases`): `POST /kana` で読む。VOICEVOX の声なら、答えの `kana` を `POST /raw/voicevox/accent_phrases` (`is_kana=true`、`speaker` はその声) に渡し、その声の高さと長さのついた句にする。COEIROINK の声は `/kana` の答えだけ (COEIROINK は高さと長さを使わない)。
-- **直した句で読み上げる** (`POST /v1/audio/speech` の `accent_phrases`): VOICEVOX の声は、`GET /speakers?engine=voicevox` でスタイルを確かめ (無い・歌のスタイルは呼び手に `400 unknown_voice`)、高さ・長さの欠けたモーラがあれば `POST /raw/voicevox/mora_data` で補い (VOICEVOX の `Mora` は `pitch`・`vowel_length` が必須なので、欠けたものは 0 で送り、答えから欠けていたものだけを取る。呼び手の値は残す)、`AudioQuery` (`speedScale`・`pitchScale`・`intonationScale`・`volumeScale`・`prePhonemeLength`・`postPhonemeLength`・`pauseLength: null`・`pauseLengthScale: 1`・`outputSamplingRate: 24000`・`outputStereo: false`) を `POST /raw/voicevox/synthesis` に送る (答えの WAV は `/tts` の `canonical_wav` を通らないので、`fmt ` の前に別のチャンクがある・長さが `0xFFFFFFFF` のものは AI-Router が標準の形に書き直す。16 bit PCM の 1〜2ch でなければ失敗)。COEIROINK の声は、句を記法 (`create_kana` と同じ書き方) にして `POST /tts` (`kana: true`) に送る。
+- **直した句で読み上げる** (`POST /v1/audio/speech` の `accent_phrases`): VOICEVOX の声は、`GET /speakers?engine=voicevox` でスタイルを確かめ (無い・読み上げでない (`type` が `talk`・`streaming_talk` でない) スタイルは呼び手に `400 unknown_voice`)、高さ・長さの欠けたモーラがあれば `POST /raw/voicevox/mora_data` で補い (VOICEVOX の `Mora` は `pitch`・`vowel_length` が必須なので、欠けたものは 0 で送り、答えから欠けていたものだけを取る。呼び手の値は残す)、`AudioQuery` (`speedScale`・`pitchScale`・`intonationScale`・`volumeScale`・`prePhonemeLength`・`postPhonemeLength`・`pauseLength: null`・`pauseLengthScale: 1`・`outputSamplingRate: 24000`・`outputStereo: false`) を `POST /raw/voicevox/synthesis` に送る (答えの WAV は `/tts` の `canonical_wav` を通らないので、`fmt ` の前に別のチャンクがある・長さが `0xFFFFFFFF` のものは AI-Router が標準の形に書き直す。16 bit PCM の 1〜2ch でなければ失敗)。COEIROINK の声は、句を記法 (`create_kana` と同じ書き方) にして `POST /tts` (`kana: true`) に送る。
 - **話者の画像と規約** (`GET /v1/audio/voices/{id}/*`): VOICEVOX は `GET /raw/voicevox/speaker_info` (`resource_format=base64`。`policy`・`portrait`・`style_infos[].icon` を読み、`voice_samples` は読まない)。COEIROINK は `GET /raw/coeiroink/v1/speakers` (全員の `base64Portrait`・`styles[].base64Icon`) を 1 度と、規約が頼まれたら `GET /raw/coeiroink/v1/speaker_policy`。PNG の印のある画像 (アイコン 1 MiB・立ち絵 8 MiB まで) だけを使い、読んだものは覚えて、同じ話者は聞き直さない。
 - **信じない**: `/kana`・`/raw/*` の答えも上限まで読み (句と記法の JSON は 4 MiB・`speaker_info` は 32 MiB・COEIROINK の全員は 64 MiB)、句は確かめた欄だけで組み直し (句 1,000・1 句 64 モーラ・全体 2,000 モーラまで)、画像は PNG の印と大きさを、規約は制御文字を見る。
 
@@ -186,7 +186,7 @@ AI-Router が読むのは `voicevox.running`・`coeiroink.running`・`voicevox.s
 ```json
 [
   {"engine": "voicevox", "name": "ずんだもん", "speaker_uuid": "388f246b-0000", "styles": [
-    {"name": "ノーマル", "id": 3, "type": "talk", "voice": "voicevox:3"},
+    {"name": "ノーマル", "id": 3, "type": "streaming_talk", "voice": "voicevox:3"},
     {"name": "ハミング", "id": 3000, "type": "sing", "voice": "voicevox:3000"}
   ]}
 ]
@@ -195,7 +195,7 @@ AI-Router が読むのは `voicevox.running`・`coeiroink.running`・`voicevox.s
 AI-Router が読むのは `name`・`speaker_uuid`・`styles[].id`・`styles[].name`・`styles[].type` だけです (`engine`・`voice` は読みません)。`speaker_uuid` は、英数字と `-` の 64 字までのときだけ声の `speaker_uuid` に写し、話者の画像と規約を聞くのに使います (形の違うものは無いのと同じ)。
 
 - `id` は 0〜4294967295 の JSON の整数。文字列・小数・負・大きすぎる数・無い `id` のスタイルは読み捨てます。同じ `id` は最初の 1 つだけ。
-- VOICEVOX の一覧では、`type` があって `"talk"` でないスタイルは読み捨てます。`type` が無ければ読み上げに使えます。COEIROINK の一覧は `type` を見ません。
+- VOICEVOX の一覧では、`type` が `"talk"` か `"streaming_talk"` のスタイルだけを読み上げに使います。VOICEVOX 0.25 以降 (実機は 0.26.1) は、読み上げのスタイルをどれも `"streaming_talk"` (読み上げに加えてストリーミング合成もできる) と言います。ほかの `type` (`sing`・`singing_teacher`・`frame_decode`、これから増える種類) は読み捨てます (増えた種類が読み上げられるとは限らないため)。`type` が無ければ読み上げに使えます。COEIROINK の一覧は `type` を見ません (sskrc/ai-router#24)。
 - AI-Router が出す声の `id` は、**`voicevox.<id>`** と **`coeiroink.<id>`** です。`name` は `<話者名> (<スタイル名>)` を 64 字まで (片方が空なら残る方だけ。両方空なら声を出さない)、`lang` は `ja`、`speaker` と `style` は話者名とスタイル名をそれぞれ 64 字まで (空なら出さない)。見えない文字 (制御文字・行と段落の区切り・向きを変える文字や幅のない文字) は除かれます。
 - 上限は、話者 1,000 人・1 人のスタイル 64 個・声は全部で 2,000 個・一覧の本体 4 MiB。声の並びは COEIROINK が先です。
 - 一覧が配列でなければ失敗。両方のエンジンの一覧のうち一方が失敗しても、もう一方が声を出せればそれが答えです (どちらも出せなくて一方が失敗したときだけ、その失敗が答えです)。
@@ -293,7 +293,7 @@ KEY = os.environ.get("TTS_API_KEY")          # 未設定なら認証なし
 running = {"voicevox": False, "coeiroink": False}
 SPEAKERS = {
     "voicevox": [{"engine": "voicevox", "name": "ずんだもん", "speaker_uuid": "388f246b",
-                  "styles": [{"name": "ノーマル", "id": 3, "type": "talk", "voice": "voicevox:3"}]}],
+                  "styles": [{"name": "ノーマル", "id": 3, "type": "streaming_talk", "voice": "voicevox:3"}]}],
     "coeiroink": [{"engine": "coeiroink", "name": "アメノちゃん", "speaker_uuid": "cc31327e",
                    "styles": [{"name": "のーまる", "id": 140, "voice": "coeiroink:cc31327e:140"}]}],
 }
