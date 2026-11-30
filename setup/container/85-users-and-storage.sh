@@ -200,6 +200,14 @@ ai_unit_sandbox_lines() {  # <home> <BindPaths= value, or ""> <more ReadWritePat
   # personality, no setuid or setgid file made, and the kernel's log unread
   # (issue-audit-fixes-2026-11-24.md).
   printf '%s\n' LimitCORE=0 CapabilityBoundingSet= LockPersonality=yes RestrictSUIDSGID=yes ProtectKernelLogs=yes
+  # The kernel's tunables (/proc/sys, /sys) read-only, no module loaded, the
+  # cgroup tree read-only, and what they write their own (0077: the router,
+  # which reads their records, is root with CAP_DAC_OVERRIDE; the converter
+  # gets its files as descriptors). Tried on an NVIDIA host with each of these
+  # units on the GPU (sskrc/ai-router#17); ROCm was not tried, and these only
+  # take writes away, which the runtimes do not make. Not PrivateDevices,
+  # ProtectClock or MemoryDenyWriteExecute: those cut the GPU's devices or a JIT.
+  printf '%s\n' ProtectKernelTunables=yes ProtectKernelModules=yes ProtectControlGroups=yes UMask=0077
   printf 'ReadWritePaths=%s\n' "$home${writable:+ $writable}"
   printf 'TemporaryFileSystem=%s:ro\n' "$AI_CONTAINER_DATA_DIR"
   [[ -n "$binds" ]] && printf 'BindPaths=%s\n' "$binds"

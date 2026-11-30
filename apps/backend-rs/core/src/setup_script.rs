@@ -754,7 +754,8 @@ log() {{ :; }}"#
     /// kernel's log: none of them runs as root (issue-audit-fixes-2026-11-24.md).
     #[test]
     fn the_ai_units_sandbox_takes_what_a_parser_has_no_use_for() {
-        let lines = ["\nLimitCORE=0\n", "\nCapabilityBoundingSet=\n", "\nLockPersonality=yes\n", "\nRestrictSUIDSGID=yes\n", "\nProtectKernelLogs=yes\n"];
+        let lines = ["\nLimitCORE=0\n", "\nCapabilityBoundingSet=\n", "\nLockPersonality=yes\n", "\nRestrictSUIDSGID=yes\n", "\nProtectKernelLogs=yes\n",
+            "\nProtectKernelTunables=yes\n", "\nProtectKernelModules=yes\n", "\nProtectControlGroups=yes\n", "\nUMask=0077\n"];
         for unit in ["ai-embedding", "ai-whisper", "ai-yomitoku", "ai-face", "ai-clip", "ai-kokoro", "ai-separator"] {
             let text = rendered_file("", &format!("/etc/systemd/system/{unit}.service"));
             assert!(text.contains("\nUser=ai-service\n"), "{unit}:\n{text}");
