@@ -6,7 +6,7 @@
 
 - **VRAM の巡回** (`router/src/vram.rs`): 独自 API のエンジン (haru-server・TripoSR・HyperFlow・`tts-wrapper`) が言う `loaded` を、`/api/ai/status` のサービスと同じく表に伝える (`true` なら使われていないモデルとして入れ、`false` なら外す。答えない・言わないときは変えない)。TRELLIS.2 は今のまま (外すだけ)。これで、ルーターが始まる前から載っていた Haru や、断られた下ろす要求のあとも載ったままの Haru が、次に同じグループの他のモデルが使われるときに下ろされる。
 - **下ろす要求** (`core/src/gpu_group.rs`): `unload_service_reporting` (結果と「道が無い」を返す) を足した。アービターの `unload_service` は、失敗をログ (`warn`、行の id とサービス) に出すようになった。
-- **手で下ろす** (`router/src/admin.rs` の `POST /admin/endpoints/unload`): LLM でない行も下ろす (`unload_service_row`)。同じグループ・同じサービスの行の URL ごとに 1 回頼み、そのモデル (TRELLIS.2 はどのパイプラインでも) を使う処理があれば下ろさない。頼んだあと状態を読み直し、まだ載っていれば `released: false`。断られた・応えないときは短い理由を返し、エンジンの言葉はログにだけ。YuE2-Turbo とホストの API は「仕組みが無い」。
+- **手で下ろす** (`router/src/admin.rs` の `POST /admin/endpoints/unload`): LLM でない行も下ろす (`unload_service_row`)。同じグループ・同じサービスの行の URL ごとに 1 回頼み、そのモデル (TRELLIS.2 はどのパイプラインでも) を使う処理があれば下ろさない。頼んだあと状態を読み直し、まだ載っていれば `released: false`。断られた・応えないときは短い理由を返し、エンジンの言葉はログにだけ。YuE2-Turbo は「仕組みが無い」、ホストの API は「こちらの GPU にモデルを持たない」と言う。
 - **`GET /admin/gpus`**: サービスの行をグループとサービスで引く (TRELLIS.2 のパイプラインのモデルも行に結ぶ)。各モデルに `unloadable` (下ろし方があるか) を足した。
 - **管理画面** (`apps/ai-router-admin`): 「状態」の GPU の「アンロード」は `unloadable` が `false` のモデルに出さない (拡大の `upscaler`・YuE2-Turbo など。言わない古いルーターでは今までどおり出す)。
 - **文書**: `docs/api/admin-api.md` §5.1・§6.2 (前から「AI サービスなど」と書いてあったのに実装が断っていた)・`docs/api/glossary.md`・`docs/backends/haru-server.md` の「状態と下ろす」。
@@ -15,6 +15,7 @@
 
 - 対話の最中の Haru は、今までどおり下ろさない (使っているモデルは下ろさない決まり)。会話を他のモデルのために途中で切ることはしていない。
 - YuE2-Turbo (`yue2-turbo`) は上流に下ろす道が無いので、下ろせないまま。dev の「YuE2」は `music-gen` の行 (YuE2-V100) で、こちらは `POST /api/ai/unload` で下りる。
+- `tts-wrapper` も巡回が表に入れるようになった。ラッパーは `POST /unload` で止めたエンジンを、次の `/tts` まで起こし直さない (`tts-wrapper.md`) ので、巡回が入れ直し続けることはない。
 - 調べる途中で、dev の YuE2-V100 に `POST /api/ai/unload` を 1 回、haru-server に `POST /unload` を 1 回送った (どちらも誰も使っていなかった。`200`)。YuE2-V100 は `loaded: false` になった。
 
 ## 検証

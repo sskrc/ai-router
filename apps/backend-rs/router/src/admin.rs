@@ -826,7 +826,10 @@ async fn unload_endpoint(State(state): State<AppState>, body: Bytes) -> Result<J
 async fn unload_service_row(state: &AppState, rows: &[AiEndpoint], row: &AiEndpoint) -> Json<Value> {
     use ai_router_core::gpu_group::{unload_service_reporting, ServiceUnload};
     let unloads = ai_router_core::ai_backends::traits(&row.service).is_some_and(|traits| traits.unloads(row));
-    if !unloads || row.is_hosted_api() {
+    if row.is_hosted_api() {
+        return not_released("この行はホストされた API で、こちらの GPU にモデルを持たないため、アンロードの対象ではありません。");
+    }
+    if !unloads {
         return not_released("このエンジンにはモデルを手放させる仕組みがありません (YuE2-Turbo は重みを載せたままにします)。");
     }
     let (group, service) = (row.group.as_str(), row.service.trim());
@@ -1503,7 +1506,7 @@ mod tests {
             row_at(&mock.url, Some("UP-KEY"), Some(true), "gemma"),
             {"service": "openai", "url": "http://127.0.0.1:1/v1", "model": "plain", "id": "row-plain", "group": "solo"},
             {"service": "anthropic", "url": "https://api.anthropic.com", "model": "claude", "id": "row-claude", "group": "cloud"},
-            {"service": "yomitoku", "url": "http://127.0.0.1:8601", "id": "ocr", "group": "gpu1"}
+            {"service": "yomitoku", "url": "http://127.0.0.1:9", "id": "ocr", "group": "gpu1"}
         ]));
         let admin = env.token("admin", ADMIN);
 
