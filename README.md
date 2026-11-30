@@ -64,7 +64,7 @@ cp ai-router-deploy.toml.example ai-router-deploy.toml   # PUBLIC_BIND_ADDRESS �
 
 ## 別の機械のエンジン 3 つ (tts-wrapper・triposr・hyperflow)
 
-VOICEVOX・COEIROINK のラッパー (`tts-wrapper`)・TripoSR (`triposr`、画像から 3D のメッシュ)・HyperFlow (`hyperflow`、動画) の行を足せます。**この機械では動かしません**。インストーラは何も入れず、起こさず、既定の行にも載せません。運用者が別の機械で立てたエンジンを、管理画面で行の URL に書いて指します。呼び方と仕様は [docs/ai-router.md の「別の機械のエンジン」](docs/ai-router.md#別の機械のエンジン-tts-wrappertriposrhyperflow)と [docs/ai-service-protocols.md](docs/ai-service-protocols.md)、行の欄は [docs/ai-features.md](docs/ai-features.md) にあります。使う前に次を読んでください。
+VOICEVOX・COEIROINK のラッパー (`tts-wrapper`)・TripoSR (`triposr`、画像から 3D のメッシュ)・HyperFlow (`hyperflow`、動画) の行を足せます。v0.8.0 から TRELLIS.2 (`trellis2`、画像から PBR テクスチャ付きの 3D メッシュ。[docs/backends/trellis2.md](docs/backends/trellis2.md)) も同じ扱いです。**この機械では動かしません**。インストーラは何も入れず、起こさず、既定の行にも載せません。運用者が別の機械で立てたエンジンを、管理画面で行の URL に書いて指します。呼び方と仕様は [docs/ai-router.md の「別の機械のエンジン」](docs/ai-router.md#別の機械のエンジン-tts-wrappertriposrhyperflow)と [docs/ai-service-protocols.md](docs/ai-service-protocols.md)、行の欄は [docs/ai-features.md](docs/ai-features.md) にあります。使う前に次を読んでください。
 
 - **ライセンスと規約は、AI-Router が判断しません。運用者と呼び手の責任です。**
   - VOICEVOX・COEIROINK は、キャラクターごとに利用規約 (クレジットの表記・商用の可否・用途の制限) が違います。AI-Router は声を断らず、クレジットも足しません。声を選び、できた音を使う側が、そのキャラクターの規約に従ってください。
@@ -103,12 +103,22 @@ A1 で AI-Router からチャットの機能を外した版です (記録 [docs/
 - AI-Router のサーバー: `app` の型のトークンの方針が `video-gen`・`mesh-gen` を許す (`index` は許さない。**すでに作ったトークンの方針は、`apply-config` で当て直すまで変わらない**)。`kind: "video"`・`"mesh"` のジョブは、方針が許さないトークンには `403 service_not_allowed` です。行に `router_mode` (`openai` の行だけ) が増えた。
 - **順番 (破壊的)**: v0.4.0 以前の `ai-router-client` は、`ServiceKind` の知らない値 (`video-gen`・`mesh-gen`) を含む `capabilities` を読めない (知らない値を読み飛ばさない)。新しいクライアントは古い AI-Router の答えを読める。**取り込む側 (RAG-System。当時は ai-chat も) を先に v0.5.0 に替えてから、AI-Router を入れ替える**。
 
+### v0.8.0 の変更 (v0.7.1 から)
+
+画像から PBR テクスチャ付きの 3D メッシュを作る TRELLIS.2 を足した版です (記録 [docs/AI/prs/trellis2-mesh-2026-11-30.md](docs/AI/prs/trellis2-mesh-2026-11-30.md)・[docs/AI/prs/release-v0-8-0-2026-11-30.md](docs/AI/prs/release-v0-8-0-2026-11-30.md))。
+
+- `ai-contract`: `Family::Trellis2` (`"trellis2"`、種類 `mesh-gen`) が増えた。**`Family` を `_` 無しで全部挙げる `match` は、取り込むとコンパイルが止まる。**
+- `ai-router-client`: `MeshEngines` に `trellis2` (`Trellis2Engines`。TRELLIS.2 の行が答えるときだけ) が増え、`Eq` を外した (`PartialEq` は残る)。答えの読み書きは前後どちらの版とも合う (古いクライアントは `trellis2` を読み飛ばし、新しいクライアントは前の答えの欠けを `None` と読む) ので、取り込みと AI-Router の入れ替えの順は問わない。
+- AI-Router のサーバー: `POST /v1/jobs` の `kind: "mesh"` が `engine` (`triposr`・`trellis2`) を受ける。書かなければ `params` の欄で系統を決める。TRELLIS.2 の行は、エンジンの非同期のジョブを追い、段と進み具合を出し、GPU の順番をパイプラインごとの大きさで取る。
+- ほか v0.7.1 から: トークンと GPU グループ・行・バンドルの一時的な無効、モデルの Thinking・画像入力・コンテキスト長の自動取得と保存、interactive が来たら batch を途中で止める、llama-swap の後ろの strata 行のアンロード、管理画面のトークンとベンチマークの表、セットアップの守り (Caddy を 127.0.0.1 で待つ・ai のユニットのサンドボックス・GPU の機器が変わらなければコンテナを止めない)。
+
 ### v0.7.1 の変更 (v0.7.0 から)
 
 曲の長さを秒で止められるようにした版です (記録 [docs/AI/prs/music-duration-cap-2026-11-22.md](docs/AI/prs/music-duration-cap-2026-11-22.md)・[docs/AI/prs/release-v0-7-1-2026-11-22.md](docs/AI/prs/release-v0-7-1-2026-11-22.md))。
 
 - `ai-contract`: `MusicLength::Capped` (`"capped"`) が増えた。歌詞と楽譜で長さが決まり、要求の `duration` (秒、任意) でそこで止める。**古い `ai-router-client` は `GET /v1/engines` の `"capped"` を読めない。取り込む側を先に v0.7.1 に替えてから、AI-Router と YuE2-V100 を入れ替える。**
 - AI-Router のサーバー: `music` のジョブが `capped` のエンジンに `duration` を任意で渡す (5〜行の上限)。
+
 
 ### v0.7.0 の変更 (v0.6.0 から)
 
