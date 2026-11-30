@@ -1,6 +1,6 @@
 # 読み上げのアクセントを呼び手が取得・編集できるようにする (sskrc/ai-router#23) (2026-11-30)
 
-調べ: [tts-accent-editing-2026-11-30.md](../../research/open/tts-accent-editing-2026-11-30.md)。
+調べ: [tts-accent-editing-2026-11-30.md](../../research/done/tts-accent-editing-2026-11-30.md)。実装の記録: [tts-accent-editing-2026-11-30.md](../../prs/tts-accent-editing-2026-11-30.md)。
 
 ## 決めたこと
 
@@ -22,4 +22,4 @@
 | 4 | A: `POST /v1/audio/accent-phrases`。ラッパーの `POST /kana` で読みと声の検査をし、VOICEVOX の声は `/raw/voicevox/accent_phrases` (`is_kana`) でその声の高さと長さを足す | ✅ |
 | 5 | B: `POST /v1/audio/speech` の `accent_phrases`。VOICEVOX は高さ・長さの欠けを `/raw/voicevox/mora_data` で補い、`/raw/voicevox/synthesis` で作る。COEIROINK は記法に書き直して `POST /tts` | ✅ |
 | 6 | D (画像と規約): `GET /v1/audio/voices/{id}/icon`・`/portrait` (PNG)・`/policy`。VOICEVOX は `/raw/voicevox/speaker_info`、COEIROINK は `/raw/coeiroink/v1/speakers`・`/v1/speaker_policy`。行と話者ごとに覚える (64 MiB まで)。`Cache-Control` は、トークンの層がすべての応答に付ける `no-store` のまま | ✅ |
-| 7 | 文書: `docs/backends/tts-wrapper.md` (ルーターが呼ぶ道を足す)・`docs/api/reference.md`・`docs/ai-router.md`・`docs/ai-service-protocols.md` | |
+| 7 | 文書: `docs/backends/tts-wrapper.md` (ルーターが呼ぶ道を足す)・`docs/api/reference.md`・`docs/ai-router.md`・`docs/ai-service-protocols.md` | ✅ |

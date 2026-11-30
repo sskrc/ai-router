@@ -296,8 +296,11 @@ YuE2 が書き、読む ABC 記譜法の方言です。正本は YuE2 のスキ�
   | `GET /speakers?engine=voicevox` | VOICEVOX の声。**起動してしまう**ので、`GET /engines` が `running` のときだけ聞く |
   | `POST /tts` | 読み上げ。`text`・`voice`・`speed` を送り、呼び手が `POST /v1/audio/speech` で頼んだときは `pitch`・`intonation`・`volume`・`pre_phoneme_length`・`post_phoneme_length`・`kana` も送る (ほかは既定)。WAV を 1 つ返す |
   | `POST /unload` | 動いているエンジンを止める。`force` は付けない |
+  | `POST /tts/stream` | 読み上げを作りながら流す (任意)。呼び手が `stream: true` を付けたときだけ |
+  | `POST /kana` | 文の既定の読みとアクセント (任意)。呼び手の `POST /v1/audio/accent-phrases` のとき |
+  | `/raw/voicevox/{accent_phrases,mora_data,synthesis,speaker_info}`・`/raw/coeiroink/v1/{speakers,speaker_policy}` | エンジンの API の中継 (任意)。VOICEVOX の声の高さと長さ・アクセント句からの合成・話者の画像と規約のときだけ。エンジンを起動する |
 
-  `/tts/stream` と `/raw/*` は使いません。長い文は、バックエンドが文で区切って 1 つずつ読み、1 つの WAV に繋ぎます (`speech_text`)。
+  ほかの `/raw/*` は使いません。どの任意の道も、無ければそれを使う要求だけが `502 upstream_error` になります。長い文は、バックエンドが文で区切って 1 つずつ読み、1 つの WAV に繋ぎます (`speech_text`)。アクセントと話者の画像の道の約束は [backends/tts-wrapper.md](backends/tts-wrapper.md) の「アクセントと話者の画像」。
 
 - **声の `id`**: ラッパーの `voicevox:3` を **`voicevox.3`**、`coeiroink:<uuid>:<スタイル>` と `coeiroink:<スタイル>` を **`coeiroink.<スタイル>`** と書きます (`Voice.id` に `:` が無いため。COEIROINK のスタイル番号はキャラの間で一意)。`name` は `<話者名> (<スタイル名>)` を 64 字まで、`lang` は `ja`。VOICEVOX の歌のスタイル (`type` が `talk` でないもの) は出しません。声は最大 2,000 件で、100 件を超えても (VOICEVOX と COEIROINK の全部) 同じ道で出ます。並びは COEIROINK が先です (VOICEVOX が動いているかで先頭の声が変わらないため)。
 - **VOICEVOX の声の写し**: ラッパーは `GET /speakers` で VOICEVOX を起動します。巡回 (15 秒ごと) がこれを聞くと、arbiter の外で GPU を使い続けるので、**VOICEVOX が動いている間だけ**聞き、**最後の答えをメモリに覚えます** (行の URL ごと)。動いていない間は覚えた分を出します。再起動のあと一度も聞けていない間は COEIROINK の声だけが出ます。

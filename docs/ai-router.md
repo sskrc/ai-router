@@ -671,6 +671,15 @@ OpenAI の読み上げ。JSON `{"model", "input", "voice", "speed", "response_fo
 
 `tts-wrapper` の行 (VOICEVOX・COEIROINK) では、声の `id` は **`voicevox.<数>`・`coeiroink.<数>`** です (`GET /v1/engines` の `tts.voices` が出す。数は 10 桁までの整数で、符号・先頭の 0 は不可)。`voicevox.<数>` の形の声は、一覧に無くても形の検査だけで通してラッパーへ送ります (VOICEVOX は動いているときだけ一覧が分かり、一覧を聞くことが VOICEVOX を起動するため)。そのスタイルをラッパーが知らなければ `400 unknown_voice`、ラッパーのそのほかの失敗は `502 upstream_error` です。声のキャラクターごとの利用規約は、AI-Router は判断しません ([別の機械のエンジン](#別の機械のエンジン-tts-wrappertriposrhyperflow))。
 
+#### POST /v1/audio/accent-phrases・GET /v1/audio/voices/{id}/*
+
+`tts-wrapper` の行だけの道です (sskrc/ai-router#23。ほかのエンジンの行は `400 accent_not_supported`・`404 not_found`)。形の詳細は [api/reference.md](api/reference.md#39-音声-v1audio)。
+
+- **`POST /v1/audio/accent-phrases`** `{"input", "voice"}`: 文のアクセント句 (VOICEVOX の `AccentPhrase` の形)・同じ読みの記法 `kana`・読めない文字の `warnings`。VOICEVOX の声はモーラの高さと長さつき、COEIROINK の声は読みとアクセントだけ。ラッパーの `POST /kana` で読み、VOICEVOX の声は `/raw/voicevox/accent_phrases` でその声の高さと長さを足します。
+- **`POST /v1/audio/speech` の `accent_phrases`** (`input` の代わり): 直したアクセント句で読み上げます。VOICEVOX の声は `/raw/voicevox/mora_data` (書いていない高さ・長さ) と `/raw/voicevox/synthesis`。COEIROINK の声は記法にして `/tts` (`kana: true`) で、効くのはアクセントだけ (送った高さ・長さは `X-AI-Ignored`)。
+- **`GET /v1/audio/voices/{id}/icon`・`/portrait`・`/policy`**: 声のアイコン・話者の立ち絵 (PNG)・利用規約 (`{"voice", "policy", "license"}`)。VOICEVOX は `/raw/voicevox/speaker_info`、COEIROINK は `/raw/coeiroink/v1/speakers` と `/v1/speaker_policy`。読んだものは 64 MiB まで覚えます。
+- `tts.voices[]` には `speaker` (話者名)・`style` (スタイル名)・`speaker_uuid` も出ます。
+
 #### POST /v1/images/generations
 
 OpenAI の画像の生成。JSON `{"model", "prompt", "n", "size", "response_format", "priority"}` と、エンジンの欄 `negative_prompt`・`seed`・`steps`。
@@ -841,7 +850,7 @@ VOICEVOX・COEIROINK のラッパー (`tts-wrapper`)・TripoSR (`triposr`)・Hyp
 
 | 系統 (サービス) | 仕事の種類 | 呼び方 | 行の URL の例 |
 | --- | --- | --- | --- |
-| `tts-wrapper` | `tts` | `POST /v1/audio/speech`・`GET /v1/engines` の `tts.voices` | `http://<機械>:50031` |
+| `tts-wrapper` | `tts` | `POST /v1/audio/speech`・`POST /v1/audio/accent-phrases`・`GET /v1/audio/voices/{id}/*`・`GET /v1/engines` の `tts.voices` | `http://<機械>:50031` |
 | `triposr` | `mesh-gen` | `POST /v1/jobs` の `kind: "mesh"` | `http://<機械>:8000` |
 | `trellis2` | `mesh-gen` | `POST /v1/jobs` の `kind: "mesh"` (`engine: "trellis2"` か TRELLIS.2 の `params`) | `http://<機械>:8000` |
 | `hyperflow` | `video-gen` | `POST /v1/jobs` の `kind: "video"` | `http://<機械>:7861` |

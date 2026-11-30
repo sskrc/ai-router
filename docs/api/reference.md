@@ -93,7 +93,7 @@ GPU と行の枠は、要求のクラスの順に割り当てます。
 
 - **`error.code` が判断に使う値**です。`message` は `code` と同じ文字列で、文ではありません。OpenAI の SDK と Anthropic の SDK のどちらも、自分の欄 (`error.type`・`error.code`・`error.message`) を読めます。
 - `error.type` は状態から決まります: 400・413・422 は `invalid_request_error`、401 は `authentication_error`、403 は `permission_error`、404 は `not_found_error`、429 は `rate_limit_error`、503・529 は `overloaded_error`、それ以外 (408・409・415・502・507 など) は `api_error`。
-- 管理の API だけ、方針・表・束が使えないとき、理由を英語の文で `error.detail` に足します。
+- 管理の API だけ、方針・表・束が使えないとき、理由を英語の文で `error.detail` に足します。ほかに `error.detail` (文字列) があるのは、`422 engine_rejected` (エンジンの言葉)・`400 invalid_accent_phrases` (形の違い)・`422 invalid_kana` (誤りの 1 行) です。`422 invalid_kana` だけは、誤りの位置を配列 `error.problems` でも返します ([§3.9](#39-音声-v1audio))。
 - 断った理由に、行の URL・鍵・利用者の名・サーバーの答えの本文は入りません (行の id だけがログに出ます)。
 - ストリームの途中 (200 のあと) の誤りは、その形のストリームの誤りの出来事で言います ([§3.5](#35-ストリーム))。
 
@@ -116,7 +116,9 @@ GPU と行の枠は、要求のクラスの順に割り当てます。
 | `POST /v1/messages` | トークン | `llm` (+ `search`: サーバー側の `web_search` を宣言するとき) | Anthropic 互換のチャット | [3.7](#37-チャット-post-v1messages) |
 | `POST /v1/embeddings` | トークン | `embedding` | OpenAI 互換の埋め込み | [3.8](#38-埋め込み-post-v1embeddings) |
 | `POST /v1/audio/transcriptions` | トークン | `whisper` | OpenAI 互換の文字起こし (multipart) | [3.9](#39-音声-v1audio) |
-| `POST /v1/audio/speech` | トークン | `tts` | OpenAI 互換の読み上げ (WAV) | [3.9](#39-音声-v1audio) |
+| `POST /v1/audio/speech` | トークン | `tts` | OpenAI 互換の読み上げ (WAV)。`tts-wrapper` の行は、直したアクセント句も読む | [3.9](#39-音声-v1audio) |
+| `POST /v1/audio/accent-phrases` | トークン | `tts` | 文のアクセント句 (`tts-wrapper` の行だけ) | [3.9](#39-音声-v1audio) |
+| `GET /v1/audio/voices/{id}/icon`・`/portrait`・`/policy` | トークン | `tts` | 声のアイコン・話者の立ち絵 (PNG)・話者の利用規約 (`tts-wrapper` の行だけ) | [3.9](#39-音声-v1audio) |
 | `POST /v1/images/generations` | トークン | `image-gen` | OpenAI 互換の画像の生成 | [3.10](#310-画像の生成-post-v1imagesgenerations) |
 | `POST /v1/ocr` | トークン | `ocr` | 画像の OCR (multipart) | [3.11](#311-画像の読み取り-ocr顔clip) |
 | `POST /v1/faces` | トークン | `faces` | 顔の検出と顔のベクトル (multipart) | [3.11](#311-画像の読み取り-ocr顔clip) |
@@ -306,6 +308,38 @@ POST /v1/embeddings
 - `stream` を `true` にすると、`audio/wav` をチャンク転送で逐次返します (`tts-wrapper` の行では `/tts/stream` を中継し、最初の片の最初の音が届くまで頭は返りません。複数の片のときは WAV の長さ欄が `0xFFFFFFFF`。ほかの行は 1 片を作り終えてから 1 つのチャンクで出します。`stream` が真偽値でないときは `400 invalid_stream`)。`ai-router-client` の `speech_stream` が受けます。
 - `pitch` (−1〜1、`invalid_pitch`)・`intonation` (0〜4、`invalid_intonation`)・`volume` (0〜4、`invalid_volume`)・`pre_phoneme_length` と `post_phoneme_length` (声の前と後の無音の秒数。0〜5、既定 0.1、`invalid_phoneme_length`)・`kana` (真偽。`input` が AquesTalk 風かな記法のとき `true`) は、`tts-wrapper` の行だけの設定です (範囲と既定は `GET /v1/engines` の `tts.params`)。他のエンジンの行 (Kokoro など) では読み捨て、応答の `X-AI-Ignored` に欄の名前を書きます (失敗にはしません。`kana: true` の `input` はふつうの文として読まれます)。`kana: true` の `input` は切らずに 1 回で送ります (記法の途中で切るとアクセントが壊れるため)。エンジンが 1 回に取る 1,000 字を超えると `400 input_too_long`。長い文で切るときは、全部の片に同じ設定を送ります。ラッパーが記法を読めないときは `422 invalid_kana` で、`error.problems` に誤りの位置 (`[{"position": 0, "character": "タ", "reason": "accent_notfound"}]`。`position` は `input` の 0 始まりの文字の位置、`character` はその文字で末尾なら `null`、`reason` は `unknown_text`・`accent_top`・`accent_twice`・`accent_notfound`・`empty_phrase`・`interrogation_not_at_end`。100 件まで) が、`error.detail` に同じことの 1 行 (`accent_notfound at 0 (タ)`) が入ります。
 - 応答は `audio/wav` (PCM 16 bit)。声のキャラクターごとの利用規約は AI-Router は判断しません。
+- `tts-wrapper` の行では、`input` の代わりに **`accent_phrases`** (下の `POST /v1/audio/accent-phrases` の形。呼び手が直したもの) を送れます。`input` と両方は `400 invalid_input`、形が違うと `400 invalid_accent_phrases` (理由は `error.detail`)、`kana` との併用は `400 invalid_request`、ほかのエンジンの行は `400 accent_not_supported`。
+  - VOICEVOX の声 (`voicevox.<数>`): モーラごとの `pitch`・`vowel_length`・`consonant_length` まで効きます。書いていないものは、その声で VOICEVOX が付けます (書いたものは残す)。`speed`・`pitch`・`intonation`・`volume`・`pre_phoneme_length`・`post_phoneme_length` も効きます。VOICEVOX に無いスタイル・歌のスタイルは `400 unknown_voice`。
+  - COEIROINK の声 (`coeiroink.<数>`): 効くのはアクセントの位置・句の区切りと無音・無声化 (大文字の母音)・疑問だけです (COEIROINK はモーラの高さと長さを受けない。ラッパーが記法にして読む)。送った高さ・長さは `X-AI-Ignored` に `accent_phrases.moras.pitch`・`accent_phrases.moras.vowel_length`・`accent_phrases.moras.consonant_length` と書きます。記法にして 1,000 字を超えると `400 input_too_long`。
+  - `stream: true` でも、作り終えてから 1 度に返します。
+
+**`POST /v1/audio/accent-phrases`** (文のアクセント句。`tts-wrapper` の行だけ)
+
+```json
+{"input": "田中太郎", "voice": "voicevox.3"}
+```
+
+```json
+{"voice": "voicevox.3", "kana": "タナカ'タロー", "warnings": [],
+ "accent_phrases": [{"moras": [{"text": "タ", "consonant": "t", "consonant_length": 0.05, "vowel": "a", "vowel_length": 0.1, "pitch": 5.6}, …],
+                     "accent": 3, "is_interrogative": false}]}
+```
+
+VOICEVOX エディタのように、アクセント句を直して読み上げる画面の出発点です。直した `accent_phrases` を `POST /v1/audio/speech` に送ると、その読みで読み上げます。
+
+- `input` はふつうの文で 1,000 字まで (`invalid_input`・`input_too_long`)。`voice`・`model`・`priority` は読み上げと同じ (`voice` が無ければ先頭の声)。ほかのエンジンの行は `400 accent_not_supported`。
+- `accent_phrases` は VOICEVOX (Engine 0.26.1) の `AccentPhrase` の形です。句: `moras`・`accent` (何番目のモーラの後で下がるか。1 から)・`pause_mora` (句の後の無音。無ければ欄が無い)・`is_interrogative`。モーラ: `text` (カタカナ)・`consonant` (無ければ欄が無い)・`vowel` (大文字は無声化)・`consonant_length`・`vowel_length` (秒)・`pitch`。
+- **VOICEVOX の声**は、その声での `pitch` と長さが付きます。**COEIROINK の声**は、読みとアクセントだけで、`pitch` と長さの欄がありません (COEIROINK はそれを使わないため)。
+- `kana` は同じ読みの AquesTalk 風の記法です (`kana: true` の `input` にそのまま使える)。
+- 読めない文字 (絵文字・記号) があると、`accent_phrases` は空・`kana` は `""` で、`warnings` に `[{"code": "unreadable_characters", "characters": ["😀"], "positions": [2]}]` (`positions` は 0 始まりの文字の位置) が入ります。
+- 読みは、ラッパーの VOICEVOX が作ります (COEIROINK の声でも VOICEVOX が起動します)。上限は、句 1,000・1 句 64 モーラ・全体 2,000 モーラ。
+
+**`GET /v1/audio/voices/{id}/icon`・`/portrait`・`/policy`** (声のアイコン・話者の立ち絵・利用規約。`tts-wrapper` の行だけ)
+
+- `icon`: 声 (スタイル) のアイコン。`portrait`: 話者の立ち絵。どちらも `image/png`。`policy`: `{"voice", "policy", "license"}` (`policy` は VOICEVOX は Markdown、COEIROINK は文。`license` は COEIROINK だけ。言わないものは `null`)。
+- `{id}` は `tts.voices[].id`。ラッパーに無い声は `400 unknown_voice`、ほかのエンジンの声・エンジンが持たない画像は `404 not_found`。
+- 初めて聞く話者は、ラッパーのエンジンに聞きます (エンジンが起動し、読み上げと同じく行の順番を待つ。COEIROINK は全員分を 1 度に)。読んだものは AI-Router が覚え (64 MiB まで)、次からはエンジンに聞かずに答えます。応答は、ほかの応答と同じく `Cache-Control: no-store` なので、画面が自分で持ちます。
+- 利用規約の判断は呼び手がします (AI-Router は判断しません)。
 
 ### 3.10 画像の生成 POST /v1/images/generations
 
@@ -497,6 +531,8 @@ curl -sS -N $AI_ROUTER_URL/v1/jobs -H "Authorization: Bearer $AI_ROUTER_TOKEN" \
 | `invalid_model`・`invalid_input`・`unsupported_input`・`empty_input`・`too_many_inputs`・`unsupported_encoding_format`・`dimensions_not_supported`・`input_rejected` | 埋め込みの要求の形が違う・サーバーが文を断った |
 | `invalid_multipart`・`file_missing`・`file_twice`・`too_many_parts`・`field_too_large`・`invalid_field` | ファイルを受ける要求の形が違う |
 | `input_twice`・`too_many_files`・`invalid_frame_ms`・`unknown_voice`・`invalid_speed`・`input_too_long`・`invalid_device`・`invalid_prompt`・`invalid_n`・`invalid_size`・`n_over_limit`・`size_over_limit`・`invalid_negative_prompt`・`invalid_seed`・`invalid_steps` | AI サービスの API の欄が違う・行の上限を超える |
+| `invalid_pitch`・`invalid_intonation`・`invalid_volume`・`invalid_phoneme_length` | 読み上げの設定が範囲の外 |
+| `invalid_accent_phrases`・`accent_not_supported` | 読み上げの `accent_phrases` の形が違う (理由は `error.detail`)・アクセント句を読まない行 (`tts-wrapper` でない) |
 | `invalid_request` | 文字の欄に文字列でない値 (読み上げ・画像の生成・OCR・顔・CLIP)・`include_perceptual_hash` が読めない |
 | `invalid_kind`・`input_missing`・`input_not_expected`・`invalid_params`・`invalid_engine`・`unknown_separation_model`・`invalid_stems` | ジョブの要求の形が違う (`invalid_engine` は `engine` がその種類の系統でない・`video`・`upscale`・`separation` で `engine` を書いた。`mesh` の `engine` は `triposr`・`trellis2`) |
 | `invalid_frames`・`invalid_res` (`invalid_prompt`・`invalid_steps`・`invalid_seed` も) | `video` の `params` がエンジンの取れない値 |
@@ -536,6 +572,7 @@ curl -sS -N $AI_ROUTER_URL/v1/jobs -H "Authorization: Bearer $AI_ROUTER_TOKEN" \
 | 413 | `file_too_large` | 1 ファイルが 1 回に預けられる大きさ (既定 1024 MiB) を超えた | × |
 | 415 | `unsupported_media` | 中身が、ルーターが扱う音声・動画・画像ではない | × |
 | 409 | `own_token` | 管理の API: 呼んでいるトークン自身を取り消す・自身から `admin` を外す | × |
+| 422 | `invalid_kana` | `kana: true` の読み上げの記法を、ラッパーが読めない。誤りの位置は `error.problems` (3.9) | × (直して送る) |
 | 422 | `engine_rejected` | エンジンが、頼んだ値を `400`・`422` で断った (範囲外の `steps`・効かない `negative_prompt`・最小より小さい辺・声の誤りでない読み上げの値など)。エンジンの言葉は `error.detail` に `<エンジンの code>: <message>` で入る (300 字まで、URL・パスは `<removed>`)。画像の生成・読み上げ・OCR などの同期の呼び出しで、エンジンの code が付いた断りのとき | × (値を直してから) |
 | 502 | `upstream_error` | 行のサーバーが失敗した (エンジンの `401`・`404`・`409`・`5xx`・code の無い 4xx・接続の失敗。中身は答えにもログにも出さない) | ○ (数回まで) |
 | 500 | `internal` | ルーター自身の不具合 (ログに出る) | ○ (数回まで) |

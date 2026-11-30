@@ -13,7 +13,8 @@
 ```text
 あなたは、AI-Router (GPU とモデルの基盤になるゲートウェイ) の背後に置く「読み上げのラッパー」を実装する。
 VOICEVOX Engine と COEIROINK を 1 つの HTTP API で包み、AI-Router がそれを呼んで文から WAV を作る。
-言語・フレームワークは自由 (FastAPI 推奨)。AI-Router が呼ぶのは次の API だけで、これ以外 (/raw/*, /engines/{name}/load など) は呼ばない。POST /tts/stream は、呼び手が AI-Router の POST /v1/audio/speech に stream:true を付けたときだけ呼ぶ (実装は任意。無いと、その要求だけが 502 になる。/tts には切り替えない)。
+言語・フレームワークは自由 (FastAPI 推奨)。AI-Router が呼ぶのは次の API だけで、これ以外 (/engines/{name}/load など) は呼ばない。POST /tts/stream は、呼び手が AI-Router の POST /v1/audio/speech に stream:true を付けたときだけ呼ぶ (実装は任意。無いと、その要求だけが 502 になる。/tts には切り替えない)。
+アクセントの編集と話者の画像のための POST /kana と /raw/* の 7 つの道 (下の「アクセントと話者の画像」) も任意。無いと、それを使う要求だけが 502 になる。
 
 ## 認証
 - 環境変数 TTS_API_KEY に鍵を設定できる。設定したときは、GET /health 以外の全ての道で、リクエストヘッダ X-API-Key: <鍵> を定数時間で比較する。無い・違うは 401。
@@ -57,6 +58,19 @@ POST /tts/stream                (任意。呼び手が stream:true で頼んだ�
     - Content-Type は audio/wav。先頭の 44 バイト以上は /tts と同じ形の WAV の頭 (RIFF・WAVE・"fmt " が 12 バイト目、PCM 16 bit、1 か 2 チャンネル) で、RIFF の長さは実際の長さか、長さが決まらないときの 0xFFFFFFFF。続きは PCM をそのまま、作った順に流す (Content-Length は付けなくてよい)。
     - AI-Router は、最初の 44 バイトが揃うまで読んでから頭を返す。つまり最初の音が出るまで呼び手の応答は始まらない。入力が 1000 字を超えるときは、片ごとにこの道を呼び、2 片目からは頭 (44 バイト) を捨てて音だけを繋ぐ。
     - 上限は /tts と同じ全体で 32 MiB。流れの途中で失敗したら接続を切る (AI-Router は呼び手の流れを途中で切る)。
+POST /kana                      (任意) 文の既定の読みとアクセント。本体 {"text": "田中太郎", "voice": "voicevox:3"}。答え:
+    {"kana": "タナカ'タロー", "accent_phrases": [{"moras": [{"text": "タ", "consonant": "t", "vowel": "a"}, ...], "accent": 3, "pause": false, "is_interrogative": false}], "warnings": []}
+    - 読みは声によらず VOICEVOX の音素化で作る (COEIROINK は起動しない)。無い声は /tts と同じ 404 unknown_voice。
+    - 読めない文字 (絵文字・記号) があれば kana: ""・accent_phrases: [] と warnings: [{"code": "unreadable_characters", "characters": [...], "positions": [...]}] (positions は 0 始まりの文字の位置)。
+    - モーラの text はカタカナ (4 字まで)、consonant・vowel は ASCII の英字 4 字まで (vowel の大文字は無声化)、accent は 1 からモーラの数まで。AI-Router はこの形でないものを断る。
+/raw/{engine}/{path}            (任意) エンジンの API をそのまま中継する。エンジンを起動し、処理中の数に数える。応答はエンジンのまま。AI-Router が呼ぶのは次の 7 つだけ:
+    POST /raw/voicevox/accent_phrases?text=<kana>&speaker=<n>&is_kana=true   VOICEVOX の声のアクセント句 (高さ・長さつき)
+    POST /raw/voicevox/mora_data?speaker=<n>                                 本体のアクセント句に高さ・長さを付ける
+    POST /raw/voicevox/synthesis?speaker=<n>                                 本体の AudioQuery から WAV (/tts と同じ WAV の条件)
+    GET  /raw/voicevox/speaker_info?speaker_uuid=<uuid>&resource_format=base64  話者の規約・立ち絵・アイコン
+    GET  /raw/coeiroink/v1/speakers                                          COEIROINK の全員の立ち絵・アイコン (base64)
+    GET  /raw/coeiroink/v1/speaker_policy?speakerUuid=<uuid>                COEIROINK の話者の規約
+    - 形は VOICEVOX Engine 0.26.1・COEIROINK v2.13.0 の API のまま。<uuid> は /speakers の speaker_uuid。
 POST /unload                    動いているエンジンを止めてメモリを空ける。本体なし。AI-Router は force を付けない。
     - 成功は 200 (本体は何でもよい、例 {"stopped": ["voicevox", "coeiroink"]})。止めたあと、次の /tts か /speakers?engine=voicevox で自動に起動し直す。
     - 他の呼び手が /tts を処理している最中なら 409 (止めない)。確認と停止の間に隙を作らない (処理の全体で inflight を数える)。
@@ -111,8 +125,18 @@ AI-Router の `tts-wrapper` の行は、次の 3 つの場面でラッパーを�
 | `POST /tts` | 読み上げ。WAV を 1 つ返す | 読み上げの 1 片ごと | 要る |
 | `POST /tts/stream` | 読み上げ。WAV を作りながら流す (任意) | 呼び手が `stream: true` で頼んだ読み上げの 1 片ごと | 要る |
 | `POST /unload` | 動いているエンジンを止める | GPU のグループを他のモデルに渡すとき (順番待ちが下ろすとき) | 要る |
+| `POST /kana` | 文の既定の読みとアクセント (任意) | 呼び手の `POST /v1/audio/accent-phrases` | 要る |
+| `POST /raw/voicevox/accent_phrases`・`mora_data`・`synthesis` | VOICEVOX の声の高さ・長さと、アクセント句からの合成 (任意) | 呼び手の `POST /v1/audio/accent-phrases` (VOICEVOX の声)・`accent_phrases` の読み上げ | 要る |
+| `GET /raw/voicevox/speaker_info`・`/raw/coeiroink/v1/speakers`・`/raw/coeiroink/v1/speaker_policy` | 話者の立ち絵・アイコン・規約 (任意) | 呼び手の `GET /v1/audio/voices/{id}/*` で、まだ覚えていない話者のとき | 要る |
 
-AI-Router は `/raw/*`・`POST /engines/{name}/load`・`/engines/{name}/unload` を呼びません。`/tts/stream` は、呼び手が `stream: true` を付けたときだけ呼びます。
+AI-Router は、上の 7 つ以外の `/raw/*` と `POST /engines/{name}/load`・`/engines/{name}/unload` を呼びません。`/tts/stream` は呼び手が `stream: true` を付けたときだけ、`/kana` と `/raw/*` は呼び手がアクセントや話者の画像を頼んだときだけ呼びます (どれも無ければ、その要求だけが失敗する)。
+
+### アクセントと話者の画像 (sskrc/ai-router#23)
+
+- **アクセント句を得る** (`POST /v1/audio/accent-phrases`): `POST /kana` で読む。VOICEVOX の声なら、答えの `kana` を `POST /raw/voicevox/accent_phrases` (`is_kana=true`、`speaker` はその声) に渡し、その声の高さと長さのついた句にする。COEIROINK の声は `/kana` の答えだけ (COEIROINK は高さと長さを使わない)。
+- **直した句で読み上げる** (`POST /v1/audio/speech` の `accent_phrases`): VOICEVOX の声は、`GET /speakers?engine=voicevox` でスタイルを確かめ (無い・歌のスタイルは呼び手に `400 unknown_voice`)、高さ・長さの欠けたモーラがあれば `POST /raw/voicevox/mora_data` で補い (呼び手の値は残す)、`AudioQuery` (`speedScale`・`pitchScale`・`intonationScale`・`volumeScale`・`prePhonemeLength`・`postPhonemeLength`・`pauseLength: null`・`pauseLengthScale: 1`・`outputSamplingRate: 24000`・`outputStereo: false`) を `POST /raw/voicevox/synthesis` に送る。COEIROINK の声は、句を記法 (`create_kana` と同じ書き方) にして `POST /tts` (`kana: true`) に送る。
+- **話者の画像と規約** (`GET /v1/audio/voices/{id}/*`): VOICEVOX は `GET /raw/voicevox/speaker_info` (`resource_format=base64`。`policy`・`portrait`・`style_infos[].icon` を読み、`voice_samples` は読まない)。COEIROINK は `GET /raw/coeiroink/v1/speakers` (全員の `base64Portrait`・`styles[].base64Icon`) を 1 度と、規約が頼まれたら `GET /raw/coeiroink/v1/speaker_policy`。PNG の印のある画像 (アイコン 1 MiB・立ち絵 8 MiB まで) だけを使い、読んだものは覚えて、同じ話者は聞き直さない。
+- **信じない**: `/kana`・`/raw/*` の答えも上限まで読み (句と記法の JSON は 4 MiB・`speaker_info` は 32 MiB・COEIROINK の全員は 64 MiB)、句は確かめた欄だけで組み直し (句 1,000・1 句 64 モーラ・全体 2,000 モーラまで)、画像は PNG の印と大きさを、規約は制御文字を見る。
 
 ## 認証
 
@@ -250,6 +274,9 @@ AI-Router の読み方 (本体は `{"detail": ..., "error": {"code", "message"}}
 | JSON (状態・エラーの本体) | 1 MiB |
 | 話者の一覧 | 4 MiB・話者 1,000 人・1 人 64 スタイル・声 2,000 個 |
 | 呼び手の入力 (`/v1/audio/speech`) | 4,096 字 (AI-Router が 1,000 字の片に切る) |
+| `POST /kana`・`/raw/*` (エンジンの起動を含む) | 1 回ごとに 240 秒 |
+| 句と記法の JSON (`/kana`・`accent_phrases`・`mora_data`) | 4 MiB |
+| `speaker_info`・COEIROINK の `v1/speakers` | 32 MiB・64 MiB |
 
 リトライ: 読み上げ・声の一覧は送り直しません (`POST /unload` の `409` だけ)。
 
@@ -377,4 +404,4 @@ curl -s -H "$H" -X POST $B/unload              # 200 {"stopped": [...]}
 
 ## 出どころ
 
-実装は、`apps/backend-rs/core/src/ai_service_client/tts_wrapper.rs` (道・読み方・検査)・`speech.rs` (種類の選び方)・`own_api.rs` (状態・下ろす)・`mock_tts_wrapper.rs` (約束どおりの見本)・`apps/backend-rs/router/src/audio_api.rs` (片に切る・時間切れ・誤りの対応)・`speech_text.rs` (WAV を繋ぐ)・`liveness.rs` (巡回)・`engine_info.rs` (声の一覧)・`apps/backend-rs/core/src/config.rs` と `ai_backends.rs` (行の欄・私的アドレスの検査)。仕様の文書は [../ai-service-protocols.md](../ai-service-protocols.md) の「`tts-wrapper`」、ラッパーの README の写しは `docs/NewBackends/VOICEVOX and COEIROINK.md`。
+実装は、`apps/backend-rs/core/src/ai_service_client/tts_wrapper.rs` (道・読み方・検査)・`tts_wrapper/accent.rs` (アクセント句の形と記法)・`tts_wrapper/faces.rs` (話者の画像と規約・覚え方)・`speech.rs` (種類の選び方)・`own_api.rs` (状態・下ろす)・`mock_tts_wrapper.rs` (約束どおりの見本)・`apps/backend-rs/router/src/audio_api.rs` (片に切る・時間切れ・誤りの対応)・`speech_text.rs` (WAV を繋ぐ)・`liveness.rs` (巡回)・`engine_info.rs` (声の一覧)・`apps/backend-rs/core/src/config.rs` と `ai_backends.rs` (行の欄・私的アドレスの検査)。仕様の文書は [../ai-service-protocols.md](../ai-service-protocols.md) の「`tts-wrapper`」、ラッパーの README の写しは `docs/NewBackends/VOICEVOX and COEIROINK.md`。

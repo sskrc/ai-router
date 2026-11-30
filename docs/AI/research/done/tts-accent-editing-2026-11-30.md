@@ -1,7 +1,7 @@
 # 読み上げのアクセント編集に要るもの: ラッパーにあるもの・AI-Router が中継しているもの (2026-11-30)
 
 sskrc/ai-router#23 (呼び手の AI Playground が、VOICEVOX エディタのようにアクセント句を直して読み上げたい) のための調べ。
-事実だけを書く。どう直すかは [tts-accent-editing-2026-11-30.md](../../plan/open/tts-accent-editing-2026-11-30.md) (方針) にある。
+事実だけを書く。どう直すかは [tts-accent-editing-2026-11-30.md](../../plan/done/tts-accent-editing-2026-11-30.md) (方針) にある。直した内容は [tts-accent-editing-2026-11-30.md](../../prs/tts-accent-editing-2026-11-30.md)。
 
 一次資料:
 
