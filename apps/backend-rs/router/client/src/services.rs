@@ -15,6 +15,7 @@ use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+pub use ai_contract::accent::{AccentPhrase, Mora, ReadingWarning};
 pub use ai_contract::engine::EncodedTexts;
 
 /// How long a transcription is waited for: what the router waits for the speech service.
@@ -114,11 +115,71 @@ impl RouterClient {
     /// Say `request.input` aloud. A WAV (PCM 16 bit, mono).
     pub async fn speech(&self, request: &SpeechRequest<'_>, options: &CallOptions) -> Result<Vec<u8>> {
         let response = self.send(options.apply(self.request(Method::POST, "/v1/audio/speech").json(request)), WORK_TIMEOUT).await?;
+        self.bytes_of(response).await
+    }
+
+    /// A success's body, read up to [`JSON_MAX_BYTES`].
+    async fn bytes_of(&self, response: reqwest::Response) -> Result<Vec<u8>> {
         let body = crate::body::read_capped(response, JSON_MAX_BYTES).await.map_err(Error::Unreachable)?;
         if body.truncated {
             return Err(Error::Unreadable(crate::body::body_too_large(JSON_MAX_BYTES)));
         }
         Ok(body.bytes)
+    }
+
+    // ------------------------------------------------- accents (sskrc/ai-router#23)
+
+    /// What `input` (plain text, 1,000 characters at most) reads as in `voice` (none: the first voice):
+    /// its accent phrases, the same as AquesTalk-style kana, and what of it no engine reads
+    /// (`POST /v1/audio/accent-phrases`). Only a `tts-wrapper` row has them (another engine's is
+    /// `400 accent_not_supported`). A VOICEVOX voice's moras have their pitch and lengths in that voice;
+    /// a COEIROINK voice's have none (COEIROINK does not take them). Asking starts the wrapper's VOICEVOX.
+    pub async fn accent_phrases(&self, input: &str, voice: Option<&str>, model: Option<&str>, options: &CallOptions) -> Result<AccentReading> {
+        let mut body = json!({"input": input});
+        if let Some(voice) = voice {
+            body["voice"] = json!(voice);
+        }
+        if let Some(model) = model {
+            body["model"] = json!(model);
+        }
+        self.call(options.apply(self.request(Method::POST, "/v1/audio/accent-phrases").json(&body)), WORK_TIMEOUT).await
+    }
+
+    /// Say `request.accent_phrases` (as [`Self::accent_phrases`] gave them, edited) aloud: `POST /v1/audio/speech`
+    /// with `accent_phrases` instead of `input`. A WAV. A VOICEVOX voice takes every mora's pitch and lengths
+    /// (those not said are VOICEVOX's); a COEIROINK voice takes the accents only, and the router says in
+    /// `X-AI-Ignored` that the pitch and lengths were not used.
+    pub async fn speech_of_accent_phrases(&self, request: &AccentSpeechRequest<'_>, options: &CallOptions) -> Result<Vec<u8>> {
+        let response = self.send(options.apply(self.request(Method::POST, "/v1/audio/speech").json(request)), WORK_TIMEOUT).await?;
+        self.bytes_of(response).await
+    }
+
+    /// The icon of the voice `voice` (a `tts.voices[].id` of a `tts-wrapper` row): a PNG
+    /// (`GET /v1/audio/voices/{id}/icon`). Another engine's voice, or a picture the engine has not, is `404`.
+    pub async fn voice_icon(&self, voice: &str, options: &CallOptions) -> Result<Vec<u8>> {
+        self.voice_picture(voice, "icon", options).await
+    }
+
+    /// The portrait of the character of the voice `voice`: a PNG (`GET /v1/audio/voices/{id}/portrait`).
+    pub async fn voice_portrait(&self, voice: &str, options: &CallOptions) -> Result<Vec<u8>> {
+        self.voice_picture(voice, "portrait", options).await
+    }
+
+    /// The terms of use of the character of the voice `voice`, as its engine says them
+    /// (`GET /v1/audio/voices/{id}/policy`). The router does not judge them: the app that uses the sound does.
+    pub async fn voice_policy(&self, voice: &str, options: &CallOptions) -> Result<VoicePolicy> {
+        let path = voice_path(voice, "policy")?;
+        self.call(options.apply(self.request(Method::GET, &path)), WORK_TIMEOUT).await
+    }
+
+    async fn voice_picture(&self, voice: &str, what: &str, options: &CallOptions) -> Result<Vec<u8>> {
+        let path = voice_path(voice, what)?;
+        let response = self.send(options.apply(self.request(Method::GET, &path)), WORK_TIMEOUT).await?;
+        let bytes = self.bytes_of(response).await?;
+        if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Err(Error::Unreadable("the voice's picture is not a PNG".to_string()));
+        }
+        Ok(bytes)
     }
 
     // ------------------------------------------------------------------- chat
@@ -273,9 +334,73 @@ pub struct Transcription {
     pub warnings: Vec<String>,
 }
 
+/// The path of `what` of the voice `voice`: its id goes in the path, so only an id's characters
+/// (`[A-Za-z0-9_.-]`, 64 at most) are sent.
+fn voice_path(voice: &str, what: &str) -> Result<String> {
+    if voice.is_empty() || voice.len() > 64 || !voice.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-')) {
+        return Err(Error::Unreadable(format!("{voice:?} is not a voice's id")));
+    }
+    Ok(format!("/v1/audio/voices/{voice}/{what}"))
+}
+
+/// What a text reads as in a voice (`POST /v1/audio/accent-phrases`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct AccentReading {
+    /// The voice it was read in (the first voice when none was named).
+    pub voice: String,
+    /// The same reading as AquesTalk-style kana (what a `kana: true` reading takes); empty with `warnings`.
+    pub kana: String,
+    pub accent_phrases: Vec<AccentPhrase>,
+    /// What of the text no engine reads (`unreadable_characters`); the phrases are then none.
+    #[serde(default)]
+    pub warnings: Vec<ReadingWarning>,
+}
+
+/// A reading of accent phrases (`POST /v1/audio/speech` with `accent_phrases`): only a `tts-wrapper` row's.
+/// The settings are as [`SpeechRequest`]'s.
+#[derive(Debug, Clone, Serialize)]
+pub struct AccentSpeechRequest<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<&'a str>,
+    pub accent_phrases: &'a [AccentPhrase],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speed: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pitch: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub intonation: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub volume: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pre_phoneme_length: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub post_phoneme_length: Option<f64>,
+    pub response_format: &'a str,
+}
+
+impl<'a> AccentSpeechRequest<'a> {
+    pub fn new(accent_phrases: &'a [AccentPhrase]) -> Self {
+        Self { model: None, accent_phrases, voice: None, speed: None, pitch: None, intonation: None, volume: None, pre_phoneme_length: None, post_phoneme_length: None, response_format: "wav" }
+    }
+}
+
+/// A voice's character's terms of use (`GET /v1/audio/voices/{id}/policy`): VOICEVOX's Markdown, COEIROINK's
+/// text and the name of its licence; what the engine does not say is none.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct VoicePolicy {
+    pub voice: String,
+    #[serde(default)]
+    pub policy: Option<String>,
+    #[serde(default)]
+    pub license: Option<String>,
+}
+
 /// A reading aloud. `voice` is the engine's voice id (none: its first); `speed` 0.5 to 2.0.
-/// The rest are a wrapper row's settings (pitch −1 to 1, intonation and volume 0 to 4, and
-/// `kana`: the input is AquesTalk-style kana notation); another engine refuses them.
+/// The rest are a wrapper row's settings (pitch −1 to 1, intonation and volume 0 to 4, the silence
+/// before and after the voice 0 to 5 seconds, and `kana`: the input is AquesTalk-style kana notation);
+/// another engine leaves them out (`X-AI-Ignored`).
 #[derive(Debug, Clone, Serialize)]
 pub struct SpeechRequest<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -291,6 +416,10 @@ pub struct SpeechRequest<'a> {
     pub intonation: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub volume: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pre_phoneme_length: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub post_phoneme_length: Option<f64>,
     #[serde(skip_serializing_if = "is_false")]
     pub kana: bool,
     pub response_format: &'a str,
@@ -303,7 +432,7 @@ fn is_false(value: &bool) -> bool {
 
 impl<'a> SpeechRequest<'a> {
     pub fn new(input: &'a str) -> Self {
-        Self { model: None, input, voice: None, speed: None, pitch: None, intonation: None, volume: None, kana: false, response_format: "wav" }
+        Self { model: None, input, voice: None, speed: None, pitch: None, intonation: None, volume: None, pre_phoneme_length: None, post_phoneme_length: None, kana: false, response_format: "wav" }
     }
 }
 

@@ -514,3 +514,45 @@ async fn the_extensions_are_asked_and_read_in_the_clients_spellings() {
     assert_eq!((told.first(), told.last()), (Some(&Wait { stage: WaitStage::Slot, ahead: 0, done: false }), Some(&Wait { stage: WaitStage::Slot, ahead: 0, done: true })), "{text}");
     assert!(text.contains(&format!("event: {}", extensions::WAIT_EVENT)), "{text}");
 }
+
+/// The accents and the voices' faces through the client (sskrc/ai-router#23): a text's accent phrases read into
+/// the contract's types, edited and read aloud; the silences of a plain reading; a voice's icon, portrait and
+/// terms; an id that is not one is not sent.
+#[tokio::test]
+async fn the_accents_and_the_voices_faces_are_read_by_the_client() {
+    use ai_router_client::services::AccentSpeechRequest;
+    use ai_router_core::ai_service_client::mock_tts_wrapper::{png_of, MockTtsWrapper};
+
+    let tts = MockTtsWrapper::start().await;
+    let env = Env::new(json!([{"service": "tts-wrapper", "url": tts.url, "id": "voices", "group": "g1"}]));
+    let token = env.token("app", WIDE_FILES);
+    let client = serve(&env, &token).await;
+    let options = CallOptions::default();
+
+    let read = client.accent_phrases("田中太郎", Some("voicevox.11"), None, &options).await.unwrap();
+    assert_eq!((read.voice.as_str(), read.kana.as_str(), read.warnings.len()), ("voicevox.11", "タナカ'タロー", 0));
+    assert_eq!(read.accent_phrases[0].moras[0].pitch, Some(5.11));
+    let mut edited = read.accent_phrases.clone();
+    edited[0].accent = 1;
+    edited[0].moras[1].pitch = Some(6.5);
+    let request = AccentSpeechRequest { voice: Some("voicevox.11"), speed: Some(1.2), post_phoneme_length: Some(0.4), ..AccentSpeechRequest::new(&edited) };
+    let sound = client.speech_of_accent_phrases(&request, &options).await.unwrap();
+    assert!(sound.starts_with(b"RIFF"));
+    let query = tts.last_body("/raw/voicevox/synthesis").unwrap();
+    assert_eq!((query["accent_phrases"][0]["accent"].as_u64(), query["accent_phrases"][0]["moras"][1]["pitch"].as_f64(), query["postPhonemeLength"].as_f64()), (Some(1), Some(6.5), Some(0.4)));
+
+    let plain = SpeechRequest { voice: Some("voicevox.3"), pre_phoneme_length: Some(0.0), ..SpeechRequest::new("こんにちは") };
+    client.speech(&plain, &options).await.unwrap();
+    assert_eq!(tts.last_tts().unwrap()["pre_phoneme_length"], json!(0.0));
+
+    assert_eq!(client.voice_icon("voicevox.12", &options).await.unwrap(), png_of("icon 12"));
+    assert_eq!(client.voice_portrait("voicevox.12", &options).await.unwrap(), png_of("portrait uuid-1"));
+    let policy = client.voice_policy("coeiroink.140", &options).await.unwrap();
+    assert_eq!((policy.voice.as_str(), policy.license.as_deref()), ("coeiroink.140", Some("CC BY 4.0")));
+    assert_eq!(client.voice_icon("voicevox.3000", &options).await.unwrap_err().code(), Some("unknown_voice"));
+    let before = tts.seen().len();
+    assert!(client.voice_icon("../admin", &options).await.is_err());
+    assert_eq!(tts.seen().len(), before);
+    let refused = client.accent_phrases("", Some("voicevox.1"), None, &options).await.unwrap_err();
+    assert_eq!(refused.code(), Some("invalid_input"));
+}

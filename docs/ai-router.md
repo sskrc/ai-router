@@ -942,6 +942,8 @@ let answer = router.capabilities().await?;                                     /
 | `open_window`・`renew_window`・`close_window` | 窓 (`Demand {pending, oldest_age_seconds}`。更新で窓が無いのは `None`) |
 | `job(&JobRequest, Vec<JobInput>)` | ジョブ。入力を本文で送り、`JobEvent` の流れ (`Progress {state, stage, progress, ahead}`・`Heartbeat`・`Output {name, filename, content_type, meta, body}`・`Warning`・`Done`・`Failed {code, message}`) を返す。流れが `Done`・`Failed` なしで終わると `Failed { code: "router_restarted" }` |
 | `transcribe`・`speech`・`generate_images` | 文字起こし・読み上げ・画像の生成 |
+| `accent_phrases(input, voice, model, &CallOptions)`・`speech_of_accent_phrases(&AccentSpeechRequest)` | `POST /v1/audio/accent-phrases` (`AccentReading {voice, kana, accent_phrases, warnings}`。句の型 `AccentPhrase`・`Mora` は `ai-contract` の `accent`)・`accent_phrases` の読み上げ (`tts-wrapper` の行だけ) |
+| `voice_icon`・`voice_portrait`・`voice_policy` | `GET /v1/audio/voices/{id}/icon`・`/portrait` (PNG の bytes)・`/policy` (`VoicePolicy {voice, policy, license}`)。id が `[A-Za-z0-9_.-]` の 64 字でなければ送らない |
 | `transcribe_stream`・`speech_stream` | 文字起こしの部分結果 (`TranscriptEvent::{Delta, Done}`)・読み上げの音を作りながら (`(content_type, Stream<Bytes>)`) |
 | `ocr`・`faces`・`clip_images`・`clip_text` | `/v1/ocr`・`/v1/faces`・`/v1/clip/image`・`/v1/clip/text` |
 

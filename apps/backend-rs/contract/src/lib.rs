@@ -4,6 +4,7 @@
 //! LLM wire (`llm-wire`, which any caller of a model may take),
 //! ai-router-core's AI part and the router (the answering side).
 
+pub mod accent;
 pub mod ai_services;
 pub mod byte_lines;
 pub mod call;

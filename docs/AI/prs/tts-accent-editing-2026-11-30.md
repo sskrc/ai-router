@@ -34,5 +34,5 @@
 
 ## 残したこと
 
-- RAG-System が使う Rust のクライアント (`router/client`) には、新しい道のメソッドを足していない (`Voice` の欄だけは型が同じなので読める)。呼び手の AI Playground は HTTP で直に呼ぶ。
+- RAG-System が使う Rust のクライアント (`router/client`) には、新しい道のメソッドを足していない (`Voice` の欄だけは型が同じなので読める)。呼び手の AI Playground は HTTP で直に呼ぶ。 → 同じ日に足した ([tts-accent-client-2026-11-30.md](tts-accent-client-2026-11-30.md))。
 - 実機での確認 (ラッパーの行を持つ環境で、4 つの道を 1 度ずつ)。

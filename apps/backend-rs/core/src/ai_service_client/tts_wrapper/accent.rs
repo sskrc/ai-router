@@ -12,7 +12,6 @@
 //! voice) says none, and COEIROINK takes none (its `prosodyDetail` is the accent only). They are
 //! optional here; [`create_kana`] writes what every engine reads, the wrapper's AquesTalk-style notation.
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// The most phrases of one reading, the most moras of one phrase and of the whole reading. A reading
@@ -30,70 +29,16 @@ const PITCH_MAX: f64 = 20.0;
 /// The notation of a reading is at most this many characters (moras, marks and separators).
 pub const KANA_MAX_CHARS: usize = 4_000;
 
-/// One mora.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Mora {
-    pub text: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub consonant: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub consonant_length: Option<f64>,
-    pub vowel: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vowel_length: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pitch: Option<f64>,
-}
-
-impl Mora {
-    /// The pause after a phrase, with nothing said of its length.
-    pub fn pause() -> Self {
-        Self { text: "、".to_string(), consonant: None, consonant_length: None, vowel: "pau".to_string(), vowel_length: None, pitch: None }
-    }
-
-    /// Whether its vowel is devoiced (VOICEVOX writes it upper case).
-    fn devoiced(&self) -> bool {
-        matches!(self.vowel.as_str(), "A" | "I" | "U" | "E" | "O")
-    }
-
-    /// Whether it says all VOICEVOX needs to make its sound: a pitch, a vowel's length, and a
-    /// consonant's length when it has a consonant.
-    pub fn is_whole(&self) -> bool {
-        self.pitch.is_some() && self.vowel_length.is_some() && (self.consonant.is_none() || self.consonant_length.is_some())
-    }
-
-    /// Whether it says any of what only VOICEVOX takes (a pitch or a length).
-    pub fn has_sound(&self) -> bool {
-        self.pitch.is_some() || self.vowel_length.is_some() || self.consonant_length.is_some()
-    }
-}
-
-/// One accent phrase.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct AccentPhrase {
-    pub moras: Vec<Mora>,
-    /// The mora the pitch falls after, 1-based (1 to the number of moras).
-    pub accent: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pause_mora: Option<Mora>,
-    #[serde(default)]
-    pub is_interrogative: bool,
-}
-
-impl AccentPhrase {
-    fn every_mora(&self) -> impl Iterator<Item = &Mora> {
-        self.moras.iter().chain(self.pause_mora.iter())
-    }
-}
+pub use ai_contract::accent::{AccentPhrase, Mora, ReadingWarning};
 
 /// Whether all of `phrases` say what VOICEVOX needs to make their sound ([`Mora::is_whole`]).
 pub fn are_whole(phrases: &[AccentPhrase]) -> bool {
-    phrases.iter().flat_map(AccentPhrase::every_mora).all(Mora::is_whole)
+    phrases.iter().flat_map(AccentPhrase::moras_and_pause).all(Mora::is_whole)
 }
 
 /// Whether any of `phrases` says a pitch or a length.
 pub fn have_sound(phrases: &[AccentPhrase]) -> bool {
-    phrases.iter().flat_map(AccentPhrase::every_mora).any(Mora::has_sound)
+    phrases.iter().flat_map(AccentPhrase::moras_and_pause).any(Mora::has_sound)
 }
 
 /// A character of the moras' kana: the katakana block (with `ー`, `ヴ` and the small letters).
@@ -205,7 +150,7 @@ pub fn create_kana(phrases: &[AccentPhrase]) -> String {
     let mut out = String::new();
     for (index, phrase) in phrases.iter().enumerate() {
         for (at, mora) in phrase.moras.iter().enumerate() {
-            if mora.devoiced() {
+            if mora.is_devoiced() {
                 out.push('_');
             }
             out.push_str(&mora.text);
@@ -260,15 +205,6 @@ pub fn fill_sound(phrases: &mut [AccentPhrase], filled: &[AccentPhrase]) -> Resu
         }
     }
     Ok(())
-}
-
-/// What the wrapper says of a text it could not read whole (`POST /kana`'s `warnings`): the characters
-/// no engine reads and their places (0-based, in characters).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReadingWarning {
-    pub code: String,
-    pub characters: Vec<String>,
-    pub positions: Vec<u32>,
 }
 
 /// The most warnings, and characters of one, kept.
