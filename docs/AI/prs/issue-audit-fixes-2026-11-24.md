@@ -2,9 +2,9 @@
 
 元: 2026-11-24 に自動の監査が立てた Issue 9 つ。利用者の頼みは「本当に正しいか・本当に実装したほうが良いかを確かめて、ちゃんとしているものだけ実装する。意味のないもの・直したものは Issue を閉じる」。
 
-- 項目ごとの事実 (正しい・誤り・済み・決めごと): [issue-audit-2026-11-24.md](../research/open/issue-audit-2026-11-24.md)
+- 項目ごとの事実 (正しい・誤り・済み・決めごと): [issue-audit-2026-11-24.md](../research/done/issue-audit-2026-11-24.md)
 - 項目ごとの扱いと、行わない理由: [issue-audit-fixes-2026-11-24.md](../plan/done/issue-audit-fixes-2026-11-24.md)
-- 実機か利用者の構成を見てから入れる 4 項目 (#12・#13): [issue-audit-fixes-remaining-2026-11-24.md](../plan/open/issue-audit-fixes-remaining-2026-11-24.md)
+- 実機か利用者の構成を見てから入れる 4 項目 (#12・#13): [issue-audit-fixes-remaining-2026-11-24.md](../plan/done/issue-audit-fixes-remaining-2026-11-24.md)
 
 Issue の確かめは、領域ごとに分けた読むだけのエージェントが行った。どの報告も、重い項目は自分でコードを読んで確かめてから扱いを決めた。直すところは、Python・セットアップ・管理画面の掃除をエージェントに分け、どの差分も読んでから入れた。
 

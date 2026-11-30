@@ -18,12 +18,13 @@ AI エージェントとの作業記録。運用規約はリポジトリ直下�
 - 写しの中のリンクは、元のリポジトリにあって、ここには無いものを指すことがある。`scripts/check-doc-links.py` は写しを読まない。
 - 分けた経緯: [repo-split-2026-11-02.md](prs/repo-split-2026-11-02.md)。
 
-## いま `open/` にあるもの (2026-11-24)
+## いま `open/` にあるもの (2026-11-30)
 
 | 文書 | 中身 |
 | --- | --- |
-| [plan/open/issue-audit-fixes-remaining-2026-11-24.md](plan/open/issue-audit-fixes-remaining-2026-11-24.md) | 自動の監査の Issue (#12・#13) のうち、GPU のホスト・LXD の実機・利用者の構成を見てから入れる 4 項目 (R1〜R4、Issue は #16〜#19) |
-| [research/open/issue-audit-2026-11-24.md](research/open/issue-audit-2026-11-24.md) | #7〜#15 の項目ごとの事実。上の R1〜R4 が入ったら `done/` へ。済んだ分の記録は [prs/issue-audit-fixes-2026-11-24.md](prs/issue-audit-fixes-2026-11-24.md) |
+| [research/open/lxd-cdi-fresh-start-2026-11-30.md](research/open/lxd-cdi-fresh-start-2026-11-30.md) | この機械で、NVIDIA の CDI の GPU を付けたコンテナが起きない (LXC が `/var/run/nvidia-container-devices` を作れない)。セットアップの GPU 無しへの戻りも、この失敗を見分けない |
+
+2026-11-30 に、自動の監査の残り (#16〜#19) を片付け、方針 [plan/done/issue-audit-fixes-remaining-2026-11-24.md](plan/done/issue-audit-fixes-remaining-2026-11-24.md) と調査 [research/done/issue-audit-2026-11-24.md](research/done/issue-audit-2026-11-24.md) を `done/` へ移した (#16・#17・#19 は入れ、#18 は行わない)。
 
 ### 2026-11-24 の見直し (履歴)
 

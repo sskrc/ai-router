@@ -1,8 +1,8 @@
 # sskrc/ai-router#7〜#15 の扱い: 直すもの・行わないもの (2026-11-24)
 
-> **済み (2026-11-24)。** 表の ✅ と — は全部入った。GPU のホストや LXD の実機・利用者の構成を見ないと入れられない 4 項目 (→) は、[issue-audit-fixes-remaining-2026-11-24.md](../open/issue-audit-fixes-remaining-2026-11-24.md) に分けた。
+> **済み (2026-11-24)。** 表の ✅ と — は全部入った。GPU のホストや LXD の実機・利用者の構成を見ないと入れられない 4 項目 (→) は、[issue-audit-fixes-remaining-2026-11-24.md](issue-audit-fixes-remaining-2026-11-24.md) に分けた。
 
-元の調査: [issue-audit-2026-11-24.md](../../research/open/issue-audit-2026-11-24.md) (項目ごとの事実)。変えたことの記録: [issue-audit-fixes-2026-11-24.md](../../prs/issue-audit-fixes-2026-11-24.md)。
+元の調査: [issue-audit-2026-11-24.md](../../research/done/issue-audit-2026-11-24.md) (項目ごとの事実)。変えたことの記録: [issue-audit-fixes-2026-11-24.md](../../prs/issue-audit-fixes-2026-11-24.md)。
 
 決め方: 調査で「正しい」で、実害があり、ここで試験か静的な検査で確かめられるものを直す。誤り・済み・決めごと・得が費用に見合わないものは行わない (理由を書く)。正しいが、GPU のホストや LXD の実機、利用者の構成を見ないと安全に入れられないものは残りとし、その Issue は開けたままにする。
 
@@ -76,13 +76,13 @@
 | 12.3 ai-worker の `Requires=` | ✅ | 5 つのユニットに `Requires=`・`After=`、守りの `Before=` に足した |
 | 12.4 守りを reload | ✅ | `apply_config` は `static.nft` と守りのユニットの変化で `reload-or-restart` (restart しない)。`ExecStop` は残す |
 | 12.5 守りの設定 (害の無いもの) | ✅ | `LimitCORE=0`・空の `CapabilityBoundingSet=`・`LockPersonality`・`RestrictSUIDSGID`・`ProtectKernelLogs` (使うユニットは全部 root でない) |
-| 12.5 守りの設定 (GPU に触れうるもの) | → | 残り: [issue-audit-fixes-remaining-2026-11-24.md](../open/issue-audit-fixes-remaining-2026-11-24.md) |
+| 12.5 守りの設定 (GPU に触れうるもの) | → | 残り: [issue-audit-fixes-remaining-2026-11-24.md](issue-audit-fixes-remaining-2026-11-24.md) |
 | 12.6 `/tmp` のリンク | — | リンクの先を辿って書かず、/tmp を分ける信用しない利用者がいない |
 | 12.7 CI の固定 | — | 今は Actions を回しておらず、秘密も持たない。固定し続ける手間に見合わない |
-| 12.8 `/dev/dri` の 0660 | → | 残り: [issue-audit-fixes-remaining-2026-11-24.md](../open/issue-audit-fixes-remaining-2026-11-24.md) |
+| 12.8 `/dev/dri` の 0660 | → | 残り: [issue-audit-fixes-remaining-2026-11-24.md](issue-audit-fixes-remaining-2026-11-24.md) |
 | 12.9a 設定のファイルを 0600 | ✅ | 0600 で作り、`lxc file push --mode 0600` |
 | 12.9b curl の `--proto` | — | 全部 https の固定の URL で、落とした後に指紋か sha256 で確かめる |
-| 12.9c Caddy の bind | → | 残り: [issue-audit-fixes-remaining-2026-11-24.md](../open/issue-audit-fixes-remaining-2026-11-24.md) |
+| 12.9c Caddy の bind | → | 残り: [issue-audit-fixes-remaining-2026-11-24.md](issue-audit-fixes-remaining-2026-11-24.md) |
 
 ### #13
 
@@ -90,7 +90,7 @@
 | --- | --- | --- |
 | 13.1 `diff` で終わる | ✅ | `{ diff … \|\| true; }`。読めなかったときも一時ファイルを消してから `die` |
 | 13.2 `--dev` の案内 | ✅ | `dev_flag` (dev のときだけ ` --dev`) |
-| 13.3 毎回の `lxc stop --force` | → | 残り: [issue-audit-fixes-remaining-2026-11-24.md](../open/issue-audit-fixes-remaining-2026-11-24.md) |
+| 13.3 毎回の `lxc stop --force` | → | 残り: [issue-audit-fixes-remaining-2026-11-24.md](issue-audit-fixes-remaining-2026-11-24.md) |
 | 13.4 `wait_for_repo_archive` の上限 | ✅ | 1 時間 (`REPO_ARCHIVE_WAIT_SECONDS`) で `die` |
 | 13.4 一時ファイル・assets-dist・policy.xml | — | 影響が小さい (調査の表) |
 | 13.5 `chown -hR` | — | 誤り (`-R` は既に lchown) |

@@ -1,6 +1,6 @@
 # Caddy をコンテナの 127.0.0.1 だけで待たせる (2026-11-30)
 
-sskrc/ai-router#19。方針: [issue-audit-fixes-remaining-2026-11-24.md](../plan/open/issue-audit-fixes-remaining-2026-11-24.md) の R4。
+sskrc/ai-router#19。方針: [issue-audit-fixes-remaining-2026-11-24.md](../plan/done/issue-audit-fixes-remaining-2026-11-24.md) の R4。
 
 ## 何が起きていたか
 

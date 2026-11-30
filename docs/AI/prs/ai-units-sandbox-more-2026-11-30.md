@@ -1,6 +1,6 @@
 # ai のユニットのサンドボックスに ProtectKernelTunables/Modules・ProtectControlGroups・UMask を足す (2026-11-30)
 
-sskrc/ai-router#17。方針: [issue-audit-fixes-remaining-2026-11-24.md](../plan/open/issue-audit-fixes-remaining-2026-11-24.md) の R2。前の 5 行は [issue-audit-fixes-2026-11-24.md](issue-audit-fixes-2026-11-24.md)。
+sskrc/ai-router#17。方針: [issue-audit-fixes-remaining-2026-11-24.md](../plan/done/issue-audit-fixes-remaining-2026-11-24.md) の R2。前の 5 行は [issue-audit-fixes-2026-11-24.md](issue-audit-fixes-2026-11-24.md)。
 
 ## 変えたこと
 

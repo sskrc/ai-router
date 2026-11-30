@@ -1,6 +1,6 @@
 # セットアップで、GPU の機器が変わらないコンテナを止めない (2026-11-30)
 
-sskrc/ai-router#16。方針: [issue-audit-fixes-remaining-2026-11-24.md](../plan/open/issue-audit-fixes-remaining-2026-11-24.md) の R1。
+sskrc/ai-router#16。方針: [issue-audit-fixes-remaining-2026-11-24.md](../plan/done/issue-audit-fixes-remaining-2026-11-24.md) の R1。
 
 ## 何が起きていたか
 

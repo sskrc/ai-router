@@ -1,6 +1,6 @@
 # sskrc/ai-router#7〜#15 (自動の監査が出した Issue) を今のコードで見た事実 (2026-11-24)
 
-> **まだ open。** ここから出た修正のうち、#12・#13 の 4 項目 (実機か利用者の構成を見てから入れるもの) が [issue-audit-fixes-remaining-2026-11-24.md](../../plan/open/issue-audit-fixes-remaining-2026-11-24.md) に残っている。ほかは入った ([issue-audit-fixes-2026-11-24.md](../../prs/issue-audit-fixes-2026-11-24.md))。
+> **済み (2026-11-30)。** ここから出た修正は全部入った ([issue-audit-fixes-2026-11-24.md](../../prs/issue-audit-fixes-2026-11-24.md))。#12・#13 の残りの 4 項目は [issue-audit-fixes-remaining-2026-11-24.md](../../plan/done/issue-audit-fixes-remaining-2026-11-24.md) で、3 つを入れ (#16・#17・#19)、1 つ (#18) は行わないと決めた。
 
 2026-11-24 に、自動の監査 (HEAD `c9bf2c9`) が Issue を 9 つ立てた (#7〜#15)。利用者の頼みは「Issue に書いてあることが本当に正しいか、本当に実装したほうが良いかを確かめて、ちゃんとしているものだけ実装する。意味のないもの・直したものは Issue を閉じる」。
 
