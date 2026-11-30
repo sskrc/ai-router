@@ -85,6 +85,20 @@ async fn a_hostile_list_of_speakers_is_cut_and_checked() {
     }
     assert_eq!(voices[2].name, "padded", "an empty speaker's name leaves the style's, trimmed");
     assert!(voices[..2].iter().all(|voice| voice.name == "あ".repeat(64)), "{voices:?}");
+    // The character and the style apart, cut the same way; the character's id only when it is a token.
+    assert_eq!((voices[0].speaker.as_deref(), voices[0].style.as_deref(), voices[0].speaker_uuid.as_deref()), (Some("あ".repeat(64).as_str()), Some("あ".repeat(64).as_str()), Some("x")));
+    assert_eq!((voices[2].speaker.as_deref(), voices[2].style.as_deref(), voices[2].speaker_uuid.as_deref()), (None, Some("padded"), None));
+}
+
+/// A character's id goes back to the engine in a query: only ASCII letters, digits and `-` are one.
+#[test]
+fn a_speaker_uuid_is_a_token() {
+    for uuid in ["388f246b-8c41-4ac1-8e2d-5d79f3ff56d9", "x", "cc31327e-0"] {
+        assert!(is_speaker_uuid(uuid), "{uuid}");
+    }
+    for uuid in ["", "../speaker_info", "a b", "a&b=c", "a?b", "ｘ", &"a".repeat(65)] {
+        assert!(!is_speaker_uuid(uuid), "{uuid}");
+    }
 }
 
 /// A list that is not a list, or is too large, is an error and not voices.

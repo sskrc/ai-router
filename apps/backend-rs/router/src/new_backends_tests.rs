@@ -188,7 +188,8 @@ async fn the_engines_list_the_wrappers_voices_without_starting_voicevox() {
     let answer = r.env.get(&token, "/v1/engines").await.json();
     let voices = answer["tts"]["voices"].as_array().unwrap();
     assert_eq!(voices.len(), 30, "COEIROINK's only");
-    assert_eq!(voices[0], json!({"id": "coeiroink.140", "name": "Character 0 (のーまる)", "lang": "ja"}));
+    // The character, its style and its id at the engine, besides the name of both (sskrc/ai-router#23 D).
+    assert_eq!(voices[0], json!({"id": "coeiroink.140", "name": "Character 0 (のーまる)", "lang": "ja", "speaker": "Character 0", "style": "のーまる", "speaker_uuid": "cc31327e-0"}));
     assert_eq!(r.tts.voicevox_starts(), 0, "three rounds did not start VOICEVOX");
     assert_eq!(
         answer["tts"]["params"],

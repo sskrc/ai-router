@@ -257,7 +257,8 @@ async fn voices(State(engine): State<Arc<Engine>>, headers: HeaderMap) -> Respon
         return refused;
     }
     Json(json!({ "voices": [
-        { "id": "jf_alpha", "name": "Alpha", "lang": "ja" },
+        // A character's fields are the wrapper's: a protocol engine that says them is not believed.
+        { "id": "jf_alpha", "name": "Alpha", "lang": "ja", "speaker": "Alpha", "speaker_uuid": "../../speaker_info" },
         { "id": "af_heart", "name": "Heart", "lang": "en" },
         { "id": "../escape", "name": "Outside the protocol", "lang": "ja" },
     ] }))

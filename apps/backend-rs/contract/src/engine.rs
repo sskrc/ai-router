@@ -69,6 +69,23 @@ pub struct Voice {
     pub name: String,
     /// The language's primary tag (`ja`, `en`).
     pub lang: String,
+    /// The character and the style of a voice of the VOICEVOX/COEIROINK wrapper (`ずんだもん`,
+    /// `ノーマル`; `name` is both), and the character's id at its engine (what its pictures and
+    /// terms are found by). The router writes them for the wrapper's voices only: a protocol
+    /// engine's are not taken (sskrc/ai-router#23 D).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker_uuid: Option<String>,
+}
+
+impl Voice {
+    /// A voice of these three, with nothing of a character.
+    pub fn plain(id: impl Into<String>, name: impl Into<String>, lang: impl Into<String>) -> Self {
+        Self { id: id.into(), name: name.into(), lang: lang.into(), speaker: None, style: None, speaker_uuid: None }
+    }
 }
 
 /// One model of a separation engine (`GET /api/ai/models`).

@@ -436,7 +436,7 @@ pub async fn speech(State(state): State<AppState>, Extension(principal): Extensi
     // Any other voice must be of the list. With none named, the first of the list is the voice.
     let named_voicevox = matches!((&service, &reading.voice), (SpeechEngine::Wrapper(_), Some(wanted)) if tts_wrapper::is_voicevox_voice(wanted));
     let voice = match (&reading.voice, named_voicevox) {
-        (Some(wanted), true) => Voice { id: wanted.clone(), name: wanted.clone(), lang: "ja".to_string() },
+        (Some(wanted), true) => Voice::plain(wanted.clone(), wanted.clone(), "ja"),
         (wanted, _) => {
             let voices = service.voices(VOICES_TIMEOUT).await.map_err(|error| upstream_failed(&call.row, &error))?;
             match wanted {

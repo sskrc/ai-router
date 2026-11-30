@@ -899,7 +899,7 @@ AI-Router は、死活の巡回 (15 秒ごと) で、**答えた行の実エン�
 | --- | --- |
 | `checked_at` | エンジンに最後に尋ねた時刻 (ミリ秒) |
 | `separation` | `models`: 使える行のエンジンが持ち、行の `allowed_models` が許すモデル (許す一覧が無い行は、エンジンの先頭だけ)。`id`・`label`・`stems`。全部の行の和で、同じ id は 1 つ。stem が 16 を超えるモデルは載せない |
-| `tts` | `voices` (`id`・`name`・`lang`。全部の行の和。`tts-wrapper` の行の声は `voicevox.<数>`・`coeiroink.<数>`。COEIROINK が先で、VOICEVOX の声は動いているときに聞いた写し) と、答えた最初のエンジンが自分を言う `about` (`engine`・`version`・`model`・`license`・`credits`) |
+| `tts` | `voices` (`id`・`name`・`lang`。`tts-wrapper` の行の声は `speaker`・`style`・`speaker_uuid` も。全部の行の和。`tts-wrapper` の行の声は `voicevox.<数>`・`coeiroink.<数>`。COEIROINK が先で、VOICEVOX の声は動いているときに聞いた写し) と、答えた最初のエンジンが自分を言う `about` (`engine`・`version`・`model`・`license`・`credits`) |
 | `music` | `engines`: 系統 (`family`: `music-gen`・`yue2-turbo`) ごとに 1 つ。`capabilities` (エンジンが言う: `length`・`max_seconds`・`score`・`plans`・`instrumental`) と `limit_seconds` (行の上限で切った一番長い曲。系統の行の最大) |
 | `image-gen` | `max_side` (長い辺。16 の倍数)・`max_count` (1 回の枚数)。答えた行の、それぞれの最大。エンジンが `GET /api/ai/image` に答えるとき (答える行だけのとき) は、省略できる欄 `steps`・`negative`・`min_side` も |
 | `clip` | `model` (画像の埋め込み (CLIP) が作るベクトルのモデル名。clip のサービスの状態の `image_embedding.model`)。答えた最初の行のもの。写真のベクトルを持つアプリが、これと記録を突き合わせる (変わると写真を索引し直し、まだ聞けていない間は写真のベクトルを古いとは見ない・検索は字句だけで答える、といった作りにできる) |

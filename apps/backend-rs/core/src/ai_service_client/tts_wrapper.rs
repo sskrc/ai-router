@@ -151,6 +151,12 @@ fn wrapper_voice(id: &str) -> Option<String> {
     number.parse::<u32>().ok().map(|number| format!("{engine}:{number}"))
 }
 
+/// Whether `uuid` may be a character's id at its engine (`388f246b-8c41-4ac1-8e2d-5d79f3ff56d9`): what is
+/// sent back in a query (`speaker_uuid=`, `speakerUuid=`), so ASCII letters, digits and `-` only, 64 at most.
+pub fn is_speaker_uuid(uuid: &str) -> bool {
+    !uuid.is_empty() && uuid.len() <= 64 && uuid.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
 /// A character that is not seen and may change what is: Cc (control), Zl/Zp (line and paragraph
 /// separators) and the Cf (format) characters (soft hyphen, Arabic marks, zero-width and direction
 /// marks and isolates, the byte order mark, the language tags, ...).
@@ -306,6 +312,8 @@ fn voices_of(engine: &str, speakers: &Value) -> Vec<Voice> {
     };
     'speakers: for speaker in speakers.iter().take(SPEAKERS_MAX) {
         let who = speaker.get("name").and_then(Value::as_str).map(|name| clip(name, VOICE_NAME_MAX_CHARS)).unwrap_or_default();
+        // The character's id at its engine: a token (it goes into a query), else none.
+        let uuid = speaker.get("speaker_uuid").and_then(Value::as_str).filter(|uuid| is_speaker_uuid(uuid)).map(str::to_string);
         let Some(styles) = speaker.get("styles").and_then(Value::as_array) else {
             continue;
         };
@@ -323,11 +331,12 @@ fn voices_of(engine: &str, speakers: &Value) -> Vec<Voice> {
             let name = match (who.is_empty(), what.is_empty()) {
                 (false, false) => clip(&format!("{who} ({what})"), VOICE_NAME_MAX_CHARS),
                 (false, true) => who.clone(),
-                (true, false) => what,
+                (true, false) => what.clone(),
                 // Nothing to show of it: the voice is left out.
                 (true, true) => continue,
             };
-            voices.push(Voice { id: format!("{engine}.{id}"), name, lang: "ja".to_string() });
+            let shown = |text: &str| (!text.is_empty()).then(|| text.to_string());
+            voices.push(Voice { id: format!("{engine}.{id}"), name, lang: "ja".to_string(), speaker: shown(&who), style: shown(&what), speaker_uuid: uuid.clone() });
             if voices.len() >= VOICES_MAX {
                 break 'speakers;
             }

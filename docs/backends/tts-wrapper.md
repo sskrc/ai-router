@@ -34,7 +34,7 @@ GET  /speakers?engine=voicevox  200 話者の配列。VOICEVOX を起動して�
     話者の形 (どちらも同じ):
     [{"engine": "voicevox", "name": "ずんだもん", "speaker_uuid": "388f246b-...",
       "styles": [{"name": "ノーマル", "id": 3, "type": "talk"}]}]
-    - AI-Router が読むのは name (文字列), styles[].id (0 以上 4294967295 以下の JSON の整数), styles[].name, styles[].type だけ。
+    - AI-Router が読むのは name (文字列), speaker_uuid (英数字と - の 64 字まで。画像と規約を聞くのに使う), styles[].id (0 以上 4294967295 以下の JSON の整数), styles[].name, styles[].type だけ。
     - VOICEVOX の style は type が "talk" 以外 (歌・フレーム) なら読み上げに出さない。type が無ければ読み上げ可。COEIROINK は type を付けなくてよい。
     - id は同じエンジンの中で一意 (COEIROINK のスタイル番号はキャラの間で一意)。
     - engine= が無い・知らないときは 400 を返す (AI-Router は付けて呼ぶ)。
@@ -168,11 +168,11 @@ AI-Router が読むのは `voicevox.running`・`coeiroink.running`・`voicevox.s
 ]
 ```
 
-AI-Router が読むのは `name`・`styles[].id`・`styles[].name`・`styles[].type` だけです (`engine`・`speaker_uuid`・`voice` は読みません)。
+AI-Router が読むのは `name`・`speaker_uuid`・`styles[].id`・`styles[].name`・`styles[].type` だけです (`engine`・`voice` は読みません)。`speaker_uuid` は、英数字と `-` の 64 字までのときだけ声の `speaker_uuid` に写し、話者の画像と規約を聞くのに使います (形の違うものは無いのと同じ)。
 
 - `id` は 0〜4294967295 の JSON の整数。文字列・小数・負・大きすぎる数・無い `id` のスタイルは読み捨てます。同じ `id` は最初の 1 つだけ。
 - VOICEVOX の一覧では、`type` があって `"talk"` でないスタイルは読み捨てます。`type` が無ければ読み上げに使えます。COEIROINK の一覧は `type` を見ません。
-- AI-Router が出す声の `id` は、**`voicevox.<id>`** と **`coeiroink.<id>`** です。`name` は `<話者名> (<スタイル名>)` を 64 字まで (片方が空なら残る方だけ。両方空なら声を出さない)、`lang` は `ja`。見えない文字 (制御文字・行と段落の区切り・向きを変える文字や幅のない文字) は除かれます。
+- AI-Router が出す声の `id` は、**`voicevox.<id>`** と **`coeiroink.<id>`** です。`name` は `<話者名> (<スタイル名>)` を 64 字まで (片方が空なら残る方だけ。両方空なら声を出さない)、`lang` は `ja`、`speaker` と `style` は話者名とスタイル名をそれぞれ 64 字まで (空なら出さない)。見えない文字 (制御文字・行と段落の区切り・向きを変える文字や幅のない文字) は除かれます。
 - 上限は、話者 1,000 人・1 人のスタイル 64 個・声は全部で 2,000 個・一覧の本体 4 MiB。声の並びは COEIROINK が先です。
 - 一覧が配列でなければ失敗。両方のエンジンの一覧のうち一方が失敗しても、もう一方が声を出せればそれが答えです (どちらも出せなくて一方が失敗したときだけ、その失敗が答えです)。
 

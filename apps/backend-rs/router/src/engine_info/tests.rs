@@ -63,7 +63,7 @@ async fn the_engines_say_what_they_can_do() {
     assert_eq!(ids(&answer["separation"]["models"]), ["two-stems", "four-stems"], "each row's allowed model, each once, in the table's order");
     assert_eq!(answer["separation"]["models"][1]["stems"], json!(["vocals", "drums", "bass", "other"]));
     assert_eq!(answer["tts"]["about"]["engine"], "mock");
-    assert_eq!(answer["tts"]["voices"], json!([{"id": "jf_alpha", "name": "Alpha", "lang": "ja"}, {"id": "af_heart", "name": "Heart", "lang": "en"}]), "a voice outside the protocol is not offered");
+    assert_eq!(answer["tts"]["voices"], json!([{"id": "jf_alpha", "name": "Alpha", "lang": "ja"}, {"id": "af_heart", "name": "Heart", "lang": "en"}]), "a voice outside the protocol is not offered, nor a character's fields of it");
     assert_eq!(answer["tts"]["params"], json!({"speed": {"min": 0.5, "max": 2.0, "default": 1.0}}), "a protocol engine takes the speed, none of the wrapper's settings");
     let music = answer["music"]["engines"].as_array().unwrap();
     assert_eq!(music.iter().map(|engine| engine["family"].as_str().unwrap()).collect::<Vec<_>>(), ["music-gen", "yue2-turbo"]);
@@ -216,7 +216,7 @@ async fn a_song_goes_to_the_family_named() {
 /// that takes its size whole.
 #[test]
 fn what_a_request_needs_is_what_the_register_checks() {
-    let voices = |ids: &[&str]| Known::Speech { about: EngineAbout { engine: "e".to_string(), version: None, model: None, license: None, credits: Vec::new() }, voices: ids.iter().map(|id| Voice { id: id.to_string(), name: id.to_string(), lang: "ja".to_string() }).collect() };
+    let voices = |ids: &[&str]| Known::Speech { about: EngineAbout { engine: "e".to_string(), version: None, model: None, license: None, credits: Vec::new() }, voices: ids.iter().map(|id| Voice::plain(*id, *id, "ja")).collect() };
     let row = |id: &str, service: &str| {
         let mut row = AiEndpoint::new(service, "http://127.0.0.1:1", "g");
         row.id = Some(id.to_string());

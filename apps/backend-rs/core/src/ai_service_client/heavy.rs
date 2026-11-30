@@ -316,7 +316,8 @@ impl AiService {
         Ok(voices
             .into_iter()
             .filter(|voice| is_token(&voice.id, 64, &['_', '-', '.']) && is_token(&voice.lang, 16, &['-']))
-            .map(|voice| Voice { name: clip(&voice.name, 64), ..voice })
+            // A character's fields are the wrapper's: what a protocol engine says of them is not taken.
+            .map(|voice| Voice::plain(voice.id, clip(&voice.name, 64), voice.lang))
             .collect())
     }
 
