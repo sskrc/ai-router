@@ -416,6 +416,53 @@ fn check_wav(bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// VOICEVOX's own WAV (`/raw/voicevox/synthesis`, which the wrapper passes on as it is, not through its
+/// `canonical_wav`) in the form [`check_wav`] takes: kept when it is that form; else its `fmt ` and `data`
+/// chunks found wherever they are (an engine may write others first, or a stream's unknown lengths) and
+/// written again behind a plain 44-byte header. Not a 16-bit PCM WAV of one or two channels: an error.
+fn canonical_wav(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    if check_wav(bytes).is_ok() {
+        return Ok(bytes.to_vec());
+    }
+    let not = || "VOICEVOX's sound is not a WAV".to_string();
+    if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Err(not());
+    }
+    let word = |at: usize| u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+    let (mut at, mut fmt, mut data) = (12usize, None, None);
+    while at + 8 <= bytes.len() {
+        let size = word(at + 4) as usize;
+        let start = at + 8;
+        let end = start.saturating_add(size).min(bytes.len());
+        match &bytes[at..at + 4] {
+            b"fmt " => fmt = Some(&bytes[start..end]),
+            b"data" => {
+                data = Some(&bytes[start..end]);
+                break;
+            }
+            _ => {}
+        }
+        at = start.saturating_add(size).saturating_add(size & 1);
+    }
+    let (Some(fmt), Some(data)) = (fmt, data) else {
+        return Err(not());
+    };
+    if fmt.len() < 16 {
+        return Err(not());
+    }
+    let mut out = Vec::with_capacity(44 + data.len());
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&u32::try_from(36 + data.len()).map_err(|_| not())?.to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&fmt[..16]);
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(data);
+    check_wav(&out)?;
+    Ok(out)
+}
+
 /// The wrapper at a row's URL, asked with the row's key (a proxy in front of
 /// it may check one; the wrapper reads none).
 #[derive(Debug, Clone)]
@@ -757,10 +804,13 @@ impl TtsWrapper {
         let speaker = style.to_string();
         let mut phrases = phrases.to_vec();
         if !accent::are_whole(&phrases) {
-            let request = self.server.request(reqwest::Method::POST, VOICEVOX_MORA_DATA).query(&[("speaker", speaker.as_str())]).json(&phrases);
+            let request = self.server.request(reqwest::Method::POST, VOICEVOX_MORA_DATA).query(&[("speaker", speaker.as_str())]).json(&accent::with_placeholders(&phrases));
             let answered = self.json_answer(request, timeout, ACCENT_JSON_MAX_BYTES).await.map_err(|error| format!("VOICEVOX did not say the moras' sound: {error}"))?;
             let filled = accent::phrases_of(&answered).map_err(|error| format!("unexpected reply from the voice wrapper: {error}"))?;
             accent::fill_sound(&mut phrases, &filled)?;
+            if !accent::are_whole(&phrases) {
+                return Err("VOICEVOX did not say every mora's pitch and lengths".to_string());
+            }
         }
         let query = json!({
             "accent_phrases": phrases,
@@ -787,7 +837,14 @@ impl TtsWrapper {
             return Err("the speech is larger than its limit".to_string());
         }
         let content_type = response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).unwrap_or("").to_string();
-        Self::read_wav(response, &content_type).await
+        let sound = crate::http::read_capped(response, SPEECH_MAX_BYTES as usize).await?;
+        if sound.truncated {
+            return Err("the speech is larger than its limit".to_string());
+        }
+        if !super::heavy::OutputShape::Wav.accepts(&content_type, &sound.bytes) {
+            return Err("VOICEVOX's sound is not a WAV".to_string());
+        }
+        canonical_wav(&sound.bytes)
     }
 
     /// Streamed WAV of one piece of text via `POST /tts/stream`. Reads and validates the WAV

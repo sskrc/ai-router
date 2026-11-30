@@ -537,6 +537,14 @@ async fn edited_phrases_are_read_by_voicevox_with_what_they_do_not_say_filled() 
     assert_eq!(query["accent_phrases"][1]["moras"][0]["pitch"], 5.0);
     assert_eq!(query["accent_phrases"][1]["is_interrogative"], true);
 
+    // VOICEVOX's own WAV is made plain when it is not (a chunk before `fmt `, a stream's lengths).
+    mock.set(WrapperBehavior { raw_wav_not_plain: true, ..Default::default() });
+    let sound = wrapper.speech_of_phrases(&edited_phrases(), "voicevox.12", 1.0, &ReadingSettings::default(), QUICK).await.unwrap();
+    check_wav(&sound).unwrap();
+    assert_eq!(&sound[12..16], b"fmt ");
+    assert_eq!(sound.len(), 44 + 2_400 * 2);
+    mock.set(WrapperBehavior::default());
+
     // Whole phrases are not sent to be filled.
     let before = mock.requests("/raw/voicevox/mora_data");
     let mut whole = edited_phrases();
@@ -610,4 +618,19 @@ async fn a_characters_pictures_and_terms_are_asked_once() {
     assert!(wrapper.voice("coeiroink.999", QUICK).await.unwrap().is_none());
     let nobody = Voice::plain("voicevox.12", "x", "ja");
     assert!(wrapper.face(&nobody, false, QUICK).await.is_err(), "no character to ask for");
+}
+
+/// A WAV that is not plain is written again plain, its sound kept; what is not a 16-bit PCM WAV is not taken.
+#[test]
+fn a_wav_is_made_plain_or_refused() {
+    let plain = crate::ai_service_client::mock::wav_bytes(100);
+    assert_eq!(canonical_wav(&plain).unwrap(), plain);
+    let with_list = [&plain[..12], b"LIST", &5u32.to_le_bytes(), b"INFOx", b"\0", &plain[12..]].concat();
+    let made = canonical_wav(&with_list).unwrap();
+    assert_eq!((made.len(), &made[44..]), (plain.len(), &plain[44..]), "the odd chunk is padded and skipped");
+    let mut wide = plain.clone();
+    wide[34] = 24;
+    assert!(canonical_wav(&wide).is_err());
+    assert!(canonical_wav(b"RIFF\0\0\0\0WAVEnothing").is_err());
+    assert!(canonical_wav(b"<html>").is_err());
 }

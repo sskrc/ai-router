@@ -224,6 +224,17 @@ impl Call {
         Ok(Call { token: token.clone(), owner: crate::files::owner_of(token), class, row, row_id, window: None, _permit: permit, waited_ms: NOT_WAITED.into() })
     }
 
+    /// The row a call of the token would go to, with no place taken among the token's calls (no class,
+    /// window or limit): for an answer the router has without asking the row (a voice's picture it
+    /// remembers, sskrc/ai-router#23), which a screen asks many of at once.
+    pub async fn row_for(state: &AppState, token: &TokenRecord, wanted: Wanted<'_>) -> Result<AiEndpoint, ApiError> {
+        if !token.policy.allows_service(wanted.kind) {
+            return Err(ApiError::new(StatusCode::FORBIDDEN, "service_not_allowed"));
+        }
+        let (rows, disabled) = load_rows(state).await?;
+        Ok(pick_row(state, token, &rows, &disabled, &wanted)?.clone())
+    }
+
     /// Admit a call of the token: its policy, class, window, limits and row.
     pub async fn begin(state: &AppState, token: &TokenRecord, headers: &HeaderMap, wanted: Wanted<'_>) -> Result<Call, ApiError> {
         let policy = &token.policy;

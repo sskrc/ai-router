@@ -223,6 +223,21 @@ pub fn create_kana(phrases: &[AccentPhrase]) -> String {
     out
 }
 
+/// `phrases` as VOICEVOX takes them in a request (`POST /mora_data`): its `Mora` must have a `pitch` and a
+/// `vowel_length` (and a consonant's length when it has one), so what is not said is sent as 0 — VOICEVOX
+/// answers all of them anew, and [`fill_sound`] takes from that answer only what the caller did not say.
+pub fn with_placeholders(phrases: &[AccentPhrase]) -> Vec<AccentPhrase> {
+    let mut sent = phrases.to_vec();
+    for mora in sent.iter_mut().flat_map(|phrase| phrase.moras.iter_mut().chain(phrase.pause_mora.iter_mut())) {
+        mora.pitch.get_or_insert(0.0);
+        mora.vowel_length.get_or_insert(0.0);
+        if mora.consonant.is_some() {
+            mora.consonant_length.get_or_insert(0.0);
+        }
+    }
+    sent
+}
+
 /// Fill what `phrases` do not say of their moras' sound (a pitch, a length) from `filled`, the same
 /// phrases as VOICEVOX answers them (`POST /mora_data`). What the caller said is kept. `filled` must
 /// have the same phrases and moras (checked): if it does not, nothing is filled and that is the error.
@@ -356,6 +371,18 @@ mod tests {
         assert_eq!(create_kana(&phrases_of(&tanaka()).unwrap()), "タナカ'、デ'_ス？");
         let three = json!([{"moras": [{"text": "ア", "vowel": "a"}], "accent": 1}, {"moras": [{"text": "イ", "vowel": "i"}, {"text": "ウ", "vowel": "u"}], "accent": 2}, {"moras": [{"text": "エ", "vowel": "e"}], "accent": 1}]);
         assert_eq!(create_kana(&phrases_of(&three).unwrap()), "ア'/イウ'/エ'");
+    }
+
+    /// What VOICEVOX's `Mora` requires is in what is sent to it, the caller's values kept.
+    #[test]
+    fn what_voicevox_requires_is_sent() {
+        let said = phrases_of(&json!([{"moras": [{"text": "タ", "consonant": "t", "vowel": "a", "pitch": 6.0}, {"text": "ー", "vowel": "a"}], "accent": 1, "pause_mora": {"text": "、", "vowel": "pau"}}])).unwrap();
+        let sent = with_placeholders(&said);
+        assert!(are_whole(&sent));
+        let written = serde_json::to_value(&sent).unwrap();
+        assert_eq!(written[0]["moras"][0], json!({"text": "タ", "consonant": "t", "consonant_length": 0.0, "vowel": "a", "vowel_length": 0.0, "pitch": 6.0}));
+        assert_eq!(written[0]["moras"][1], json!({"text": "ー", "vowel": "a", "vowel_length": 0.0, "pitch": 0.0}));
+        assert_eq!(written[0]["pause_mora"], json!({"text": "、", "vowel": "pau", "vowel_length": 0.0, "pitch": 0.0}));
     }
 
     /// What the caller did not say of a mora's sound is taken from VOICEVOX's answer; what it said is kept;

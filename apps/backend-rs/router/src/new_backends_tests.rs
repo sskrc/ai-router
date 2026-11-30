@@ -440,3 +440,23 @@ async fn a_voices_pictures_and_terms_are_given() {
         assert_eq!((answer.status, answer.code().as_str()), (status, code), "{path}");
     }
 }
+
+/// A screen asks for many voices' pictures at once: those the router remembers take no place among the token's
+/// calls, so a token of few calls at a time still gets them all (sskrc/ai-router#23 D).
+#[tokio::test]
+async fn remembered_pictures_take_no_place_among_the_tokens_calls() {
+    let r = rig().await;
+    let token = r.env.token("app", r#"{"models": ["*"], "services": ["tts"], "max_class": "interactive", "concurrency": {"interactive": 1, "user_job": 1, "batch": 0}, "rate_per_minute": 100000}"#);
+    r.env.learn().await;
+    let first = r.env.get(&token, "/v1/audio/voices/coeiroink.140/icon").await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.text());
+    let asks = (0..12).map(|index| {
+        let path = format!("/v1/audio/voices/coeiroink.{}/icon", 140 + index % 2);
+        let (env, token) = (&r.env, token.clone());
+        async move { env.get(&token, &path).await }
+    });
+    let answers = futures::future::join_all(asks).await;
+    assert!(answers.iter().all(|answer| answer.status == StatusCode::OK), "{:?}", answers.iter().map(|answer| answer.status).collect::<Vec<_>>());
+    assert_eq!(answers[0].header("x-ai-row").as_deref(), Some("voices"));
+    assert_eq!(r.tts.coeiroink_lists(), 1);
+}

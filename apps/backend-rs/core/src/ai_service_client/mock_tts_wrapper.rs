@@ -69,6 +69,9 @@ pub struct WrapperBehavior {
     /// The wrapper has none of the routes of a reading's accents (`POST /kana`, `/raw/*`): a wrapper
     /// older than them (`404 Not Found`, FastAPI's).
     pub no_accent_routes: bool,
+    /// `/raw/voicevox/synthesis` answers a WAV with a `LIST` chunk before its `fmt ` and a stream's unknown
+    /// lengths (VOICEVOX's own sound is passed on as it is, not made plain by the wrapper).
+    pub raw_wav_not_plain: bool,
 }
 
 impl Default for WrapperBehavior {
@@ -92,6 +95,7 @@ impl Default for WrapperBehavior {
             voicevox_starting: false,
             error_bodies: false,
             no_accent_routes: false,
+            raw_wav_not_plain: false,
         }
     }
 }
@@ -386,6 +390,15 @@ async fn raw(State(server): State<Arc<Server>>, axum::extract::Path((engine, pat
     server.last_bodies.lock().insert(format!("/raw/{engine}/{path}"), sent.clone());
     let speaker = query.get("speaker").and_then(|id| id.parse::<u32>().ok());
     let refused_style = || (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"detail": "該当するスタイルが見つかりません"}))).into_response();
+    // VOICEVOX's `Mora` (Engine 0.26.1) requires these: a request without them is its 422.
+    let moras_whole = |phrases: &Value| {
+        phrases.as_array().is_some_and(|phrases| {
+            phrases.iter().all(|phrase| {
+                phrase["moras"].as_array().is_some_and(|moras| moras.iter().chain(phrase.get("pause_mora").filter(|pause| !pause.is_null())).all(|mora| ["text", "vowel", "vowel_length", "pitch"].iter().all(|field| mora.get(*field).is_some_and(|value| !value.is_null()))))
+            })
+        })
+    };
+    let incomplete = || (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"detail": [{"msg": "Field required", "loc": ["body", 0, "moras", 0, "pitch"]}]}))).into_response();
     match (engine.as_str(), path.as_str()) {
         ("voicevox", "accent_phrases") => {
             server.start_voicevox();
@@ -402,6 +415,9 @@ async fn raw(State(server): State<Arc<Server>>, axum::extract::Path((engine, pat
             let Some(speaker) = speaker.filter(|speaker| Some(*speaker) != behavior.unknown_style) else {
                 return refused_style();
             };
+            if !moras_whole(&sent) {
+                return incomplete();
+            }
             let pitch = 5.0 + f64::from(speaker) / 100.0;
             let mut phrases = sent;
             for phrase in phrases.as_array_mut().into_iter().flatten() {
@@ -426,10 +442,16 @@ async fn raw(State(server): State<Arc<Server>>, axum::extract::Path((engine, pat
                 return refused_style();
             }
             let required = ["accent_phrases", "speedScale", "pitchScale", "intonationScale", "volumeScale", "prePhonemeLength", "postPhonemeLength", "outputSamplingRate", "outputStereo"];
-            if required.iter().any(|field| sent.get(field).is_none()) {
-                return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"detail": [{"msg": "Field required"}]}))).into_response();
+            if required.iter().any(|field| sent.get(field).is_none()) || !moras_whole(&sent["accent_phrases"]) {
+                return incomplete();
             }
-            ([("content-type", "audio/wav")], wav_bytes(2_400)).into_response()
+            let mut sound = wav_bytes(2_400);
+            if behavior.raw_wav_not_plain {
+                let extra = [b"LIST".as_slice(), &4u32.to_le_bytes(), b"INFO"].concat();
+                sound = [&sound[..12], &extra, &sound[12..]].concat();
+                sound[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+            }
+            ([("content-type", "audio/wav")], sound).into_response()
         }
         ("voicevox", "speaker_info") => {
             server.start_voicevox();

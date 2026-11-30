@@ -642,43 +642,58 @@ async fn voice_face(State(state): State<AppState>, Extension(principal): Extensi
     if id.is_empty() || id.len() > 64 || !id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-')) {
         return Err(invalid("unknown_voice"));
     }
-    let call = Call::begin(&state, &token, &headers, Wanted { need: Some(Need::Voice(&id)), ..Wanted::of(ServiceKind::Tts) }).await?;
+    let terms = wanted == FaceWanted::Policy;
+    let need = || Wanted { need: Some(Need::Voice(&id)), ..Wanted::of(ServiceKind::Tts) };
+    // A character the router remembers is answered with no place among the token's calls: a screen asks for
+    // many pictures at once, and none of these reaches the engine.
+    let row = Call::row_for(&state, &token, need()).await?;
+    let Some(SpeechEngine::Wrapper(wrapper)) = SpeechEngine::for_row(state.serving.http.ai.clone(), &row) else {
+        return Err(not_found());
+    };
+    // The voice with its character: as the last round found it, else as the wrapper lists it now.
+    let known = state.liveness.engines().voice(&row, &id).filter(|voice| voice.speaker_uuid.is_some());
+    if let Some(face) = known.as_ref().and_then(|voice| wrapper.remembered_face(voice, terms)) {
+        let mut response = face_response(&face, wanted, &id)?;
+        if let Ok(value) = HeaderValue::from_str(row.id.as_deref().unwrap_or_default()) {
+            response.headers_mut().insert(ai_router_client::extensions::ROW, value);
+        }
+        return Ok(response);
+    }
+    // Not remembered: asked of the engine, with the row's turn (asking starts it), on the row the call goes to.
+    let call = Call::begin(&state, &token, &headers, need()).await?;
     let Some(SpeechEngine::Wrapper(wrapper)) = SpeechEngine::for_row(state.serving.http.ai.clone(), &call.row) else {
         return Err(not_found());
     };
-    let terms = wanted == FaceWanted::Policy;
-    // The voice with its character: as the last round found it, else as the wrapper lists it now.
-    let known = state.liveness.engines().voice(&call.row, &id).filter(|voice| voice.speaker_uuid.is_some());
-    let face = match known.as_ref().and_then(|voice| wrapper.remembered_face(voice, terms)) {
-        Some(face) => face,
-        None => {
-            let _turn = call.engage(&state, ENGINE_WAIT).await?;
-            let voice = match known.clone() {
-                Some(voice) => voice,
-                None => wrapper.voice(&id, VOICES_TIMEOUT).await.map_err(|error| upstream_failed(&call.row, &error))?.ok_or_else(|| invalid("unknown_voice"))?,
-            };
-            if voice.speaker_uuid.is_none() {
-                return Err(not_found());
-            }
-            wrapper.face(&voice, terms, piece_timeout(true, 0)).await.map_err(|error| upstream_failed(&call.row, &error))?
-        }
+    let _turn = call.engage(&state, ENGINE_WAIT).await?;
+    let voice = match state.liveness.engines().voice(&call.row, &id).filter(|voice| voice.speaker_uuid.is_some()) {
+        Some(voice) => voice,
+        None => wrapper.voice(&id, VOICES_TIMEOUT).await.map_err(|error| upstream_failed(&call.row, &error))?.ok_or_else(|| invalid("unknown_voice"))?,
     };
+    if voice.speaker_uuid.is_none() {
+        return Err(not_found());
+    }
+    let face = wrapper.face(&voice, terms, piece_timeout(true, 0)).await.map_err(|error| upstream_failed(&call.row, &error))?;
+    Ok(call.answer(face_response(&face, wanted, &id)?, &[]))
+}
+
+/// The answer of what was asked of a voice's character: the style's icon or the character's portrait (PNG), or its
+/// terms (JSON). A picture its engine does not have is `404 not_found`.
+fn face_response(face: &tts_wrapper::faces::Face, wanted: FaceWanted, id: &str) -> Result<Response, ApiError> {
     let png = |bytes: Option<&Vec<u8>>| -> Result<Response, ApiError> {
-        let bytes = bytes.ok_or_else(not_found)?.clone();
+        let bytes = bytes.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found"))?.clone();
         Ok(([(header::CONTENT_TYPE, HeaderValue::from_static("image/png"))], bytes).into_response())
     };
-    let response = match wanted {
+    match wanted {
         FaceWanted::Icon => {
             let style = id.split_once('.').and_then(|(_, number)| number.parse::<u32>().ok());
-            png(style.and_then(|style| face.icons.get(&style)))?
+            png(style.and_then(|style| face.icons.get(&style)))
         }
-        FaceWanted::Portrait => png(face.portrait.as_ref())?,
+        FaceWanted::Portrait => png(face.portrait.as_ref()),
         FaceWanted::Policy => {
             let terms = face.terms.clone().unwrap_or_default();
-            Json(json!({"voice": id, "policy": terms.policy, "license": terms.license})).into_response()
+            Ok(Json(json!({"voice": id, "policy": terms.policy, "license": terms.license})).into_response())
         }
-    };
-    Ok(call.answer(response, &[]))
+    }
 }
 
 #[cfg(test)]

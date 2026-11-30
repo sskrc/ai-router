@@ -338,7 +338,7 @@ VOICEVOX エディタのように、アクセント句を直して読み上げ�
 
 - `icon`: 声 (スタイル) のアイコン。`portrait`: 話者の立ち絵。どちらも `image/png`。`policy`: `{"voice", "policy", "license"}` (`policy` は VOICEVOX は Markdown、COEIROINK は文。`license` は COEIROINK だけ。言わないものは `null`)。
 - `{id}` は `tts.voices[].id`。ラッパーに無い声は `400 unknown_voice`、ほかのエンジンの声・エンジンが持たない画像は `404 not_found`。
-- 初めて聞く話者は、ラッパーのエンジンに聞きます (エンジンが起動し、読み上げと同じく行の順番を待つ。COEIROINK は全員分を 1 度に)。読んだものは AI-Router が覚え (64 MiB まで)、次からはエンジンに聞かずに答えます。応答は、ほかの応答と同じく `Cache-Control: no-store` なので、画面が自分で持ちます。
+- 初めて聞く話者は、ラッパーのエンジンに聞きます (エンジンが起動し、読み上げと同じく行の順番を待つ。COEIROINK は全員分を 1 度に)。読んだものは AI-Router が覚え (64 MiB まで)、次からはエンジンに聞かずに答えます。覚えている話者の画像と規約は、トークンの同時実行の数 (`concurrency`) に数えないので、声の一覧の画面が一度にたくさん頼んでも `429` になりません (まだ覚えていない話者の要求は、ほかの要求と同じく数える)。応答は、ほかの応答と同じく `Cache-Control: no-store` なので、画面が自分で持ちます。
 - 利用規約の判断は呼び手がします (AI-Router は判断しません)。
 
 ### 3.10 画像の生成 POST /v1/images/generations
