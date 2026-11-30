@@ -466,5 +466,8 @@ async fn another_engine_has_no_accent_phrases() {
     let token = r.env.token("app", WIDE_FILES);
     let answer = r.env.post_json(&token, "/v1/audio/accent-phrases", &[], json!({"model": "voice", "input": "こんにちは"})).await;
     assert_eq!((answer.status, answer.code().as_str()), (StatusCode::BAD_REQUEST, "accent_not_supported"));
+    let phrases = json!([{"moras": [{"text": "ア", "vowel": "a"}], "accent": 1}]);
+    let answer = r.env.post_json(&token, "/v1/audio/speech", &[], json!({"model": "voice", "accent_phrases": phrases})).await;
+    assert_eq!((answer.status, answer.code().as_str()), (StatusCode::BAD_REQUEST, "accent_not_supported"));
     assert!(r.engine.last_body("speech").is_none());
 }

@@ -38,6 +38,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use ai_router_core::ai_service_client::heavy::SPEECH_TEXT_MAX_CHARS;
 use ai_router_core::ai_service_client::speech::{ReadingSettings, SpeechEngine, INTONATION, PHONEME_LENGTH, PITCH, SPEED, VOLUME};
+use ai_router_core::ai_service_client::tts_wrapper::accent::{self, AccentPhrase};
 use ai_router_core::ai_service_client::{
     tts_wrapper, AiService, SpeechRequest, TranscribeOptions, TranscribeStreamEvent, Voice,
 };
@@ -301,7 +302,10 @@ fn transcript_response(format: &str, transcript: &TranscriptionResult) -> Respon
 struct Reading {
     model: Option<String>,
     priority: Option<String>,
+    /// The text, or none when the reading is of `phrases`.
     input: String,
+    /// Accent phrases a caller edited (`accent_phrases`, sskrc/ai-router#23 B), read instead of `input`.
+    phrases: Option<Vec<AccentPhrase>>,
     voice: Option<String>,
     speed: f32,
     stream: bool,
@@ -312,7 +316,16 @@ struct Reading {
 fn parse_reading(body: &Bytes) -> Result<Reading, ApiError> {
     let value: Value = serde_json::from_slice(body).map_err(|_| invalid("invalid_json"))?;
     let text = |field: &str| value.get(field).filter(|value| !value.is_null()).map(|value| value.as_str().map(|text| text.trim().to_string()).ok_or_else(|| invalid("invalid_request"))).transpose();
-    let input = value.get("input").and_then(Value::as_str).map(str::trim).filter(|input| !input.is_empty()).ok_or_else(|| invalid("invalid_input"))?.to_string();
+    // `input` or `accent_phrases`, one of them.
+    let phrases = match value.get("accent_phrases").filter(|phrases| !phrases.is_null()) {
+        None => None,
+        Some(phrases) => Some(accent::phrases_of(phrases).map_err(|why| invalid("invalid_accent_phrases").detail(why))?),
+    };
+    let input = match (value.get("input").filter(|input| !input.is_null()), &phrases) {
+        (Some(_), Some(_)) => return Err(invalid("invalid_input").detail("input or accent_phrases, not both".to_string())),
+        (None, Some(_)) => String::new(),
+        (input, None) => input.and_then(Value::as_str).map(str::trim).filter(|input| !input.is_empty()).ok_or_else(|| invalid("invalid_input"))?.to_string(),
+    };
     if input.chars().count() > SPEECH_INPUT_MAX_CHARS {
         return Err(invalid("input_too_long"));
     }
@@ -329,6 +342,9 @@ fn parse_reading(body: &Bytes) -> Result<Reading, ApiError> {
         None => false,
         Some(kana) => kana.as_bool().ok_or_else(|| invalid("invalid_request"))?,
     };
+    if kana && phrases.is_some() {
+        return Err(invalid("invalid_request").detail("kana is of an input, not of accent_phrases".to_string()));
+    }
     let stream = match value.get("stream").filter(|stream| !stream.is_null()) {
         None => false,
         Some(stream) => stream.as_bool().ok_or_else(|| invalid("invalid_stream"))?,
@@ -347,7 +363,7 @@ fn parse_reading(body: &Bytes) -> Result<Reading, ApiError> {
             return Err(invalid("unsupported_response_format"));
         }
     }
-    Ok(Reading { model: text("model")?, priority: text("priority")?, input, voice: text("voice")?.filter(|voice| !voice.is_empty()), speed, stream, settings })
+    Ok(Reading { model: text("model")?, priority: text("priority")?, input, phrases, voice: text("voice")?.filter(|voice| !voice.is_empty()), speed, stream, settings })
 }
 
 fn map_speech_error(row: &ai_router_core::config::AiEndpoint, error: &str) -> ApiError {
@@ -436,9 +452,12 @@ pub async fn speech(State(state): State<AppState>, Extension(principal): Extensi
     let reading = parse_reading(&body)?;
     drop(body);
     let call = Call::begin(&state, &token, &headers, Wanted { model: reading.model.as_deref(), priority: reading.priority.as_deref(), need: reading.voice.as_deref().map(Need::Voice), ..Wanted::of(ServiceKind::Tts) }).await?;
-    let turn = call.engage(&state, ENGINE_WAIT).await?;
     // By the row's family: the protocols' engine or the VOICEVOX/COEIROINK wrapper.
     let service = SpeechEngine::for_row(state.serving.http.ai.clone(), &call.row).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?;
+    if let Some(phrases) = &reading.phrases {
+        return speech_of_phrases(&state, call, &service, &reading, phrases).await;
+    }
+    let turn = call.engage(&state, ENGINE_WAIT).await?;
     // The reading's settings are the wrapper's: another engine has no pitch, intonation or
     // volume to set and reads no kana notation, so they are left out of the reading (a text
     // in kana notation is read as plain text) and the caller is told which (`X-AI-Ignored`),
@@ -524,6 +543,38 @@ pub async fn speech(State(state): State<AppState>, Extension(principal): Extensi
 }
 
 // ---------------------------------------------------------------- accents (sskrc/ai-router#23)
+
+/// A reading of accent phrases a caller edited (`accent_phrases` instead of `input`): only the wrapper
+/// reads them (another engine's row is `400 accent_not_supported`, before it is waited for). A VOICEVOX
+/// voice takes every mora's pitch and lengths; a COEIROINK voice takes the accents only, and the pitch and
+/// lengths that were sent are said in `X-AI-Ignored`. The sound is made whole: with `stream: true` it is
+/// answered at once when made, as a protocol engine's is.
+async fn speech_of_phrases(state: &AppState, call: Call, service: &SpeechEngine, reading: &Reading, phrases: &[AccentPhrase]) -> Result<Response, ApiError> {
+    let SpeechEngine::Wrapper(wrapper) = service else {
+        return Err(invalid("accent_not_supported"));
+    };
+    let _turn = call.engage(state, ENGINE_WAIT).await?;
+    let voice = voice_of(service, reading.voice.as_deref(), &call.row).await?;
+    let coeiroink = voice.id.starts_with("coeiroink.");
+    // COEIROINK's reading is the phrases' notation, one piece of the wrapper's.
+    if coeiroink && accent::create_kana(phrases).chars().count() > SPEECH_TEXT_MAX_CHARS {
+        return Err(invalid("input_too_long"));
+    }
+    let ignored: Vec<&str> = match coeiroink {
+        true => [
+            ("accent_phrases.moras.pitch", phrases.iter().flat_map(|phrase| &phrase.moras).any(|mora| mora.pitch.is_some())),
+            ("accent_phrases.moras.vowel_length", phrases.iter().flat_map(|phrase| phrase.moras.iter().chain(phrase.pause_mora.iter())).any(|mora| mora.vowel_length.is_some())),
+            ("accent_phrases.moras.consonant_length", phrases.iter().flat_map(|phrase| &phrase.moras).any(|mora| mora.consonant_length.is_some())),
+        ]
+        .into_iter()
+        .filter_map(|(field, said)| said.then_some(field))
+        .collect(),
+        false => Vec::new(),
+    };
+    let sound = wrapper.speech_of_phrases(phrases, &voice.id, reading.speed, &reading.settings, piece_timeout(true, 0)).await.map_err(|error| map_speech_error(&call.row, &error))?;
+    let response = ([(header::CONTENT_TYPE, HeaderValue::from_static("audio/wav"))], sound).into_response();
+    Ok(call.answer(response, &ignored))
+}
 
 /// `POST /v1/audio/accent-phrases`: what a text reads as in a voice — its accent phrases (VOICEVOX's
 /// shape), its AquesTalk-style notation, and what of it no engine reads — for an editor of a reading's

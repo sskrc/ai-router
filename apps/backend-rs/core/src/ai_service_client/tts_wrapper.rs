@@ -69,6 +69,10 @@ const ACCENT_JSON_MAX_BYTES: usize = 4 * 1024 * 1024;
 /// accents (sskrc/ai-router#23). Constants: what a caller says goes in the query or the body, never in a path.
 const KANA_ROUTE: &str = "kana";
 const VOICEVOX_ACCENT_PHRASES: &str = "raw/voicevox/accent_phrases";
+const VOICEVOX_MORA_DATA: &str = "raw/voicevox/mora_data";
+const VOICEVOX_SYNTHESIS: &str = "raw/voicevox/synthesis";
+/// What VOICEVOX makes a reading of accent phrases at (the wrapper's `/tts` default).
+const SAMPLING_RATE: u32 = 24_000;
 /// How many times, and after how long, a busy wrapper's `POST /unload` is asked again.
 const UNLOAD_RETRIES: u32 = 3;
 const UNLOAD_WAIT: Duration = Duration::from_secs(5);
@@ -540,12 +544,9 @@ impl TtsWrapper {
         }
     }
 
-    fn build_speech_body(request: &SpeechRequest<'_>, settings: &ReadingSettings) -> Result<Value, String> {
-        let chars = request.text.chars().count();
-        if chars == 0 || chars > SPEECH_TEXT_MAX_CHARS {
-            return Err(format!("a speech request takes 1 to {SPEECH_TEXT_MAX_CHARS} characters, not {chars}"));
-        }
-        if !SPEED.contains(f64::from(request.speed)) {
+    /// The speed's and the settings' ranges.
+    fn check_settings(speed: f32, settings: &ReadingSettings) -> Result<(), String> {
+        if !SPEED.contains(f64::from(speed)) {
             return Err("the speech speed is 0.5 to 2.0".to_string());
         }
         if settings.pitch.is_some_and(|pitch| !PITCH.contains(pitch)) {
@@ -560,6 +561,15 @@ impl TtsWrapper {
         if [settings.pre_phoneme_length, settings.post_phoneme_length].into_iter().flatten().any(|length| !PHONEME_LENGTH.contains(length)) {
             return Err("the silence before and after the voice is 0 to 5 seconds".to_string());
         }
+        Ok(())
+    }
+
+    fn build_speech_body(request: &SpeechRequest<'_>, settings: &ReadingSettings) -> Result<Value, String> {
+        let chars = request.text.chars().count();
+        if chars == 0 || chars > SPEECH_TEXT_MAX_CHARS {
+            return Err(format!("a speech request takes 1 to {SPEECH_TEXT_MAX_CHARS} characters, not {chars}"));
+        }
+        Self::check_settings(request.speed, settings)?;
         let Some(voice) = wrapper_voice(request.voice) else {
             return Err(format!("{VOICE_REFUSED} (it is not a voicevox.<number> or coeiroink.<number>)"));
         };
@@ -608,15 +618,97 @@ impl TtsWrapper {
     pub async fn speech(&self, request: &SpeechRequest<'_>, settings: &ReadingSettings, timeout: Duration) -> Result<Vec<u8>, String> {
         let body = Self::build_speech_body(request, settings)?;
         let (response, content_type) = self.send_speech("tts", &body, timeout).await?;
+        Self::read_wav(response, &content_type).await
+    }
+
+    /// A reply's WAV, read up to [`SPEECH_MAX_BYTES`] and checked ([`check_wav`]).
+    async fn read_wav(response: reqwest::Response, content_type: &str) -> Result<Vec<u8>, String> {
         let sound = crate::http::read_capped(response, SPEECH_MAX_BYTES as usize).await?;
         if sound.truncated {
             return Err("the speech is larger than its limit".to_string());
         }
-        if !super::heavy::OutputShape::Wav.accepts(&content_type, &sound.bytes) {
+        if !super::heavy::OutputShape::Wav.accepts(content_type, &sound.bytes) {
             return Err("the voice wrapper's speech is not a WAV".to_string());
         }
         check_wav(&sound.bytes)?;
         Ok(sound.bytes)
+    }
+
+    /// Whether VOICEVOX has the talk style `style` (`GET /speakers?engine=voicevox`, which starts it: asked
+    /// only when VOICEVOX is about to be used; the list is remembered as the voices' round would).
+    async fn voicevox_has(&self, style: u32, timeout: Duration) -> Result<bool, String> {
+        let listed = self.speakers("voicevox", timeout).await?;
+        let id = format!("voicevox.{style}");
+        let has = listed.iter().any(|voice| voice.id == id);
+        let key = self.base_url().to_string();
+        let mut remembered = REMEMBERED.lock();
+        if remembered.len() >= REMEMBERED_URLS_MAX && !remembered.contains_key(&key) {
+            if let Some(old) = remembered.keys().next().cloned() {
+                remembered.remove(&old);
+            }
+        }
+        remembered.insert(key, listed);
+        Ok(has)
+    }
+
+    /// The WAV of `phrases` (accent phrases a caller edited) in `voice` (sskrc/ai-router#23 B).
+    ///
+    /// - A VOICEVOX voice: the voice is checked first (a style VOICEVOX does not have, or a sung one, is
+    ///   [`is_voice_refusal`]); the pitch and the lengths a mora does not say are VOICEVOX's for the voice
+    ///   (`/raw/voicevox/mora_data`; what the caller said is kept); VOICEVOX makes the sound of the whole
+    ///   query (`/raw/voicevox/synthesis`, its `AudioQuery` with the speed and the settings).
+    /// - A COEIROINK voice: COEIROINK takes no pitch and no length, only the accents. The phrases are
+    ///   written as the wrapper's notation ([`accent::create_kana`]) and read as a `kana: true` reading
+    ///   (`POST /tts`), which is what the wrapper does of any text for COEIROINK.
+    ///
+    /// `settings.kana` is not one of them (the phrases are the reading).
+    pub async fn speech_of_phrases(&self, phrases: &[AccentPhrase], voice: &str, speed: f32, settings: &ReadingSettings, timeout: Duration) -> Result<Vec<u8>, String> {
+        Self::check_settings(speed, settings)?;
+        let Some((engine, style)) = voice_parts(voice) else {
+            return Err(format!("{VOICE_REFUSED} (it is not a voicevox.<number> or coeiroink.<number>)"));
+        };
+        if engine == "coeiroink" {
+            let kana = accent::create_kana(phrases);
+            let request = SpeechRequest { text: &kana, voice, speed, lang: "ja" };
+            return self.speech(&request, &ReadingSettings { kana: true, ..*settings }, timeout).await;
+        }
+        if !self.voicevox_has(style, timeout).await? {
+            return Err(format!("{VOICE_REFUSED}: VOICEVOX has no talk style {style}"));
+        }
+        let speaker = style.to_string();
+        let mut phrases = phrases.to_vec();
+        if !accent::are_whole(&phrases) {
+            let request = self.server.request(reqwest::Method::POST, VOICEVOX_MORA_DATA).query(&[("speaker", speaker.as_str())]).json(&phrases);
+            let answered = self.json_answer(request, timeout).await.map_err(|error| format!("VOICEVOX did not say the moras' sound: {error}"))?;
+            let filled = accent::phrases_of(&answered).map_err(|error| format!("unexpected reply from the voice wrapper: {error}"))?;
+            accent::fill_sound(&mut phrases, &filled)?;
+        }
+        let query = json!({
+            "accent_phrases": phrases,
+            "speedScale": speed,
+            "pitchScale": settings.pitch.unwrap_or(PITCH.default),
+            "intonationScale": settings.intonation.unwrap_or(INTONATION.default),
+            "volumeScale": settings.volume.unwrap_or(VOLUME.default),
+            "prePhonemeLength": settings.pre_phoneme_length.unwrap_or(PHONEME_LENGTH.default),
+            "postPhonemeLength": settings.post_phoneme_length.unwrap_or(PHONEME_LENGTH.default),
+            "pauseLength": null,
+            "pauseLengthScale": 1.0,
+            "outputSamplingRate": SAMPLING_RATE,
+            "outputStereo": false,
+        });
+        let response = self.server.request(reqwest::Method::POST, VOICEVOX_SYNTHESIS).query(&[("speaker", speaker.as_str())]).json(&query).timeout(timeout).send().await.map_err(send_error)?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(match refused_key(status) {
+                Some(refused) => refused,
+                None => format!("VOICEVOX did not make the sound: {}", failure(response).await),
+            });
+        }
+        if response.content_length().is_some_and(|length| length > SPEECH_MAX_BYTES) {
+            return Err("the speech is larger than its limit".to_string());
+        }
+        let content_type = response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).unwrap_or("").to_string();
+        Self::read_wav(response, &content_type).await
     }
 
     /// Streamed WAV of one piece of text via `POST /tts/stream`. Reads and validates the WAV

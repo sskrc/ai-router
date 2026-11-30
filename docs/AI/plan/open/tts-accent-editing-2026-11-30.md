@@ -20,6 +20,6 @@
 | 2 | 前後の無音: `pre_phoneme_length`・`post_phoneme_length` (0〜5 秒) を読み上げの設定に足し、ラッパーに送り、`tts.params` に出す | ✅ |
 | 3 | D (声の欄): `GET /v1/engines` の `tts.voices[]` に `speaker`・`style`・`speaker_uuid` を足す (ラッパーの行だけ。protocol のエンジンの言うものは消す)。`Voice` は TypeScript に書き出していないので、型の作り直しは要らなかった | ✅ |
 | 4 | A: `POST /v1/audio/accent-phrases`。ラッパーの `POST /kana` で読みと声の検査をし、VOICEVOX の声は `/raw/voicevox/accent_phrases` (`is_kana`) でその声の高さと長さを足す | ✅ |
-| 5 | B: `POST /v1/audio/speech` の `accent_phrases`。VOICEVOX は高さ・長さの欠けを `/raw/voicevox/mora_data` で補い、`/raw/voicevox/synthesis` で作る。COEIROINK は記法に書き直して `POST /tts` | |
+| 5 | B: `POST /v1/audio/speech` の `accent_phrases`。VOICEVOX は高さ・長さの欠けを `/raw/voicevox/mora_data` で補い、`/raw/voicevox/synthesis` で作る。COEIROINK は記法に書き直して `POST /tts` | ✅ |
 | 6 | D (画像と規約): `GET /v1/audio/voices/{id}/icon`・`/portrait` (PNG)・`/policy`。VOICEVOX は `/raw/voicevox/speaker_info`、COEIROINK は `/raw/coeiroink/v1/speakers`・`/v1/speaker_policy`。行と話者ごとに覚える | |
 | 7 | 文書: `docs/backends/tts-wrapper.md` (ルーターが呼ぶ道を足す)・`docs/api/reference.md`・`docs/ai-router.md`・`docs/ai-service-protocols.md` | |

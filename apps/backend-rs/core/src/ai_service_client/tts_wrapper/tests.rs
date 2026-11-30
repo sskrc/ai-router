@@ -505,3 +505,72 @@ async fn a_reading_of_accents_says_what_it_cannot_read_and_whose_mistake_it_is()
     let error = wrapper.accent_phrases("田中太郎", "voicevox.1", QUICK).await.unwrap_err();
     assert!(!is_voice_refusal(&error) && !is_kana_refusal(&error), "{error}");
 }
+
+fn edited_phrases() -> Vec<accent::AccentPhrase> {
+    accent::phrases_of(&serde_json::json!([
+        {"moras": [{"text": "タ", "consonant": "t", "consonant_length": 0.05, "vowel": "a", "vowel_length": 0.1, "pitch": 6.4},
+                   {"text": "ナ", "consonant": "n", "vowel": "a"}], "accent": 1, "pause_mora": {"text": "、", "vowel": "pau"}},
+        {"moras": [{"text": "カ", "consonant": "k", "vowel": "a", "pitch": 5.0}], "accent": 1, "is_interrogative": true},
+    ]))
+    .unwrap()
+}
+
+/// Accent phrases in a VOICEVOX voice (sskrc/ai-router#23 B): the voice is checked, what a mora does not say
+/// of its sound is VOICEVOX's (what the caller said is kept), and VOICEVOX makes the sound of the whole query
+/// with the speed and the settings.
+#[tokio::test]
+async fn edited_phrases_are_read_by_voicevox_with_what_they_do_not_say_filled() {
+    let mock = MockTtsWrapper::start().await;
+    let wrapper = wrapper(&mock, None);
+    let settings = ReadingSettings { pitch: Some(0.1), pre_phoneme_length: Some(0.0), ..ReadingSettings::default() };
+    let sound = wrapper.speech_of_phrases(&edited_phrases(), "voicevox.12", 1.2, &settings, QUICK).await.unwrap();
+    check_wav(&sound).unwrap();
+    let query = mock.last_body("/raw/voicevox/synthesis").unwrap();
+    let synthesis = mock.seen().into_iter().rev().find(|seen| seen.path == "/raw/voicevox/synthesis").unwrap();
+    assert_eq!(synthesis.query.as_deref(), Some("speaker=12"));
+    assert_eq!((query["speedScale"].as_f64(), query["pitchScale"].as_f64(), query["intonationScale"].as_f64(), query["prePhonemeLength"].as_f64(), query["postPhonemeLength"].as_f64()), (Some(1.2000000476837158), Some(0.1), Some(1.0), Some(0.0), Some(0.1)));
+    assert_eq!((query["outputSamplingRate"].as_u64(), query["outputStereo"].as_bool()), (Some(24_000), Some(false)));
+    let moras = &query["accent_phrases"][0]["moras"];
+    assert_eq!(moras[0], serde_json::json!({"text": "タ", "consonant": "t", "consonant_length": 0.05, "vowel": "a", "vowel_length": 0.1, "pitch": 6.4}), "what the caller said is kept");
+    assert_eq!(moras[1], serde_json::json!({"text": "ナ", "consonant": "n", "consonant_length": 0.06, "vowel": "a", "vowel_length": 0.12, "pitch": 5.12}), "the rest is VOICEVOX's for voice 12");
+    assert_eq!(query["accent_phrases"][0]["pause_mora"]["vowel_length"], 0.3);
+    assert_eq!(query["accent_phrases"][1]["moras"][0]["pitch"], 5.0);
+    assert_eq!(query["accent_phrases"][1]["is_interrogative"], true);
+
+    // Whole phrases are not sent to be filled.
+    let before = mock.requests("/raw/voicevox/mora_data");
+    let mut whole = edited_phrases();
+    accent::fill_sound(&mut whole, &accent::phrases_of(&mock.last_body("/raw/voicevox/synthesis").unwrap()["accent_phrases"]).unwrap()).unwrap();
+    wrapper.speech_of_phrases(&whole, "voicevox.12", 1.0, &ReadingSettings::default(), QUICK).await.unwrap();
+    assert_eq!(mock.requests("/raw/voicevox/mora_data"), before);
+}
+
+/// A VOICEVOX style it does not have (or a sung one) is the voice's refusal, before anything is made; the
+/// settings' ranges are checked first; an older wrapper (no `/raw`) is the wrapper's failure.
+#[tokio::test]
+async fn edited_phrases_in_a_voice_voicevox_does_not_have_are_refused() {
+    let mock = MockTtsWrapper::start().await;
+    let wrapper = wrapper(&mock, None);
+    for voice in ["voicevox.3000", "voicevox.99"] {
+        let error = wrapper.speech_of_phrases(&edited_phrases(), voice, 1.0, &ReadingSettings::default(), QUICK).await.unwrap_err();
+        assert!(is_voice_refusal(&error), "{voice}: {error}");
+    }
+    assert_eq!(mock.requests("/raw/voicevox/synthesis"), 0);
+    assert!(wrapper.speech_of_phrases(&edited_phrases(), "voicevox.1", 3.0, &ReadingSettings::default(), QUICK).await.is_err());
+    assert_eq!(mock.requests("/speakers"), 2, "a speed out of range asks nothing");
+    mock.set(WrapperBehavior { no_accent_routes: true, ..Default::default() });
+    let error = wrapper.speech_of_phrases(&edited_phrases(), "voicevox.1", 1.0, &ReadingSettings::default(), QUICK).await.unwrap_err();
+    assert!(!is_voice_refusal(&error), "{error}");
+}
+
+/// Accent phrases in a COEIROINK voice are its notation, read by the wrapper as `kana: true` (COEIROINK takes
+/// the accents only): no route of VOICEVOX's is asked.
+#[tokio::test]
+async fn edited_phrases_in_a_coeiroink_voice_are_read_as_their_notation() {
+    let mock = MockTtsWrapper::start().await;
+    let wrapper = wrapper(&mock, None);
+    let settings = ReadingSettings { volume: Some(1.5), ..ReadingSettings::default() };
+    wrapper.speech_of_phrases(&edited_phrases(), "coeiroink.140", 1.0, &settings, QUICK).await.unwrap();
+    assert_eq!(mock.last_tts().unwrap(), serde_json::json!({"text": "タ'ナ、カ'？", "voice": "coeiroink:140", "speed": 1.0, "volume": 1.5, "kana": true}));
+    assert_eq!(mock.requests("/raw/voicevox/synthesis") + mock.requests("/raw/voicevox/mora_data"), 0);
+}

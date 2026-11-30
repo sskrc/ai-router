@@ -365,3 +365,41 @@ async fn the_accent_phrases_of_a_text_are_read_in_a_voice() {
     let old = ask(json!({"input": "田中太郎", "voice": "voicevox.1"})).await;
     assert_eq!((old.status, old.code().as_str()), (StatusCode::BAD_GATEWAY, "upstream_error"));
 }
+
+/// `POST /v1/audio/speech` with `accent_phrases` (sskrc/ai-router#23 B): a VOICEVOX voice makes the sound of
+/// the edited phrases with the settings; a COEIROINK voice reads their notation and says the pitch and lengths
+/// it did not use; what is not phrases, or both an input and phrases, is refused before anything is asked.
+#[tokio::test]
+async fn edited_accent_phrases_are_read() {
+    let r = rig().await;
+    let token = r.env.token("app", &wide());
+    let say = |body: Value| r.env.post_json(&token, "/v1/audio/speech", &[], body);
+    let phrases = json!([{"moras": [{"text": "タ", "consonant": "t", "vowel": "a", "pitch": 6.0}, {"text": "ナ", "consonant": "n", "vowel": "a"}], "accent": 2}]);
+    let answer = say(json!({"accent_phrases": phrases, "voice": "voicevox.11", "speed": 1.5, "post_phoneme_length": 0.4, "stream": true})).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
+    assert_eq!((answer.header("content-type").as_deref(), answer.header("x-ai-ignored")), (Some("audio/wav"), None));
+    let query = r.tts.last_body("/raw/voicevox/synthesis").unwrap();
+    assert_eq!((query["speedScale"].as_f64(), query["postPhonemeLength"].as_f64(), query["accent_phrases"][0]["moras"][0]["pitch"].as_f64()), (Some(1.5), Some(0.4), Some(6.0)));
+    assert_eq!(query["accent_phrases"][0]["moras"][1]["pitch"].as_f64(), Some(5.11), "filled by VOICEVOX for voice 11");
+
+    let answer = say(json!({"accent_phrases": phrases, "voice": "coeiroink.140"})).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
+    assert_eq!(answer.header("x-ai-ignored").as_deref(), Some("accent_phrases.moras.pitch"), "COEIROINK takes the accents only");
+    assert_eq!((r.tts.last_tts().unwrap()["text"].as_str(), r.tts.last_tts().unwrap()["kana"].as_bool()), (Some("タナ'"), Some(true)));
+
+    let unknown = say(json!({"accent_phrases": phrases, "voice": "voicevox.99"})).await;
+    assert_eq!((unknown.status, unknown.code().as_str()), (StatusCode::BAD_REQUEST, "unknown_voice"));
+    let before = r.tts.requests("/raw/voicevox/synthesis") + r.tts.requests("/tts");
+    for (body, code) in [
+        (json!({"accent_phrases": phrases, "input": "田中", "voice": "voicevox.1"}), "invalid_input"),
+        (json!({"accent_phrases": [], "voice": "voicevox.1"}), "invalid_accent_phrases"),
+        (json!({"accent_phrases": [{"moras": [{"text": "a", "vowel": "a"}], "accent": 1}], "voice": "voicevox.1"}), "invalid_accent_phrases"),
+        (json!({"accent_phrases": phrases, "kana": true, "voice": "voicevox.1"}), "invalid_request"),
+        (json!({"accent_phrases": phrases, "voice": "voicevox.1", "pitch": 3.0}), "invalid_pitch"),
+    ] {
+        assert_eq!(say(body.clone()).await.code(), code, "{body}");
+    }
+    let refused = say(json!({"accent_phrases": [{"moras": [{"text": "タ", "vowel": "a"}], "accent": 2}], "voice": "voicevox.1"})).await;
+    assert!(refused.json()["error"]["detail"].as_str().unwrap().contains("accent"), "{}", refused.text());
+    assert_eq!(r.tts.requests("/raw/voicevox/synthesis") + r.tts.requests("/tts"), before, "none was read");
+}
