@@ -1,6 +1,6 @@
 """scripts/setup/lxd_gpu_devices.py: whether a container already has the GPU
 devices the setup would give it, so a setup run leaves a running container
-alone when they are the same (sskrc/ai-router#16).
+alone when they are the same (lxd-keep-running-2026-11-30.md).
 
     python3 -m unittest discover -s scripts/tests
 """

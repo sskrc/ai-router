@@ -346,7 +346,7 @@ mod tests {
         };
         let site = site_of("");
         // Only on the loopback, where the host's proxy device connects: not at the container's IP
-        // from a neighbour on lxdbr0 (sskrc/ai-router#19).
+        // from a neighbour on lxdbr0 (caddy-bind-loopback-2026-11-30.md).
         assert!(site.contains("{\n    bind 127.0.0.1\n"), "{site}");
         assert!(site.contains("reverse_proxy 127.0.0.1:8700 {\n        flush_interval -1\n"), "{site}");
         assert!(!site.contains("Authorization") && !site.contains("@unauthorized"), "no key in Caddy: {site}");

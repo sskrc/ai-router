@@ -204,7 +204,7 @@ ai_unit_sandbox_lines() {  # <home> <BindPaths= value, or ""> <more ReadWritePat
   # cgroup tree read-only, and what they write their own (0077: the router,
   # which reads their records, is root with CAP_DAC_OVERRIDE; the converter
   # gets its files as descriptors). Tried on an NVIDIA host with each of these
-  # units on the GPU (sskrc/ai-router#17); ROCm was not tried, and these only
+  # units on the GPU (ai-units-sandbox-more-2026-11-30.md); ROCm was not tried, and these only
   # take writes away, which the runtimes do not make. Not PrivateDevices,
   # ProtectClock or MemoryDenyWriteExecute: those cut the GPU's devices or a JIT.
   printf '%s\n' ProtectKernelTunables=yes ProtectKernelModules=yes ProtectControlGroups=yes UMask=0077

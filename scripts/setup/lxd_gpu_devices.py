@@ -9,7 +9,7 @@ Exits 0 when the container's own devices named `gpu`, `gpu1` … `gpu127`
 ids, in order (the ids `gpu_attach_plan.py` prints): `gpu` for the first, `gpuN`
 for the next, each a physical GPU with that id and mode 0666. Exits 1 when
 anything differs, so the setup stops the container and writes them again only
-then (sskrc/ai-router#16). With no id, it is the same when there is no such
+then (lxd-keep-running-2026-11-30.md). With no id, it is the same when there is no such
 device.
 """
 import json

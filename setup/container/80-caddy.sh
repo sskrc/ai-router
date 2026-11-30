@@ -21,7 +21,7 @@
 # - `bind 127.0.0.1`: the way in is the host's LXD proxy device
 #   (configure_lxd_proxies), which connects to 127.0.0.1. On every address of
 #   the container, a neighbour on lxdbr0 reached Caddy at the container's IP and
-#   went round the host's PUBLIC_BIND_ADDRESS (sskrc/ai-router#19).
+#   went round the host's PUBLIC_BIND_ADDRESS (caddy-bind-loopback-2026-11-30.md).
 ai_router_caddy_block() {
   local hsts="" admin=""
   if [[ "$(url_scheme "$AI_ROUTER_PUBLIC_URL")" == "https" ]]; then

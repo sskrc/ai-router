@@ -69,20 +69,27 @@ lxd_gpu_devices_same() {
     python3 -I "$SCRIPT_DIR/scripts/setup/lxd_gpu_devices.py" same "$@"
 }
 
+lxd_container_status() {
+  lxc query "/1.0/instances/$LXD_CONTAINER_NAME/state" 2>/dev/null |
+    python3 -Ic 'import json, sys; print(json.load(sys.stdin).get("status", ""))' 2>/dev/null || true
+}
+
 # Stop the container as a shutdown does, giving its services time to end (no
 # unit sets TimeoutStopSec, so systemd's 90 s is the longest one waits); only
-# one that has not stopped by then is stopped by force (sskrc/ai-router#16).
+# one that has not stopped by then is stopped by force. Fails when it is still
+# not stopped: LXD refuses a GPU device on a running container
+# (lxd-keep-running-2026-11-30.md).
 LXD_STOP_TIMEOUT_SECONDS=120
 stop_lxd_container_gently() {
-  local status
-  status="$(lxc info "$LXD_CONTAINER_NAME" 2>/dev/null | awk -F': ' '/^Status:/ {print $2; exit}')" || true
-  [[ "$status" == "RUNNING" ]] || return 0
+  [[ "$(lxd_container_status)" == "Stopped" ]] && return 0
   log "Stopping LXD container to change its devices or settings: $LXD_CONTAINER_NAME"
-  if lxc stop --timeout "$LXD_STOP_TIMEOUT_SECONDS" "$LXD_CONTAINER_NAME" >/dev/null 2>&1; then
-    return 0
+  if ! lxc stop --timeout "$LXD_STOP_TIMEOUT_SECONDS" "$LXD_CONTAINER_NAME" >/dev/null 2>&1; then
+    log "The container did not stop within ${LXD_STOP_TIMEOUT_SECONDS}s; stopping it by force"
+    lxc stop --force "$LXD_CONTAINER_NAME" >/dev/null 2>&1 || true
   fi
-  log "The container did not stop within ${LXD_STOP_TIMEOUT_SECONDS}s; stopping it by force"
-  lxc stop --force "$LXD_CONTAINER_NAME" >/dev/null 2>&1 || true
+  [[ "$(lxd_container_status)" == "Stopped" ]] && return 0
+  log "LXD container '$LXD_CONTAINER_NAME' did not stop"
+  return 1
 }
 
 upsert_proxy() {
@@ -126,13 +133,16 @@ start_lxd_container_with_fallback() {
     return 0
   fi
 
+  # The status is taken from the command itself: `$?` after an `if` whose
+  # condition failed is the if's own 0, and a container that did not start was
+  # told to the step as one that had (lxd-keep-running-2026-11-30.md).
   start_output_file="$(mktemp)"
-  if lxc start "$LXD_CONTAINER_NAME" >"$start_output_file" 2>&1; then
+  start_rc=0
+  lxc start "$LXD_CONTAINER_NAME" >"$start_output_file" 2>&1 || start_rc=$?
+  if (( start_rc == 0 )); then
     rm -f "$start_output_file"
     return 0
   fi
-
-  start_rc=$?
   start_output="$(<"$start_output_file")"
 
   if is_lxd_gpu_start_failure "$start_output"; then
@@ -143,13 +153,13 @@ start_lxd_container_with_fallback() {
     rm -f "$start_output_file"
 
     start_output_file="$(mktemp)"
-    if lxc start "$LXD_CONTAINER_NAME" >"$start_output_file" 2>&1; then
+    start_rc=0
+    lxc start "$LXD_CONTAINER_NAME" >"$start_output_file" 2>&1 || start_rc=$?
+    if (( start_rc == 0 )); then
       rm -f "$start_output_file"
       log "Started LXD container without GPU passthrough"
       return 0
     fi
-
-    start_rc=$?
     log "LXD container failed to start even after removing GPU devices"
     tail -n 80 "$start_output_file" >&2 || true
     rm -f "$start_output_file"
@@ -174,14 +184,10 @@ launch_container() {
       if [[ -n "$expected_version" && -n "$actual_version" && "$actual_version" != "$expected_version" ]]; then
         die "Existing container '$LXD_CONTAINER_NAME' is Ubuntu $actual_version, but LXD_IMAGE requires Ubuntu $expected_version. Use another LXD_CONTAINER_NAME or set RECREATE_CONTAINER=true to replace it."
       fi
+      # Not started here: the end of this function starts it once its devices
+      # are settled, so a container that cannot start with the GPUs it has can
+      # still be given others (lxd-keep-running-2026-11-30.md).
       log "Using existing LXD container: $LXD_CONTAINER_NAME"
-      local container_start_rc
-      if start_lxd_container_with_fallback; then
-        :
-      else
-        container_start_rc=$?
-        return "$container_start_rc"
-      fi
     fi
   fi
 
@@ -213,21 +219,27 @@ launch_container() {
 
   # A container that already has these GPUs, as this setup writes them, keeps
   # running: a setup run used to stop it by force and write the devices again
-  # every time, cutting the jobs and streams it was serving (sskrc/ai-router#16).
+  # every time (lxd-keep-running-2026-11-30.md).
   if lxd_gpu_devices_same "${gpu_device_ids[@]}"; then
     if [[ "$restart" == "true" ]]; then
-      stop_lxd_container_gently
+      stop_lxd_container_gently || return 1
     fi
     start_lxd_container_with_fallback || return $?
     return 0
   fi
 
-  stop_lxd_container_gently
+  stop_lxd_container_gently || return 1
   if (( ${#gpu_device_ids[@]} == 0 )); then
     cleanup_lxd_gpu_devices_from 0
   else
     log "Adding GPU passthrough to LXD container"
     sync_lxd_gpu_devices "${gpu_device_ids[@]}"
+  fi
+  # The step runs with errexit off (run_timed_step), so a device LXD refused
+  # would go by unseen: see that they are what was written.
+  if ! lxd_gpu_devices_same "${gpu_device_ids[@]}"; then
+    log "LXD did not take the GPU devices for '$LXD_CONTAINER_NAME'"
+    return 1
   fi
   start_lxd_container_with_fallback || return $?
 }

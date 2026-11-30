@@ -35,4 +35,4 @@ sskrc/ai-router#17。方針: [issue-audit-fixes-remaining-2026-11-24.md](../plan
 
 **AMD (ROCm) では確かめていない** (この機械には AMD の GPU が無い)。足したのはどれも書き込みとモジュールの読み込みを取り上げるもので、同じコンテナのルーターのユニットは既に同じ行で GPU の子 (Vulkan) を動かしている。ROCm のホストで GPU が使えなくなったら、まずこの 4 行を疑う。
 
-`cargo test --workspace`・`python3 -m unittest discover -s scripts/tests` が通った (`shellcheck` はこの機械に無い)。dev には runtime の drop-in のまま残してある (次のセットアップで、ユニットそのものに入る)。
+`cargo test --workspace`・`python3 -m unittest discover -s scripts/tests` が通った。`scripts/check-shell.sh` も、PyPI の `shellcheck-py` (ShellCheck 0.11.0) で通した (この機械に `shellcheck` が無く、CI は課金の理由でジョブが始まらない)。dev には runtime の drop-in のまま残してある (次のセットアップで、ユニットそのものに入る)。

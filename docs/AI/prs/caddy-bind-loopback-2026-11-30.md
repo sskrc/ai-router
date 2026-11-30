@@ -30,4 +30,4 @@ PROXY ヘッダが今も読まれていることは、ゲートウェイから�
 
 ## 確かめたこと
 
-`cargo test --workspace`・`python3 -m unittest discover -s scripts/tests` が通った。`scripts/check-shell.sh` は、この機械に `shellcheck` が無いので中身が走っていない。dev (`ai-router-dev`) の Caddyfile は、描画したものと同じ 2 行を手で入れて reload した。
+`cargo test --workspace`・`python3 -m unittest discover -s scripts/tests` が通った。`scripts/check-shell.sh` は、あとで PyPI の `shellcheck-py` (ShellCheck 0.11.0) で通した (この機械に `shellcheck` が無く、CI は課金の理由でジョブが始まらない)。dev の `rag-system-dev` も AI-Router をゲートウェイ (`10.172.186.1:28190`、`/etc/rag-system/*.env` の `AI_ROUTER_URL`) で使っていて、入れたあとも 200 だった。dev (`ai-router-dev`) の Caddyfile は、描画したものと同じ 2 行を手で入れて reload した。
