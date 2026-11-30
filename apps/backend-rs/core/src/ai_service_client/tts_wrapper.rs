@@ -44,8 +44,11 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 pub mod accent;
+pub mod faces;
 
 use accent::{AccentPhrase, ReadingWarning};
+use faces::Face;
+use std::sync::Arc;
 
 /// What a refusal of a voice starts with (see [`is_voice_refusal`]).
 pub const VOICE_REFUSED: &str = "the wrapper does not know the voice";
@@ -71,6 +74,9 @@ const KANA_ROUTE: &str = "kana";
 const VOICEVOX_ACCENT_PHRASES: &str = "raw/voicevox/accent_phrases";
 const VOICEVOX_MORA_DATA: &str = "raw/voicevox/mora_data";
 const VOICEVOX_SYNTHESIS: &str = "raw/voicevox/synthesis";
+const VOICEVOX_SPEAKER_INFO: &str = "raw/voicevox/speaker_info";
+const COEIROINK_SPEAKERS: &str = "raw/coeiroink/v1/speakers";
+const COEIROINK_POLICY: &str = "raw/coeiroink/v1/speaker_policy";
 /// What VOICEVOX makes a reading of accent phrases at (the wrapper's `/tts` default).
 const SAMPLING_RATE: u32 = 24_000;
 /// How many times, and after how long, a busy wrapper's `POST /unload` is asked again.
@@ -88,7 +94,9 @@ const REMEMBERED_URLS_MAX: usize = 64;
 /// Forget what was remembered of the wrapper at `base_url` (a test's, whose port
 /// another may be given later).
 pub fn forget_voices(base_url: &str) {
-    REMEMBERED.lock().remove(base_url.trim().trim_end_matches('/'));
+    let base_url = base_url.trim().trim_end_matches('/');
+    REMEMBERED.lock().remove(base_url);
+    faces::forget(base_url);
 }
 
 /// Whether `id` is a VOICEVOX voice of the form the router writes (`voicevox.<number>`): what
@@ -637,9 +645,14 @@ impl TtsWrapper {
     /// Whether VOICEVOX has the talk style `style` (`GET /speakers?engine=voicevox`, which starts it: asked
     /// only when VOICEVOX is about to be used; the list is remembered as the voices' round would).
     async fn voicevox_has(&self, style: u32, timeout: Duration) -> Result<bool, String> {
-        let listed = self.speakers("voicevox", timeout).await?;
         let id = format!("voicevox.{style}");
-        let has = listed.iter().any(|voice| voice.id == id);
+        Ok(self.voicevox_voices(timeout).await?.iter().any(|voice| voice.id == id))
+    }
+
+    /// VOICEVOX's voices, asked now (`GET /speakers?engine=voicevox`, which starts it) and remembered as the
+    /// voices' round would.
+    async fn voicevox_voices(&self, timeout: Duration) -> Result<Vec<Voice>, String> {
+        let listed = self.speakers("voicevox", timeout).await?;
         let key = self.base_url().to_string();
         let mut remembered = REMEMBERED.lock();
         if remembered.len() >= REMEMBERED_URLS_MAX && !remembered.contains_key(&key) {
@@ -647,8 +660,74 @@ impl TtsWrapper {
                 remembered.remove(&old);
             }
         }
-        remembered.insert(key, listed);
-        Ok(has)
+        remembered.insert(key, listed.clone());
+        Ok(listed)
+    }
+
+    /// The voice `id` as the wrapper lists it (with its character, [`Voice::speaker_uuid`]): of the voices
+    /// ([`Self::voices`]), and for a VOICEVOX voice that is not among them, of VOICEVOX's list asked now (which
+    /// starts VOICEVOX). None: the wrapper has no such voice.
+    pub async fn voice(&self, id: &str, timeout: Duration) -> Result<Option<Voice>, String> {
+        if let Some(voice) = self.voices(timeout).await?.into_iter().find(|voice| voice.id == id) {
+            return Ok(Some(voice));
+        }
+        if !is_voicevox_voice(id) {
+            return Ok(None);
+        }
+        Ok(self.voicevox_voices(timeout).await?.into_iter().find(|voice| voice.id == id))
+    }
+
+    /// The engine (`voicevox`, `coeiroink`) and the character of `voice`, if it is the wrapper's and its
+    /// character is known.
+    fn character(voice: &Voice) -> Option<(&'static str, &str)> {
+        Some((voice_parts(&voice.id)?.0, voice.speaker_uuid.as_deref().filter(|uuid| is_speaker_uuid(uuid))?))
+    }
+
+    /// What is remembered of `voice`'s character (its pictures, and its terms when `terms` and they were asked),
+    /// asking nothing.
+    pub fn remembered_face(&self, voice: &Voice, terms: bool) -> Option<Arc<Face>> {
+        let (engine, uuid) = Self::character(voice)?;
+        faces::remembered(self.base_url(), engine, uuid).filter(|face| !terms || face.terms.is_some())
+    }
+
+    /// `voice`'s character's pictures (and its terms when `terms`), from what is remembered or else asked of
+    /// its engine through the wrapper ([`faces`]; this starts the engine), and then remembered.
+    pub async fn face(&self, voice: &Voice, terms: bool, timeout: Duration) -> Result<Arc<Face>, String> {
+        if let Some(face) = self.remembered_face(voice, terms) {
+            return Ok(face);
+        }
+        let Some((engine, uuid)) = Self::character(voice) else {
+            return Err("the voice's character is not known".to_string());
+        };
+        let base = self.base_url().to_string();
+        if engine == "voicevox" {
+            let request = self.server.request(reqwest::Method::GET, VOICEVOX_SPEAKER_INFO).query(&[("speaker_uuid", uuid), ("resource_format", "base64")]);
+            let info = self.json_answer(request, timeout, faces::SPEAKER_INFO_MAX_BYTES).await.map_err(|error| format!("VOICEVOX did not say the character: {error}"))?;
+            return Ok(faces::remember(&base, engine, uuid, faces::voicevox_face(&info)));
+        }
+        let mut face = match faces::remembered(&base, engine, uuid) {
+            Some(face) => (*face).clone(),
+            None => {
+                let request = self.server.request(reqwest::Method::GET, COEIROINK_SPEAKERS);
+                let speakers = self.json_answer(request, timeout, faces::COEIROINK_SPEAKERS_MAX_BYTES).await.map_err(|error| format!("COEIROINK did not say its characters: {error}"))?;
+                let mut found = None;
+                for (other, other_face) in faces::coeiroink_faces(&speakers) {
+                    match other == uuid {
+                        true => found = Some(other_face),
+                        false => {
+                            faces::remember(&base, engine, &other, other_face);
+                        }
+                    }
+                }
+                found.ok_or_else(|| "COEIROINK does not have the character".to_string())?
+            }
+        };
+        if terms && face.terms.is_none() {
+            let request = self.server.request(reqwest::Method::GET, COEIROINK_POLICY).query(&[("speakerUuid", uuid)]);
+            let policy = self.json_answer(request, timeout, JSON_MAX_BYTES).await.map_err(|error| format!("COEIROINK did not say the character's terms: {error}"))?;
+            face.terms = Some(faces::coeiroink_terms(&policy));
+        }
+        Ok(faces::remember(&base, engine, uuid, face))
     }
 
     /// The WAV of `phrases` (accent phrases a caller edited) in `voice` (sskrc/ai-router#23 B).
@@ -679,7 +758,7 @@ impl TtsWrapper {
         let mut phrases = phrases.to_vec();
         if !accent::are_whole(&phrases) {
             let request = self.server.request(reqwest::Method::POST, VOICEVOX_MORA_DATA).query(&[("speaker", speaker.as_str())]).json(&phrases);
-            let answered = self.json_answer(request, timeout).await.map_err(|error| format!("VOICEVOX did not say the moras' sound: {error}"))?;
+            let answered = self.json_answer(request, timeout, ACCENT_JSON_MAX_BYTES).await.map_err(|error| format!("VOICEVOX did not say the moras' sound: {error}"))?;
             let filled = accent::phrases_of(&answered).map_err(|error| format!("unexpected reply from the voice wrapper: {error}"))?;
             accent::fill_sound(&mut phrases, &filled)?;
         }
@@ -767,7 +846,7 @@ impl TtsWrapper {
 
     /// A JSON answer of `path`, or the line of its failure: a refused key, the voice's or the notation's
     /// refusal ([`refusal`]), or what the wrapper (or the engine behind `/raw`) said.
-    async fn json_answer(&self, request: reqwest::RequestBuilder, timeout: Duration) -> Result<Value, String> {
+    async fn json_answer(&self, request: reqwest::RequestBuilder, timeout: Duration, max: usize) -> Result<Value, String> {
         let response = request.timeout(timeout).send().await.map_err(send_error)?;
         let status = response.status();
         if !status.is_success() {
@@ -776,7 +855,7 @@ impl TtsWrapper {
                 None => refusal(response).await,
             });
         }
-        crate::http::read_json_as_capped(response, ACCENT_JSON_MAX_BYTES).await.map_err(|error| format!("unexpected reply from the voice wrapper: {error}"))
+        crate::http::read_json_as_capped(response, max).await.map_err(|error| format!("unexpected reply from the voice wrapper: {error}"))
     }
 
     /// What `text` reads as in `voice` (sskrc/ai-router#23 A). The wrapper's `POST /kana` reads it (its
@@ -795,14 +874,14 @@ impl TtsWrapper {
             return Err(format!("{VOICE_REFUSED} (it is not a voicevox.<number> or coeiroink.<number>)"));
         };
         let unexpected = |error: String| format!("unexpected reply from the voice wrapper: {error}");
-        let read = self.json_answer(self.server.request(reqwest::Method::POST, KANA_ROUTE).json(&json!({"text": text, "voice": wrapper})), timeout).await?;
+        let read = self.json_answer(self.server.request(reqwest::Method::POST, KANA_ROUTE).json(&json!({"text": text, "voice": wrapper})), timeout, ACCENT_JSON_MAX_BYTES).await?;
         let kana = read.get("kana").and_then(Value::as_str).filter(|kana| kana.chars().count() <= accent::KANA_MAX_CHARS).ok_or_else(|| unexpected("no notation".to_string()))?.to_string();
         let warnings = accent::warnings_of(read.get("warnings").unwrap_or(&Value::Null));
         let mut phrases = accent::plain_phrases_of(read.get("accent_phrases").unwrap_or(&Value::Null)).map_err(unexpected)?;
         if engine == "voicevox" && !kana.is_empty() {
             let style = style.to_string();
             let request = self.server.request(reqwest::Method::POST, VOICEVOX_ACCENT_PHRASES).query(&[("text", kana.as_str()), ("speaker", style.as_str()), ("is_kana", "true")]);
-            let answered = self.json_answer(request, timeout).await.map_err(|error| format!("VOICEVOX did not read the notation: {error}"))?;
+            let answered = self.json_answer(request, timeout, ACCENT_JSON_MAX_BYTES).await.map_err(|error| format!("VOICEVOX did not read the notation: {error}"))?;
             phrases = accent::phrases_of(&answered).map_err(unexpected)?;
         }
         Ok(AccentReading { accent_phrases: phrases, kana, warnings })

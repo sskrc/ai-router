@@ -403,3 +403,40 @@ async fn edited_accent_phrases_are_read() {
     assert!(refused.json()["error"]["detail"].as_str().unwrap().contains("accent"), "{}", refused.text());
     assert_eq!(r.tts.requests("/raw/voicevox/synthesis") + r.tts.requests("/tts"), before, "none was read");
 }
+
+/// A voice's icon, its character's portrait and its terms (sskrc/ai-router#23 D), as PNG and JSON: the
+/// character's are asked once (its engine starts for it) and then answered from what was remembered; a voice
+/// the wrapper does not have is said so.
+#[tokio::test]
+async fn a_voices_pictures_and_terms_are_given() {
+    use ai_router_core::ai_service_client::mock_tts_wrapper::png_of;
+    let r = rig().await;
+    let token = r.env.token("app", &wide());
+    let icon = r.env.get(&token, "/v1/audio/voices/voicevox.12/icon").await;
+    assert_eq!(icon.status, StatusCode::OK, "{}", icon.text());
+    assert_eq!((icon.header("content-type").as_deref(), icon.header("x-ai-row").as_deref()), (Some("image/png"), Some("voices")));
+    assert_eq!(icon.body, png_of("icon 12"));
+    let portrait = r.env.get(&token, "/v1/audio/voices/voicevox.11/portrait").await;
+    assert_eq!(portrait.body, png_of("portrait uuid-1"), "the same character");
+    assert_eq!(r.tts.requests("/raw/voicevox/speaker_info"), 1, "asked once for both");
+    let policy = r.env.get(&token, "/v1/audio/voices/voicevox.11/policy").await;
+    assert_eq!(policy.json(), json!({"voice": "voicevox.11", "policy": "# Speaker 1 の利用規約", "license": null}));
+
+    // COEIROINK's: every character comes with the first, known from the round.
+    r.env.learn().await;
+    let icon = r.env.get(&token, "/v1/audio/voices/coeiroink.141/icon").await;
+    assert_eq!(icon.body, png_of("icon 141"));
+    let terms = r.env.get(&token, "/v1/audio/voices/coeiroink.140/policy").await;
+    assert_eq!(terms.json(), json!({"voice": "coeiroink.140", "policy": "cc31327e-0 の規約", "license": "CC BY 4.0"}));
+    r.env.get(&token, "/v1/audio/voices/coeiroink.140/portrait").await;
+    assert_eq!((r.tts.coeiroink_lists(), r.tts.requests("/raw/coeiroink/v1/speaker_policy")), (1, 1));
+
+    for (path, status, code) in [
+        ("/v1/audio/voices/voicevox.3000/icon", StatusCode::BAD_REQUEST, "unknown_voice"),
+        ("/v1/audio/voices/coeiroink.999/icon", StatusCode::BAD_REQUEST, "unknown_voice"),
+        ("/v1/audio/voices/voice..x~/icon", StatusCode::BAD_REQUEST, "unknown_voice"),
+    ] {
+        let answer = r.env.get(&token, path).await;
+        assert_eq!((answer.status, answer.code().as_str()), (status, code), "{path}");
+    }
+}

@@ -471,3 +471,14 @@ async fn another_engine_has_no_accent_phrases() {
     assert_eq!((answer.status, answer.code().as_str()), (StatusCode::BAD_REQUEST, "accent_not_supported"));
     assert!(r.engine.last_body("speech").is_none());
 }
+
+/// Another engine's voice has no character's pictures or terms.
+#[tokio::test]
+async fn another_engines_voice_has_no_pictures() {
+    let r = rig().await;
+    let token = r.env.token("app", WIDE_FILES);
+    for what in ["icon", "portrait", "policy"] {
+        let answer = r.env.get(&token, &format!("/v1/audio/voices/jf_alpha/{what}")).await;
+        assert_eq!((answer.status, answer.code().as_str()), (StatusCode::NOT_FOUND, "not_found"), "{what}");
+    }
+}

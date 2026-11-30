@@ -608,5 +608,78 @@ pub async fn accent_phrases(State(state): State<AppState>, Extension(principal):
     Ok(call.answer(Json(answer).into_response(), &[]))
 }
 
+/// What of a voice's character is asked (`GET /v1/audio/voices/{id}/<what>`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FaceWanted {
+    Icon,
+    Portrait,
+    Policy,
+}
+
+pub async fn voice_icon(state: State<AppState>, principal: Extension<Principal>, headers: HeaderMap, id: axum::extract::Path<String>) -> Result<Response, ApiError> {
+    voice_face(state, principal, headers, id, FaceWanted::Icon).await
+}
+
+pub async fn voice_portrait(state: State<AppState>, principal: Extension<Principal>, headers: HeaderMap, id: axum::extract::Path<String>) -> Result<Response, ApiError> {
+    voice_face(state, principal, headers, id, FaceWanted::Portrait).await
+}
+
+pub async fn voice_policy(state: State<AppState>, principal: Extension<Principal>, headers: HeaderMap, id: axum::extract::Path<String>) -> Result<Response, ApiError> {
+    voice_face(state, principal, headers, id, FaceWanted::Policy).await
+}
+
+/// `GET /v1/audio/voices/{id}/icon`, `/portrait` (PNG) and `/policy` (JSON): a voice's style's icon, its
+/// character's portrait, and the character's terms of use as its engine says them (sskrc/ai-router#23 D), for
+/// a screen that offers the voices with their faces and shows the credits they ask for. The router passes the
+/// terms on and does not judge them. Only the VOICEVOX/COEIROINK wrapper's voices have them (another
+/// engine's voice is `404 not_found`, as is a picture its engine does not have). What was read is remembered
+/// ([`tts_wrapper::faces`]): a voice whose character is remembered is answered without its engine's turn;
+/// one that is not takes the row's turn, as a reading does (asking starts the engine). Like every answer to a
+/// token, it is `Cache-Control: no-store`: a screen keeps the pictures it shows itself.
+async fn voice_face(State(state): State<AppState>, Extension(principal): Extension<Principal>, headers: HeaderMap, axum::extract::Path(id): axum::extract::Path<String>, wanted: FaceWanted) -> Result<Response, ApiError> {
+    let token = principal.0;
+    let not_found = || ApiError::new(StatusCode::NOT_FOUND, "not_found");
+    if id.is_empty() || id.len() > 64 || !id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-')) {
+        return Err(invalid("unknown_voice"));
+    }
+    let call = Call::begin(&state, &token, &headers, Wanted { need: Some(Need::Voice(&id)), ..Wanted::of(ServiceKind::Tts) }).await?;
+    let Some(SpeechEngine::Wrapper(wrapper)) = SpeechEngine::for_row(state.serving.http.ai.clone(), &call.row) else {
+        return Err(not_found());
+    };
+    let terms = wanted == FaceWanted::Policy;
+    // The voice with its character: as the last round found it, else as the wrapper lists it now.
+    let known = state.liveness.engines().voice(&call.row, &id).filter(|voice| voice.speaker_uuid.is_some());
+    let face = match known.as_ref().and_then(|voice| wrapper.remembered_face(voice, terms)) {
+        Some(face) => face,
+        None => {
+            let _turn = call.engage(&state, ENGINE_WAIT).await?;
+            let voice = match known.clone() {
+                Some(voice) => voice,
+                None => wrapper.voice(&id, VOICES_TIMEOUT).await.map_err(|error| upstream_failed(&call.row, &error))?.ok_or_else(|| invalid("unknown_voice"))?,
+            };
+            if voice.speaker_uuid.is_none() {
+                return Err(not_found());
+            }
+            wrapper.face(&voice, terms, piece_timeout(true, 0)).await.map_err(|error| upstream_failed(&call.row, &error))?
+        }
+    };
+    let png = |bytes: Option<&Vec<u8>>| -> Result<Response, ApiError> {
+        let bytes = bytes.ok_or_else(not_found)?.clone();
+        Ok(([(header::CONTENT_TYPE, HeaderValue::from_static("image/png"))], bytes).into_response())
+    };
+    let response = match wanted {
+        FaceWanted::Icon => {
+            let style = id.split_once('.').and_then(|(_, number)| number.parse::<u32>().ok());
+            png(style.and_then(|style| face.icons.get(&style)))?
+        }
+        FaceWanted::Portrait => png(face.portrait.as_ref())?,
+        FaceWanted::Policy => {
+            let terms = face.terms.clone().unwrap_or_default();
+            Json(json!({"voice": id, "policy": terms.policy, "license": terms.license})).into_response()
+        }
+    };
+    Ok(call.answer(response, &[]))
+}
+
 #[cfg(test)]
 mod tests;

@@ -574,3 +574,40 @@ async fn edited_phrases_in_a_coeiroink_voice_are_read_as_their_notation() {
     assert_eq!(mock.last_tts().unwrap(), serde_json::json!({"text": "タ'ナ、カ'？", "voice": "coeiroink:140", "speed": 1.0, "volume": 1.5, "kana": true}));
     assert_eq!(mock.requests("/raw/voicevox/synthesis") + mock.requests("/raw/voicevox/mora_data"), 0);
 }
+
+/// A voice's character's pictures and terms (sskrc/ai-router#23 D): VOICEVOX's from its `speaker_info`,
+/// COEIROINK's from its list of every character (asked once for all of them) and its terms apart; what was
+/// read is remembered and not asked again.
+#[tokio::test]
+async fn a_characters_pictures_and_terms_are_asked_once() {
+    use crate::ai_service_client::mock_tts_wrapper::png_of;
+    let mock = MockTtsWrapper::start().await;
+    let wrapper = wrapper(&mock, None);
+    let voice = wrapper.voice("voicevox.12", QUICK).await.unwrap().unwrap();
+    assert_eq!((voice.speaker.as_deref(), voice.style.as_deref(), voice.speaker_uuid.as_deref()), (Some("Speaker 1"), Some("あまあま"), Some("uuid-1")), "VOICEVOX's list was asked for it");
+    assert!(wrapper.remembered_face(&voice, false).is_none());
+    let face = wrapper.face(&voice, true, QUICK).await.unwrap();
+    assert_eq!(face.icons.get(&12), Some(&png_of("icon 12")));
+    assert_eq!(face.portrait, Some(png_of("portrait uuid-1")));
+    assert_eq!(face.terms.as_ref().unwrap().policy.as_deref(), Some("# Speaker 1 の利用規約"));
+    let asked = mock.seen().into_iter().find(|seen| seen.path == "/raw/voicevox/speaker_info").unwrap();
+    assert_eq!(asked.query.as_deref(), Some("speaker_uuid=uuid-1&resource_format=base64"));
+    wrapper.face(&voice, true, QUICK).await.unwrap();
+    assert_eq!(mock.requests("/raw/voicevox/speaker_info"), 1, "remembered");
+
+    let first = wrapper.voice("coeiroink.140", QUICK).await.unwrap().unwrap();
+    let face = wrapper.face(&first, false, QUICK).await.unwrap();
+    assert_eq!((face.icons.get(&140), face.terms.is_none()), (Some(&png_of("icon 140")), true));
+    let second = wrapper.voice("coeiroink.141", QUICK).await.unwrap().unwrap();
+    assert!(wrapper.remembered_face(&second, false).is_some(), "every character came with the first");
+    let with_terms = wrapper.face(&second, true, QUICK).await.unwrap();
+    assert_eq!(with_terms.terms.as_ref().unwrap().license.as_deref(), Some("CC BY 4.0"));
+    assert_eq!((mock.coeiroink_lists(), mock.requests("/raw/coeiroink/v1/speaker_policy")), (1, 1));
+    let policy = mock.seen().into_iter().find(|seen| seen.path == "/raw/coeiroink/v1/speaker_policy").unwrap();
+    assert_eq!(policy.query.as_deref(), Some("speakerUuid=cc31327e-1"));
+
+    assert!(wrapper.voice("voicevox.99", QUICK).await.unwrap().is_none());
+    assert!(wrapper.voice("coeiroink.999", QUICK).await.unwrap().is_none());
+    let nobody = Voice::plain("voicevox.12", "x", "ja");
+    assert!(wrapper.face(&nobody, false, QUICK).await.is_err(), "no character to ask for");
+}

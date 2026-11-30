@@ -95,6 +95,14 @@ impl Register {
         self.rows.get(row.id.as_deref()?)
     }
 
+    /// The voice `id` of `row` as its engine said it in the last round (with its character, for the wrapper's).
+    pub fn voice(&self, row: &AiEndpoint, id: &str) -> Option<Voice> {
+        match self.known(row)? {
+            Known::Speech { voices, .. } => voices.iter().find(|voice| voice.id == id).cloned(),
+            _ => None,
+        }
+    }
+
     /// Whether `row` can do what `need` says. A row not found in the last round
     /// (not asked yet, or not answering) is not ruled out here: the call asks its
     /// engine, which says no with the code the caller reads.
