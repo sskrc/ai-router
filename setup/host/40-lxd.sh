@@ -346,7 +346,7 @@ claim_data_mount_root() {
 # UNIX socket (the device is refused), so this is a TCP port.
 
 caddy_proxy_protocol_ready() {
-  lxc exec "$LXD_CONTAINER_NAME" -- grep -Eqs '^    servers :[0-9]+ \{' /etc/caddy/Caddyfile
+  lxc exec "$LXD_CONTAINER_NAME" -- grep -Eqs '^    servers 127\.0\.0\.1:[0-9]+ \{' /etc/caddy/Caddyfile
 }
 
 configure_lxd_proxies() {

@@ -345,6 +345,9 @@ mod tests {
             caddyfile.split("http://:28090, ").nth(1).unwrap_or_else(|| panic!("the site in\n{caddyfile}")).to_string()
         };
         let site = site_of("");
+        // Only on the loopback, where the host's proxy device connects: not at the container's IP
+        // from a neighbour on lxdbr0 (sskrc/ai-router#19).
+        assert!(site.contains("{\n    bind 127.0.0.1\n"), "{site}");
         assert!(site.contains("reverse_proxy 127.0.0.1:8700 {\n        flush_interval -1\n"), "{site}");
         assert!(!site.contains("Authorization") && !site.contains("@unauthorized"), "no key in Caddy: {site}");
         assert!(!site.contains("Strict-Transport-Security"), "plain http: {site}");
@@ -374,11 +377,11 @@ mod tests {
         assert!(![28090, 28190, 8700].contains(&port), "{port}");
         // The rendered Caddyfile reads the header on that port only, from 127.0.0.1.
         let caddyfile = rendered_file("", "/etc/caddy/Caddyfile");
-        assert!(caddyfile.contains(&format!("    servers :{port} {{\n        listener_wrappers {{\n            proxy_protocol {{\n                allow 127.0.0.1/32\n")), "{caddyfile}");
-        assert!(caddyfile.contains(&format!("http://:28090, http://:{port} {{")), "{caddyfile}");
+        assert!(caddyfile.contains(&format!("    servers 127.0.0.1:{port} {{\n        listener_wrappers {{\n            proxy_protocol {{\n                allow 127.0.0.1/32\n")), "{caddyfile}");
+        assert!(caddyfile.contains(&format!("http://:28090, http://:{port} {{\n    bind 127.0.0.1\n")), "{caddyfile}");
         let options = script.split("\ncaddy_global_options() {\n").nth(1).expect("the global options");
         let options = &options[..options.find("\n}\n").unwrap()];
-        assert!(options.contains("servers :%s {"), "the wrapper is per port, not global");
+        assert!(options.contains("servers 127.0.0.1:%s {"), "the wrapper is per port, not global, keyed as the site binds it");
         assert!(options.contains("allow 127.0.0.1/32"));
         assert!(!options.contains("    servers {"), "a wrapper on every server would read a header on the public port");
         assert_eq!(script.matches("http://:${AI_ROUTER_PORT}, http://:${CADDY_PROXY_PORT_AI} {").count(), 1);
@@ -386,7 +389,7 @@ mod tests {
         let devices = &devices[..devices.find("\n}\n").unwrap()];
         assert!(devices.contains("\"$ai_connect\"") && devices.contains("ai_connect=\"$CADDY_PROXY_PORT_AI\""), "{devices}");
         // Whether the Caddyfile has it: a port-specific servers block.
-        assert!(script.contains("grep -Eqs '^    servers :[0-9]+ \\{' /etc/caddy/Caddyfile"));
+        assert!(script.contains("grep -Eqs '^    servers 127\\.0\\.0\\.1:[0-9]+ \\{' /etc/caddy/Caddyfile"));
         // Only the guard lets root connect to it.
         assert!(rendered_file("", "/etc/ai-router/loopback-guard/static.nft").contains(&format!("tcp dport {{ {port} }} meta skuid != 0 reject with tcp reset")));
     }

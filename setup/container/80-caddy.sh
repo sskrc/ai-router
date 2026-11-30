@@ -18,6 +18,10 @@
 #   this proxy sets, names the client when the connection is this machine's).
 # - Unless AI_ROUTER_ADMIN_PUBLIC=true, the screen and the admin API are off the
 #   opened port (404): they are then reached from the container's loopback.
+# - `bind 127.0.0.1`: the way in is the host's LXD proxy device
+#   (configure_lxd_proxies), which connects to 127.0.0.1. On every address of
+#   the container, a neighbour on lxdbr0 reached Caddy at the container's IP and
+#   went round the host's PUBLIC_BIND_ADDRESS (sskrc/ai-router#19).
 ai_router_caddy_block() {
   local hsts="" admin=""
   if [[ "$(url_scheme "$AI_ROUTER_PUBLIC_URL")" == "https" ]]; then
@@ -34,6 +38,7 @@ ai_router_caddy_block() {
 
 # --- AI-Router: 1 ポート公開。トークンの検査は AI-Router (Caddy は鍵を持たない) ---
 http://:${AI_ROUTER_PORT}, http://:${CADDY_PROXY_PORT_AI} {
+    bind 127.0.0.1
     header X-Content-Type-Options nosniff${hsts}
     # A body of any size is not read for ever: the router's own limits (a file's, a request's) are below this, and
     # a request that sends more is refused here (ai-router-security-review-2026-11-01.md RS-13).
@@ -106,7 +111,9 @@ caddy_proxy_ports() {
 # public ports 127.0.0.1 is anyone on this host: a local process that put a
 # header in front of its request named whatever client address it liked, and
 # so started every per-client limit over (SD-89). There the header is not read
-# (the request is refused as malformed).
+# (the request is refused as malformed). The key is the listener's address as
+# the site binds it (127.0.0.1:<port>): Caddy matches it as written, and `:<port>`
+# would no longer name the bound listener, leaving it without the wrapper.
 caddy_global_options() {
   # grep reads the whole list: `grep -q` stops at the match, caddy then dies
   # of SIGPIPE, and under pipefail the module counted as missing.
@@ -116,7 +123,7 @@ caddy_global_options() {
   printf '{\n    admin unix/%s\n' "${CADDY_ADMIN_SOCKET}"
   while read -r port; do
     [[ -n "$port" ]] || continue
-    printf '    servers :%s {\n        listener_wrappers {\n            proxy_protocol {\n                allow 127.0.0.1/32\n            }\n        }\n    }\n' "$port"
+    printf '    servers 127.0.0.1:%s {\n        listener_wrappers {\n            proxy_protocol {\n                allow 127.0.0.1/32\n            }\n        }\n    }\n' "$port"
   done < <(caddy_proxy_ports)
   printf '}\n'
 }
