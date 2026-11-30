@@ -11,7 +11,7 @@
 - **画像の子** (`router/src/bin/ai_router_image.rs` の `copy --format png`): alpha がどこも不透明なら付けず、8 ビット RGB で書く。エンジンが「RGBA なら切り抜き済み」と読むと、`remove_background: true` の背景除去が飛ばされるため。中身の無い alpha なので失うものは無い (`prepare` は前から同じ扱い)。TRELLIS.2 と、TripoSR の背景を除くときの道に効く。試験: `image_helper::a_copy_as_a_png_keeps_the_alpha_or_lays_it_on_a_grey` に、RGBA8・LumaA8・RGBA16 のどこも不透明な画像が RGB になること、1 画素でも 254 があれば alpha が残ることを足した (直す前は落ちることを確かめた)。
 - **`docs/backends/trellis2.md`**: `remove_background` の意味 (エンジンの #22 の表)、どこも不透明な alpha を送らないこと、真偽値の欄に文字列は通らないこと、`remove_background` だけのジョブは `triposr` の行へ行きうること (TRELLIS.2 の扱いが要るなら `engine: "trellis2"`)、呼び手の `POST /v1/jobs` の例と流れの形を足した。
 - **ずれ**: 「別の機械のエンジン」の列に `trellis2` を足した (`docs/ai-router.md` の節の見出しと本文・`docs/api/reference.md`・`docs/connect-apps.md`・`docs/ai-features.md`)。見出しが変わったので、アンカー `#別の機械のエンジン-tts-wrappertriposrhyperflow` を `…triposrtrellis2hyperflow` に付け替えた (`docs/AI/` の外の 10 ファイル)。`reference.md` の要求の欄 `engine` に、`mesh` の系統を書いた。`docs/api/glossary.md` の種類を 19 (`haru-server` を足す)、系統を 15 に直した。
-- `router/src/mesh_job.rs` のモジュールの説明・`docs/ai-router.md` の TripoSR の画像の段落に、どこも不透明な alpha のことを書いた。
+- `router/src/mesh_job.rs` のモジュールの説明・`docs/ai-router.md` の TripoSR の画像の段落・`docs/backends/triposr.md`・`docs/ai-service-protocols.md` の `triposr` の節に、どこも不透明な alpha のことを書いた (後の追いのコミット)。
 
 ## 検証
 

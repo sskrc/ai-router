@@ -18,10 +18,10 @@
 
 エンジンの仕様 (#22 の表) は `remove_background: true` を「**透明が無ければ** BiRefNet」と言う。一方、子の `copy --format png` は、alpha の**チャンネルがあれば**、中身がどこも 255 でも RGBA のまま書いていた (スクリーンショット・書き出しの PNG に多い)。
 
-- エンジンが「alpha の値に 255 未満があるか」を見るなら (TRELLIS 系の `preprocess_image` はそう書く)、問題は無い。
+- エンジンが「alpha の値に 255 未満があるか」を見るなら、問題は無い。
 - エンジンが「RGBA かどうか」だけを見るなら、この画像は「切り抜き済み」と読まれ、`remove_background: true` でも背景が除かれず、四角全体が物体になる。
 
-エンジンのソースは手元に無く、どちらかは分からない。中身の無い alpha を落としても失うものは無い (`prepare` は前から、どこも不透明な alpha を「無い」と扱っている) ので、子の `copy` で落とすことにした (TripoSR の行の、背景を除くときの道も同じ子を通る)。
+エンジン (#22 の作者の自作のサーバー) のソースは手元に無く、どちらかは分からない (この調査では、元の TRELLIS・TRELLIS.2 の前処理のソースも読んでいない)。中身の無い alpha を落としても失うものは無い (`prepare` は前から、どこも不透明な alpha を「無い」と扱っている) ので、子の `copy` で落とすことにした (TripoSR の行の、背景を除くときの道も同じ子を通る)。
 
 ## 3. `remove_background` だけでは TRELLIS.2 に決まらない
 
@@ -37,3 +37,10 @@
 | `docs/connect-apps.md`・`docs/ai-features.md` | 「別の機械のエンジン」の列に `trellis2` が無い |
 | `docs/api/glossary.md` | 種類を「17」と書き、`haru-server` が無い (実は 19)。系統を「14」と書く (`ServiceKind::ALL` は 15、セットアップの `app` の方針も 15) |
 | `ai-router-client` (`router/client/src/engines.rs`) | `MeshEngines.trellis2` で範囲を読める。ジョブは `params` を JSON で渡すので、型の追加は要らない |
+
+## 5. 実機と呼び手 (追記)
+
+- dev の `ai-router-dev` の行の表 (`router.db` を読むだけで開いた): `trellis2` の行 (グループ `V100`) と、別の機械の `triposr` の行 (グループ `P40`) がある。TRELLIS.2 のエンジンは `trellis2` の行として登録されている。ただし `engine` を書かず `params` が共通の欄だけのジョブは、P40 の TripoSR へ行きうる (上の 3)。
+- RAG-System の 3D の道具 (`ai_chat/turns/make3d.rs`) は、ジョブに `engine` を書いて系統を選ぶので、上の 3 には当たらない。
+- エンジンの `/api/status`・`/api/info` に読むだけの要求を当てようとしたが、この作業の権限で止められたので、当てていない。`remove_background` の `true`・`false` を本物で比べるのは、方針の T7 に残る。
+- `"talk"` を前提にしたコードは、RAG-System (Rust・画面) と AI-Router の管理画面には無かった (#24 は AI-Router の core だけ)。

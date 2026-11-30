@@ -31,7 +31,7 @@ POST /generate   メッシュを作る。multipart/form-data。成功まで接�
       image             ファイル。PNG か JPEG (AI-Router は PNG を送る。長辺 2048 以下)。ファイル名は "image"、part の Content-Type は image/png。
       format            "glb" か "obj"。
       mc_resolution     整数 32〜320 (Marching Cubes の解像度)。AI-Router の既定は 256。
-      remove_background "true" か "false" (文字列)。true なら背景を除く (rembg)。true のとき画像は透明 (RGBA) のまま来る。false のとき透明は灰 (128) に合成した RGB で来る。
+      remove_background "true" か "false" (文字列)。true なら背景を除く (rembg)。true のとき画像は透明 (RGBA) のまま来る (どこも不透明な画像は RGB で来る)。false のとき透明は灰 (128) に合成した RGB で来る。
       foreground_ratio  小数 0.5〜1.0 (背景を除くときの前景の比率)。AI-Router の既定は 0.85。
     - 範囲外・形の違う欄・画像として読めないものは 400 (黙って値を変えない)。
     - CUDA のメモリが足りなければ、モデルを解放して 507 を返す。AI-Router は mc_resolution を自動では下げない (呼び手が下げて頼み直す)。
@@ -137,7 +137,7 @@ AI-Router が読むのは `model_on_gpu` と `vram_reserved_mb` だけです。
 
 | 欄 | 型・範囲 | AI-Router が送る値 |
 | --- | --- | --- |
-| `image` | ファイル。PNG か JPEG | PNG (`image/png`、ファイル名 `image`)。長辺 2,048 以内。`remove_background` が `true` のとき RGBA (透明を保つ)、`false` のとき灰 (128) に合成した 8 bit RGB |
+| `image` | ファイル。PNG か JPEG | PNG (`image/png`、ファイル名 `image`)。長辺 2,048 以内。`remove_background` が `true` のとき RGBA (透明を保つ。どこも不透明な alpha は付けず RGB)、`false` のとき灰 (128) に合成した 8 bit RGB |
 | `format` | `glb` か `obj` | 呼び手の頼んだもの (既定 `glb`) |
 | `mc_resolution` | 整数 32〜320 | 頼まれた値 (既定 256) |
 | `remove_background` | `true` か `false` の文字列 | 頼まれた値 (既定 `true`) |
