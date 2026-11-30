@@ -198,6 +198,26 @@ fn a_copy_as_a_png_keeps_the_alpha_or_lays_it_on_a_grey() {
     assert_eq!(flat.get_pixel(1, 0).0, [164, 114, 64]);
     assert_eq!(flat.get_pixel(3, 1).0, [200, 100, 0]);
 
+    // An alpha that is opaque everywhere is not kept: an RGB PNG (an engine would read "has an alpha" as "cut out already").
+    for opaque in [
+        DynamicImage::ImageRgba8(RgbaImage::from_pixel(3, 2, Rgba([9, 8, 7, 255]))),
+        DynamicImage::ImageLumaA8(image::GrayAlphaImage::from_pixel(3, 2, image::LumaA([9, 255]))),
+        DynamicImage::ImageRgba16(image::ImageBuffer::from_pixel(3, 2, Rgba([900u16, 800, 700, u16::MAX]))),
+    ] {
+        let (ok, out, err) = work.run(&["copy", "--fd", "0", "--max-edge", "100", "--format", "png", "--out", "opaque.png"], &encoded(&opaque, ImageFormat::Png));
+        assert!(ok, "{err}");
+        assert_eq!(out, r#"{"width":3,"height":2}"#);
+        let copied = image::open(work.path("opaque.png")).unwrap();
+        assert!(!copied.color().has_alpha() && copied.color().bits_per_pixel() == 24, "{:?}", opaque.color());
+        std::fs::remove_file(work.path("opaque.png")).unwrap();
+    }
+    // One pixel that is not quite opaque keeps it.
+    let mut almost = RgbaImage::from_pixel(3, 2, Rgba([9, 8, 7, 255]));
+    almost.put_pixel(2, 1, Rgba([9, 8, 7, 254]));
+    let (ok, _, err) = work.run(&["copy", "--fd", "0", "--max-edge", "100", "--format", "png", "--out", "almost.png"], &encoded(&DynamicImage::ImageRgba8(almost), ImageFormat::Png));
+    assert!(ok, "{err}");
+    assert_eq!(image::open(work.path("almost.png")).unwrap().to_rgba8().get_pixel(2, 1)[3], 254);
+
     // A picture with no alpha stays an RGB PNG; the long edge is cut as for the JPEG.
     let wide = encoded(&DynamicImage::ImageRgb8(RgbImage::from_pixel(8, 4, Rgb([1, 2, 3]))), ImageFormat::Png);
     let (ok, out, err) = work.run(&["copy", "--fd", "0", "--max-edge", "4", "--format", "png", "--out", "rgb.png"], &wide);

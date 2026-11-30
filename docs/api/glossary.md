@@ -16,7 +16,7 @@ AI-Router の API・設定・ログに出てくる語と、その意味の対応
 | --- | --- | --- | --- |
 | トークン (`air_…`) | 呼び手ごとの鍵。`Authorization: Bearer` か `x-api-key` で送る。保存されるのはハッシュだけで、作った直後の 1 度しか見えない | アクセストークン | 全部の道・`/admin/tokens` |
 | 方針 (policy) | トークンごとの許可: 使えるモデルと系統・クラス・同時数・1 分の回数・ファイルの容量・公開 API の可否・管理の可否 | 権限 (アクセストークンの編集) | `/admin/tokens`・`GET /v1/capabilities` の `token` |
-| `app` | セットアップが作るトークンの型。アプリのサーバーが自分の仕事で呼ぶ。全 14 系統を許し、ファイルの容量がある | 画面には出ない (セットアップが作る。ふつうのアクセストークンとして並ぶ) | セットアップの `AI_ROUTER_APP_TOKENS` |
+| `app` | セットアップが作るトークンの型。アプリのサーバーが自分の仕事で呼ぶ。全 15 系統を許し、ファイルの容量がある | 画面には出ない (セットアップが作る。ふつうのアクセストークンとして並ぶ) | セットアップの `AI_ROUTER_APP_TOKENS` |
 | `index` | 同じく型。インデックスの裏方のワーカー用。`llm`・`embedding`・`whisper`・`ocr`・`faces`・`clip` だけで、ファイルの容量なし | 画面には出ない (同上) | 同上 |
 | 管理トークン (`admin`) | 方針に `admin: true` があるトークン。`/admin/*` を呼べる。アプリには付けない | 管理権限 (一覧では「管理」の札) | [admin-api.md](admin-api.md) |
 | 系統 (`services` / `kind`) | 仕事の種類。`llm`・`embedding`・`whisper` (文字起こし)・`ocr`・`faces`・`clip`・`tts` (読み上げ)・`separation` (音源の分離)・`upscale` (高解像度化)・`image-gen`・`video-gen`・`mesh-gen`・`dialogue` (音声対話)・`music`・`search` の 15。トークンの方針が挙げた系統だけ呼べる | 使える機能 (「チャット (LLM)」「文字起こし」「画像生成」など) | 方針の `services`・`/v1/capabilities` の `services[].kind` |
@@ -46,7 +46,7 @@ AI-Router の API・設定・ログに出てくる語と、その意味の対応
 | API の語 | 意味 | 画面では | 出てくる場所 |
 | --- | --- | --- | --- |
 | エンドポイントの表 | 行の一覧全体。`router.db` に置く。管理画面と CLI が編集する | モデル (画面のツリー。見出しは「バックエンド」) | `/admin/endpoints` |
-| 種類 (`service`) | 行の種類。`ollama`・`openai`・`anthropic`・`strata`・`whisper`・`yomitoku`・`face`・`clip`・`kokoro`・`separator`・`image-gen`・`music-gen`・`yue2-turbo`・`tts-wrapper`・`triposr`・`trellis2`・`hyperflow`・`embedding` の 17。**系統 (14) とは別の軸**: 種類がエンジンの名前で、系統が仕事の種類 | 種類 | 行の `service` |
+| 種類 (`service`) | 行の種類。`ollama`・`openai`・`anthropic`・`strata`・`whisper`・`yomitoku`・`face`・`clip`・`kokoro`・`separator`・`image-gen`・`music-gen`・`yue2-turbo`・`tts-wrapper`・`triposr`・`trellis2`・`hyperflow`・`haru-server`・`embedding` の 19。**系統 (15) とは別の軸**: 種類がエンジンの名前で、系統が仕事の種類 | 種類 | 行の `service` |
 | ファミリー (`family`) | 種類が話す約束 (プロトコル) の名前。画面には出ない | 画面には出ない | `deploy/ai-services.json` |
 | グループ (`group`) | 同じ GPU (物理リソース) を共有する行の名札。グループの量と、載せるモデルの大きさが分かれば、予算に入るだけ同じグループに一緒に載る。分からなければ 1 つずつ載る | GPU グループ (ツリーの 1 段目) | 行の `group`・`GET /admin/arbiter` |
 | 順番待ち (アービター) | GPU の割り振りの係。どのグループにどのモデルを載せるか・下ろすか・窓を出すかを決める | 状態の「GPU」 | `GET /admin/arbiter` |

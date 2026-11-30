@@ -318,7 +318,7 @@ curl -s -o /dev/null -w '%{http_code}\n' $B/status               # 401
 | GPU グループ | 既定は `gpu1`。別の機械なら、その機械の名前 (例 `remote1`) |
 | `license_note` | 任意。エンジンの版とライセンス (TripoSR は MIT) など。200 字まで |
 
-モデルの欄・同時に取る数の欄はありません。エンジンのロックのため、1 つずつ処理されます。呼び手が使う道は `POST /v1/jobs` の `kind: "mesh"` で、`params` は `format`・`mc_resolution`・`remove_background`・`foreground_ratio` です ([../ai-router.md](../ai-router.md#別の機械のエンジン-tts-wrappertriposrhyperflow))。
+モデルの欄・同時に取る数の欄はありません。エンジンのロックのため、1 つずつ処理されます。呼び手が使う道は `POST /v1/jobs` の `kind: "mesh"` で、`params` は `format`・`mc_resolution`・`remove_background`・`foreground_ratio` です ([../ai-router.md](../ai-router.md#別の機械のエンジン-tts-wrappertriposrtrellis2hyperflow))。
 
 ## 出どころ
 

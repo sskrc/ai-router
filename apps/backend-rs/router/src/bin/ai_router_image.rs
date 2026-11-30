@@ -22,7 +22,7 @@
 //!     -> {"width": W, "height": H}                 (the picture upright and no larger than E on its
 //!                                                    longer side, as a JPEG: what a model is shown)
 //! ai_router_image copy    --fd N --max-edge E --format png [--matte V] --out copy.png
-//!     -> {"width": W, "height": H}                 (the same as a PNG: with its alpha when it has one, or,
+//!     -> {"width": W, "height": H}                 (the same as a PNG: with its alpha when it has one that is not opaque everywhere, or,
 //!                                                    with `--matte V` (0 to 255), laid on grey V as 8-bit RGB;
 //!                                                    for an engine that wants the alpha or a flat picture)
 //! ai_router_image merge   --image output.png --alpha alpha.png --out final.png
@@ -228,7 +228,7 @@ fn merge(image_bytes: &[u8], alpha_bytes: &[u8], dir: &Path, out: &str) -> Resul
 enum CopyAs {
     /// A JPEG; an alpha channel is dropped (what is transparent shows as black).
     Jpeg,
-    /// A PNG, 8-bit, with its alpha if it has one.
+    /// A PNG, 8-bit, with its alpha if it has one that is not opaque everywhere (else RGB).
     Png,
     /// A PNG, 8-bit RGB, the picture laid on this grey.
     PngOnGrey(u8),
@@ -278,7 +278,9 @@ fn copy(bytes: &[u8], max_edge: u32, dir: &Path, out: &str, how: CopyAs) -> Resu
             Ok((rgb.width(), rgb.height()))
         }
         CopyAs::Png => {
-            let kept = if image.color().has_alpha() { shrunk_with_alpha(&image, max_edge) } else { shrink(DynamicImage::ImageRgb8(image.to_rgb8()), max_edge) };
+            // An alpha that is opaque everywhere says nothing and is not sent: an engine that reads "has an
+            // alpha" as "is cut out already" would skip its own background removal (trellis2-remove-background-2026-11-30.md).
+            let kept = if image.color().has_alpha() && !opaque_everywhere(&image) { shrunk_with_alpha(&image, max_edge) } else { shrink(DynamicImage::ImageRgb8(image.to_rgb8()), max_edge) };
             write_png(dir, out, &kept)?;
             Ok((kept.width(), kept.height()))
         }
@@ -289,6 +291,19 @@ fn copy(bytes: &[u8], max_edge: u32, dir: &Path, out: &str, how: CopyAs) -> Resu
             write_png(dir, out, &flat)?;
             Ok((flat.width(), flat.height()))
         }
+    }
+}
+
+/// Whether every pixel of `image` is opaque (a picture with no alpha is).
+fn opaque_everywhere(image: &DynamicImage) -> bool {
+    match image {
+        DynamicImage::ImageLumaA8(pixels) => pixels.pixels().all(|pixel| pixel[1] == u8::MAX),
+        DynamicImage::ImageRgba8(pixels) => pixels.pixels().all(|pixel| pixel[3] == u8::MAX),
+        DynamicImage::ImageLumaA16(pixels) => pixels.pixels().all(|pixel| pixel[1] == u16::MAX),
+        DynamicImage::ImageRgba16(pixels) => pixels.pixels().all(|pixel| pixel[3] == u16::MAX),
+        DynamicImage::ImageRgba32F(pixels) => pixels.pixels().all(|pixel| pixel[3] >= 1.0),
+        other if other.color().has_alpha() => other.to_rgba8().pixels().all(|pixel| pixel[3] == u8::MAX),
+        _ => true,
     }
 }
 

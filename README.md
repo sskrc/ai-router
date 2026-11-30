@@ -64,7 +64,7 @@ cp ai-router-deploy.toml.example ai-router-deploy.toml   # PUBLIC_BIND_ADDRESS �
 
 ## 別の機械のエンジン 3 つ (tts-wrapper・triposr・hyperflow)
 
-VOICEVOX・COEIROINK のラッパー (`tts-wrapper`)・TripoSR (`triposr`、画像から 3D のメッシュ)・HyperFlow (`hyperflow`、動画) の行を足せます。v0.8.0 から TRELLIS.2 (`trellis2`、画像から PBR テクスチャ付きの 3D メッシュ。[docs/backends/trellis2.md](docs/backends/trellis2.md)) も同じ扱いです。**この機械では動かしません**。インストーラは何も入れず、起こさず、既定の行にも載せません。運用者が別の機械で立てたエンジンを、管理画面で行の URL に書いて指します。呼び方と仕様は [docs/ai-router.md の「別の機械のエンジン」](docs/ai-router.md#別の機械のエンジン-tts-wrappertriposrhyperflow)と [docs/ai-service-protocols.md](docs/ai-service-protocols.md)、行の欄は [docs/ai-features.md](docs/ai-features.md) にあります。使う前に次を読んでください。
+VOICEVOX・COEIROINK のラッパー (`tts-wrapper`)・TripoSR (`triposr`、画像から 3D のメッシュ)・HyperFlow (`hyperflow`、動画) の行を足せます。v0.8.0 から TRELLIS.2 (`trellis2`、画像から PBR テクスチャ付きの 3D メッシュ。[docs/backends/trellis2.md](docs/backends/trellis2.md)) も同じ扱いです。**この機械では動かしません**。インストーラは何も入れず、起こさず、既定の行にも載せません。運用者が別の機械で立てたエンジンを、管理画面で行の URL に書いて指します。呼び方と仕様は [docs/ai-router.md の「別の機械のエンジン」](docs/ai-router.md#別の機械のエンジン-tts-wrappertriposrtrellis2hyperflow)と [docs/ai-service-protocols.md](docs/ai-service-protocols.md)、行の欄は [docs/ai-features.md](docs/ai-features.md) にあります。使う前に次を読んでください。
 
 - **ライセンスと規約は、AI-Router が判断しません。運用者と呼び手の責任です。**
   - VOICEVOX・COEIROINK は、キャラクターごとに利用規約 (クレジットの表記・商用の可否・用途の制限) が違います。AI-Router は声を断らず、クレジットも足しません。声を選び、できた音を使う側が、そのキャラクターの規約に従ってください。

@@ -23,7 +23,7 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 - **ファイルは預からない** ([作業ディレクトリと結果の記憶](#作業ディレクトリと結果の記憶)): 録音・画像・ジョブの入力は要求の本文で受け、要求が終われば消す。残すのは、結果の文字の記憶 (`memo`) だけ
 - AI サービスの API (R5): 文字起こし `POST /v1/audio/transcriptions`・読み上げ `POST /v1/audio/speech`・画像の生成 `POST /v1/images/generations` (OpenAI 互換)・`POST /v1/ocr`・`/v1/faces`・`/v1/clip/image`・`/v1/clip/text` (独自)。どれもトークンの方針・クラス・窓・同時実行数・行の順番を通る
 - ジョブ: `POST /v1/jobs` の 1 本 (`separation`・`music`・`cover`・`upscale`・`image`・`video`・`mesh`)。入力は本文の multipart、進み具合と出力は同じ接続の `multipart/mixed` の流れで受ける。`upscale` (高解像度化) は、表の行ではなく、この機械の realesrgan-ncnn-vulkan を AI-Router が動かす。呼び手が切れれば取り消す
-- 別の機械のエンジン 3 つ (段 P0a〜V1・L1): VOICEVOX・COEIROINK のラッパー `tts-wrapper` (既存の `POST /v1/audio/speech` と声の一覧)・TripoSR `triposr` (ジョブ `mesh`)・HyperFlow `hyperflow` (ジョブ `video`)。エンジンの API をそのまま話し、この機械には何も入れない。ほかに、llama-server の router mode の行 (`router_mode`) を下ろす ([別の機械のエンジン](#別の機械のエンジン-tts-wrappertriposrhyperflow))
+- 別の機械のエンジン 3 つ (段 P0a〜V1・L1): VOICEVOX・COEIROINK のラッパー `tts-wrapper` (既存の `POST /v1/audio/speech` と声の一覧)・TripoSR `triposr` (ジョブ `mesh`)・HyperFlow `hyperflow` (ジョブ `video`)。エンジンの API をそのまま話し、この機械には何も入れない。ほかに、llama-server の router mode の行 (`router_mode`) を下ろす ([別の機械のエンジン](#別の機械のエンジン-tts-wrappertriposrtrellis2hyperflow))
 - Web 検索 (W1): `POST /v1/search` (独自)。この機械の SearXNG に語を渡し、結果を返す。SearXNG が言えば、その答え・情報の箱・候補も返す (W9)。結果の URL には取りに行かない。語と結果はログに残さない ([Web 検索](#web-検索-post-v1search))
 
 - クライアント (C1): クレート `ai-router-client` (型つきのクライアント)。呼び手のアプリは `GET /v1/capabilities` を読み、AI の機能を答えのとおりに出す ([アプリからつなぐ](#アプリからつなぐ-ai-router-client))
@@ -669,7 +669,7 @@ OpenAI の文字起こし。multipart で、録音は `file`。音声か動画�
 
 OpenAI の読み上げ。JSON `{"model", "input", "voice", "speed", "response_format", "priority"}`。`input` は 4,096 字まで (`input_too_long`)。エンジンが 1 回に取る 1,000 字を超える分は、文の終わりで切って順に読み、1 つの WAV に繋ぎます。`voice` はエンジンの声の `id` (無ければ先頭の声。ほかは `unknown_voice`)。`speed` は 0.5 から 2.0 (`invalid_speed`)。`response_format` は `wav` だけ (ほかの形は `unsupported_response_format`)。`pitch` (−1〜1)・`intonation` (0〜4)・`volume` (0〜4)・`pre_phoneme_length` と `post_phoneme_length` (声の前と後の無音、0〜5 秒)・`kana` (かな記法で読む。切らずに 1 回で送り、1,000 字を超えると `input_too_long`) は `tts-wrapper` の行だけの設定で、他の行では読み捨てて `X-AI-Ignored` に書き (範囲と既定は `GET /v1/engines` の `tts.params`)、範囲外は `invalid_pitch`・`invalid_intonation`・`invalid_volume`・`invalid_phoneme_length`、ラッパーが記法を読めなければ `422 invalid_kana` で、誤りの位置を `error.problems` に入れます ([api/reference.md](api/reference.md))。答えは `audio/wav` (PCM 16 bit。モノラルか、`tts-wrapper` の行ならステレオもある)。声の言語は、エンジンの声の一覧から付けます。
 
-`tts-wrapper` の行 (VOICEVOX・COEIROINK) では、声の `id` は **`voicevox.<数>`・`coeiroink.<数>`** です (`GET /v1/engines` の `tts.voices` が出す。数は 10 桁までの整数で、符号・先頭の 0 は不可)。`voicevox.<数>` の形の声は、一覧に無くても形の検査だけで通してラッパーへ送ります (VOICEVOX は動いているときだけ一覧が分かり、一覧を聞くことが VOICEVOX を起動するため)。そのスタイルをラッパーが知らなければ `400 unknown_voice`、ラッパーのそのほかの失敗は `502 upstream_error` です。声のキャラクターごとの利用規約は、AI-Router は判断しません ([別の機械のエンジン](#別の機械のエンジン-tts-wrappertriposrhyperflow))。
+`tts-wrapper` の行 (VOICEVOX・COEIROINK) では、声の `id` は **`voicevox.<数>`・`coeiroink.<数>`** です (`GET /v1/engines` の `tts.voices` が出す。数は 10 桁までの整数で、符号・先頭の 0 は不可)。`voicevox.<数>` の形の声は、一覧に無くても形の検査だけで通してラッパーへ送ります (VOICEVOX は動いているときだけ一覧が分かり、一覧を聞くことが VOICEVOX を起動するため)。そのスタイルをラッパーが知らなければ `400 unknown_voice`、ラッパーのそのほかの失敗は `502 upstream_error` です。声のキャラクターごとの利用規約は、AI-Router は判断しません ([別の機械のエンジン](#別の機械のエンジン-tts-wrappertriposrtrellis2hyperflow))。
 
 #### POST /v1/audio/accent-phrases・GET /v1/audio/voices/{id}/*
 
@@ -815,7 +815,7 @@ HyperFlow H3 Flash (`hyperflow` の行。別の機械のエンジン) が作り�
 - **失敗**: エンジンの失敗・出力が違う形 (出力の道が別のジョブのもの・WebM でない・長さが合わない) は `engine_failed` (エンジンの言葉は答えに出さずログに残す)。
 - **向こうに残るもの**: 動画を取ったあと、AI-Router は `DELETE /api/jobs/<id>` で向こうのジョブと `out/<id>.webm` を消させます (最善で、どの答えも無視。道が無い古い版では、`out/<id>.webm` が増え続け、片づけは向こうの運用者の仕事です)。
 - **メモリ不足**: エンジンのジョブが `code: out_of_memory` で失敗すれば、呼び手のジョブは `out_of_memory` (短く・小さくして頼み直す)。ほかの `code` と `code` の無い失敗は `engine_failed`。
-- **ライセンス**: 重みは MiniMax H3 Community License です。地域の制限と AI 生成の明示・表示の義務は AI-Router が判断せず、運用者と呼び手の責任です ([別の機械のエンジン](#別の機械のエンジン-tts-wrappertriposrhyperflow))。
+- **ライセンス**: 重みは MiniMax H3 Community License です。地域の制限と AI 生成の明示・表示の義務は AI-Router が判断せず、運用者と呼び手の責任です ([別の機械のエンジン](#別の機械のエンジン-tts-wrappertriposrtrellis2hyperflow))。
 
 細かい決め (開始の答えが届かないときの二重の開始の防ぎ方・出力の道の検査ほか) は [ai-service-protocols.md](ai-service-protocols.md) の `hyperflow` の節です。
 
@@ -833,7 +833,7 @@ TripoSR (`triposr` の行。別の機械のエンジン) が、1 枚の画像か
 値の誤り・知らない名前・型の違いは、頼むときに `400 invalid_params` です。
 
 - **段**: `uploading` (画像を子が整えて送る)・`generating`・`receiving`。進み具合 (`progress`) はありません。
-- **画像**: 呼び手の画像は AI-Router が読みません。`ai_router_image` (子) が向きを直し、長辺 2,048 以内の PNG に書き直したものだけを送ります。透明の扱いは `remove_background` で変わります: 真 (既定) なら alpha を残した RGBA (縮めるときは alpha を前乗算して縮め、戻すので、透明な縁が暗くなりません)、偽なら灰 (128) に合成した 8 ビット RGB です (エンジンの文書が alpha の読み方を書いていないための決めで、本物での確認はまだです)。子が入っていない機械では、**頼むときに** `503 model_down` です。読めない・大きすぎる画像は、頼むときに `400 unreadable_image`・`400 image_too_large` で断ります。
+- **画像**: 呼び手の画像は AI-Router が読みません。`ai_router_image` (子) が向きを直し、長辺 2,048 以内の PNG に書き直したものだけを送ります。透明の扱いは `remove_background` で変わります: 真 (既定) なら alpha を残した RGBA (どこも不透明な alpha は付けずに RGB。縮めるときは alpha を前乗算して縮め、戻すので、透明な縁が暗くなりません)、偽なら灰 (128) に合成した 8 ビット RGB です (エンジンの文書が alpha の読み方を書いていないための決めで、本物での確認はまだです)。子が入っていない機械では、**頼むときに** `503 model_down` です。読めない・大きすぎる画像は、頼むときに `400 unreadable_image`・`400 image_too_large` で断ります。
 - **失敗**: エンジンが CUDA のメモリ不足 (507) と答えれば `out_of_memory` (自動で下げて再試行しない)。ほかのエンジンの失敗・形の違う出力は `engine_failed`。
 - **取り消し**: `DELETE` で記録と出力はすぐ消えますが、エンジンの推論は止まらないので、**行の枠とモデルの使用は、エンジンへの要求が返るまで手放しません** (次のジョブは、その後に始まります)。
 - **応答が無いとき**: 要求が時間切れ (330 秒) になったり、エンジンの応答が始まる前に接続が切れたりしたとき、エンジンは推論を続けていることがあります。そのときは `POST /unload` (推論が終わるまで答えない) を最大 10 分待ってから順番を手放します (モデルは RAM へ退く)。エンジンの応答が始まったあとの失敗 (本文が遅い・途中で切れる・HTTP の誤り・形の違う出力) と、接続できなかったときは、推論が終わっているので待ちません。
@@ -844,9 +844,9 @@ TripoSR (`triposr` の行。別の機械のエンジン) が、1 枚の画像か
 
 **TRELLIS.2** (`trellis2` の行) でも、同じ `kind: "mesh"` で PBR テクスチャ付きのメッシュを作れます。エンジンの非同期のジョブ (`POST /api/jobs`) を AI-Router が追い、エンジンの段 (`sparse_structure`・`shape`・`texture`・`bake` など) と進み具合をそのままジョブの `progress` に出します。`params` はエンジンのもの (`pipeline`・`seed`・段ごとの steps と guidance・`decimation_target`・`texture_size`・`texture_format`・`remesh`・`remove_background`・`foreground_ratio`) で、画像の透明はいつも保ちます。全体で 30 分、GPU の順番はパイプラインごとの大きさ (エンジンの `/api/info` の実測) で取ります。行の選び方 (`engine`・`params` の欄) と細かい決めは [backends/trellis2.md](backends/trellis2.md) です。
 
-### 別の機械のエンジン (tts-wrapper・triposr・hyperflow)
+### 別の機械のエンジン (tts-wrapper・triposr・trellis2・hyperflow)
 
-VOICEVOX・COEIROINK のラッパー (`tts-wrapper`)・TripoSR (`triposr`)・HyperFlow (`hyperflow`) は、**AI-Router の機械では動かしません**。運用者が別の機械で立てたエンジンを、行の URL で指します。**セットアップは何も入れず・起こさず**、既定の行の表にも載りません (`deploy/ai-services.json` の 3 サービスは `runtime`・`unit`・`install`・`port` を持ちません)。行は管理画面で足します。エンジンの API をそのまま話します (`/api/ai/*` の約束ではありません)。
+VOICEVOX・COEIROINK のラッパー (`tts-wrapper`)・TripoSR (`triposr`)・TRELLIS.2 (`trellis2`)・HyperFlow (`hyperflow`) は、**AI-Router の機械では動かしません**。運用者が別の機械で立てたエンジンを、行の URL で指します。**セットアップは何も入れず・起こさず**、既定の行の表にも載りません (`deploy/ai-services.json` のこれらのサービスは `runtime`・`unit`・`install`・`port` を持ちません)。行は管理画面で足します。エンジンの API をそのまま話します (`/api/ai/*` の約束ではありません)。
 
 | 系統 (サービス) | 仕事の種類 | 呼び方 | 行の URL の例 |
 | --- | --- | --- | --- |
@@ -855,7 +855,7 @@ VOICEVOX・COEIROINK のラッパー (`tts-wrapper`)・TripoSR (`triposr`)・Hyp
 | `trellis2` | `mesh-gen` | `POST /v1/jobs` の `kind: "mesh"` (`engine: "trellis2"` か TRELLIS.2 の `params`) | `http://<機械>:8000` |
 | `hyperflow` | `video-gen` | `POST /v1/jobs` の `kind: "video"` | `http://<機械>:7861` |
 
-- **鍵**: 3 つとも、エンジンの API キーを行の `api_key` に書くと、**`X-API-Key`** で行の URL にだけ送ります (ほかの系統の `Authorization: Bearer` とは別)。`api_key` は秘密で、管理画面は保存したあとの値を見せません。
+- **鍵**: どれも、エンジンの API キーを行の `api_key` に書くと、**`X-API-Key`** で行の URL にだけ送ります (ほかの系統の `Authorization: Bearer` とは別)。`api_key` は秘密で、管理画面は保存したあとの値を見せません。
 - **私的なネットワークだけ**: 行の URL が公開アドレスなら、鍵があってもなくても設定の検査が `needs_private_address` で断ります (ループバック・私的アドレス・私的な名前は通る)。TLS のプロキシを置くなら、その私的な名前を URL に書きます。エンジンの認証は鍵 1 つだけで、HTTPS ではありません。向こうの機械では、AI-Router の機械のアドレスだけを通してください。
 - **利用規約は AI-Router が判断しません**: VOICEVOX・COEIROINK のキャラクターごとの規約 (クレジット・商用・用途)、HyperFlow の重み (MiniMax H3 Community License: 地域の制限・AI 生成の明示・表示の義務) は、運用者と呼び手の責任です。AI-Router は声を断らず、クレジットも AI 生成の印も足しません。管理者は行の `license_note` に自分の言葉で書けます (`GET /v1/engines` には出ません)。
 - **向こうに残るもの**: エンジンの側に、生成した音・動画・メッシュが残ることがあります (HyperFlow の古い版は消す道が無く、増え続けます)。

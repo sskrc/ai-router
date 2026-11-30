@@ -400,7 +400,7 @@ curl -s -H "$H" -X POST $B/unload              # 200 {"stopped": [...]}
 | GPU グループ | GPU 版は GPU のグループ、CPU 版は専用のグループ (例 `voice-cpu`)。既定は `gpu1` |
 | `license_note` | 任意。使ってよい声の範囲や表記の約束 (200 字まで)。`GET /v1/engines` には出ない |
 
-モデルの欄・同時に取る数の欄はありません (1 回に 1 つずつ)。呼び手が使う道は `POST /v1/audio/speech` と `GET /v1/engines` の `tts.voices` ([../ai-router.md](../ai-router.md#別の機械のエンジン-tts-wrappertriposrhyperflow))。声の `id` は `voicevox.<数>`・`coeiroink.<数>` です。`voicevox.<数>` の形の声は、一覧に無くても形の検査だけで通してラッパーに送ります (一覧を聞くことが VOICEVOX を起動するため)。ラッパーがそのスタイルを知らなければ `400 unknown_voice` です。`coeiroink.<数>` の声は一覧にあるものだけが通ります。
+モデルの欄・同時に取る数の欄はありません (1 回に 1 つずつ)。呼び手が使う道は `POST /v1/audio/speech` と `GET /v1/engines` の `tts.voices` ([../ai-router.md](../ai-router.md#別の機械のエンジン-tts-wrappertriposrtrellis2hyperflow))。声の `id` は `voicevox.<数>`・`coeiroink.<数>` です。`voicevox.<数>` の形の声は、一覧に無くても形の検査だけで通してラッパーに送ります (一覧を聞くことが VOICEVOX を起動するため)。ラッパーがそのスタイルを知らなければ `400 unknown_voice` です。`coeiroink.<数>` の声は一覧にあるものだけが通ります。
 
 ## 出どころ
 

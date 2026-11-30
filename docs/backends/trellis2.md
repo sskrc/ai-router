@@ -58,7 +58,7 @@ AI-Router の `trellis2` の行は、次の場面でエンジンを呼びます�
 2. **メッシュを作る**: 呼び手の `POST /v1/jobs` (`kind: "mesh"`) を AI-Router がジョブとして受け、受けるときに `GET /api/info` でパイプラインを確かめ、エンジンのジョブ (`POST /api/jobs`) を作り、1 秒ごとに聞き、できた `/out/<id>.<format>` を取って、`DELETE /api/jobs/<id>` で消させます。
 3. **下ろす**: GPU のグループを他のモデルに渡すとき、`POST /api/offload`。
 
-画像は、呼び手のファイルをそのまま送らず、画像を読む子のプログラム (`ai_router_image`) が向き・大きさ (長辺 2,048 まで) を整えた **PNG** にして base64 で送ります (56 MiB まで)。**透明はいつも保ちます** (`remove_background` が `false` でも灰色に合成しません)。TRELLIS.2 は透明を物体の形として使うためです (TripoSR の行は、背景を除かないときに灰色に合成します)。
+画像は、呼び手のファイルをそのまま送らず、画像を読む子のプログラム (`ai_router_image`) が向き・大きさ (長辺 2,048 まで) を整えた **PNG** にして base64 で送ります (56 MiB まで)。**透明はいつも保ちます** (`remove_background` が `false` でも灰色に合成しません)。TRELLIS.2 は透明を物体の形として使うためです (TripoSR の行は、背景を除かないときに灰色に合成します)。どこも不透明な alpha (スクリーンショットなどに多い) は付けずに RGB で送ります。中身の無い alpha を「切り抜き済み」と読まれて、`remove_background: true` の背景除去が飛ばされないためです。
 
 ## エンドポイント
 
@@ -116,12 +116,25 @@ TRELLIS.2 は段ごとにモデルを載せ降ろしするので、待機中は�
 | `texture_size` | 512・1024・2048・4096 | 2048 |
 | `texture_format` | `webp`・`png` | `webp` |
 | `remesh` | 真偽値 | `true` |
-| `remove_background` | 真偽値 | `true` |
+| `remove_background` | 真偽値。エンジンへそのまま送る。`true`: 画像に透明が無ければエンジンが BiRefNet で背景を除く (透明があれば、それを物体の形として使う)。`false`: 除かない (透明の無い画像は四角全体が物体になる) | `true` |
 | `foreground_ratio` | 0.5〜1.0 | 1.0 |
 
-範囲の外・知らない欄 (TripoSR の `mc_resolution` も) は、ジョブが待つ前に `400 invalid_params` です。
+範囲の外・知らない欄 (TripoSR の `mc_resolution` も) は、ジョブが待つ前に `400 invalid_params` です。真偽値の欄 (`remesh`・`remove_background`) は JSON の `true`・`false` だけで、`"false"` のような文字列も `400 invalid_params` です。
 
 **行の選び方**: `engine` (`triposr`・`trellis2`) か `model` (行の id) を書けば、その行です。どちらも書かなければ、`params` の欄で系統を決めます。`mc_resolution` があれば `triposr`、上の表の TRELLIS.2 だけの欄 (`pipeline`・`seed`・`*_steps`・`*_guidance`・`decimation_target`・`texture_size`・`texture_format`・`remesh`) があれば `trellis2`、共通の欄 (`format`・`remove_background`・`foreground_ratio`) だけなら、どちらの行でも。前から `mc_resolution` を送っている呼び手は、`trellis2` の行が表に増えても TripoSR のままです。
+
+**`remove_background` だけでは TRELLIS.2 に決まりません**: 共通の欄なので、`{"remove_background": false}` だけのジョブは、`triposr` の行が表にあればそちらへ行くことがあり、そのときは透明が灰色に合成されます (TripoSR の扱い)。TRELLIS.2 の扱い (透明を保つ) が要る呼び手は、`engine: "trellis2"` を書いてください。同じ TRELLIS.2 のエンジンを `triposr` の行 (互換の道) でも登録しているときも同じです。
+
+### 呼び手の例
+
+```sh
+curl -sS -N "$AI_ROUTER_URL/v1/jobs" -H "Authorization: Bearer $AI_ROUTER_TOKEN" \
+  -F 'spec={"kind": "mesh", "engine": "trellis2", "params": {"pipeline": "512", "seed": 7, "format": "glb", "remove_background": true, "texture_size": 2048}};type=application/json' \
+  -F "input=@chair.png"
+# → 200 multipart/mixed; boundary=…   (ジョブが終わるまで流れ続ける)
+```
+
+応答は他のジョブと同じ `multipart/mixed` の流れです。`{"type":"progress","state":"running","stage":…,"progress":…}` の `stage` と `progress` はエンジンの段と進み具合そのもの (`loading`・`sparse_structure`・`shape`・`texture`・`decode`・`bake` など)、成果物の part は `mesh.glb` (`model/gltf-binary`) か `mesh.obj` (`model/obj`) が 1 つ、最後が `{"type":"done"}` か `{"type":"failed","error":{"code",…}}` です。流れの形と取り消し (接続を切る) は [../api/reference.md の「ジョブ」](../api/reference.md#315-ジョブ-v1jobs) にあります。トークンの方針の `services` に `mesh-gen` と、`jobs` が要ります。エンジンが受ける範囲 (パイプラインの名前など) は `GET /v1/engines` の `mesh-gen.trellis2` で見られます。
 
 ### ジョブの流れ
 

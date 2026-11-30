@@ -456,7 +456,7 @@ curl -sS -N $AI_ROUTER_URL/v1/jobs -H "Authorization: Bearer $AI_ROUTER_TOKEN" \
 - 要求の前に断れるもの (方針の `jobs` が `false` → `403 jobs_not_allowed`・種類が無い・大きすぎる・欄の範囲・入力の種類) は、今までと同じ形の 4xx で返し、流れは始まりません。
 - **呼び手が切れたら取り消し**: エンジンのジョブも消し (GPU を使い続けない)、作業ファイルを消します。
 - **ルーターが途中で止まれば流れが切れます**。呼び手はそのジョブを失敗 (`router_restarted`) として扱い、利用者がやり直します (自動ではやり直しません)。`ai-router-client` は、`done`・`failed` が無いまま流れが終わると `Failed { code: "router_restarted" }` を 1 回出します。
-- 要求の欄: `kind` (必須)・`model` (行の id か `model` の名前。書かなければ AI-Router が選ぶ)・`engine` (曲の系統)・`params`・`priority` (既定 `user_job`)。知らない欄は `400 invalid_params` (`params` の中) か `invalid_spec` (外側)。
+- 要求の欄: `kind` (必須)・`model` (行の id か `model` の名前。書かなければ AI-Router が選ぶ)・`engine` (曲とメッシュの系統: `music`・`cover` は `music-gen`・`yue2-turbo`、`mesh` は `triposr`・`trellis2`)・`params`・`priority` (既定 `user_job`)。知らない欄は `400 invalid_params` (`params` の中) か `invalid_spec` (外側)。
 - 頼むときに確かめられることは、順番を待たずに `400` で返します (入力の種類・欄の範囲・エンジンが言う能力)。
 
 | `kind` | 要る系統 | 入力 | `params` | 出力 |
@@ -471,7 +471,7 @@ curl -sS -N $AI_ROUTER_URL/v1/jobs -H "Authorization: Bearer $AI_ROUTER_TOKEN" \
 - 入力が要るのに無いと `400 input_missing`、要らないのに書くと `400 input_not_expected`。系統が方針に無ければ `403 service_not_allowed`。方針の `jobs` が `false` だと `403 jobs_not_allowed`。
 - 順番: ジョブはトークンとクラスごとの同時実行数に数え、行の枠をクラスの順で待ちます。エンジンは 1 つずつしか受けないので、2 件目は `queued` のまま待ちます (最長 30 分で `failed` / `model_busy`)。`upscale` は `batch` と窓を受けません (`400 batch_not_supported`・`window_not_supported`)。
 - `failed` の `error.code` (最後の出来事): `engine_failed`・`conversion_failed`・`unreadable_image`・`image_too_large`・`out_of_memory` (メッシュ: TripoSR の行は `mc_resolution` を下げて、TRELLIS.2 の行は `pipeline` を `512` にするか別の `seed` で頼み直す。動画: エンジンのジョブが `code: out_of_memory` で失敗した。短く・小さくして頼み直す)・`audio_too_long`・`model_busy`・`file_too_large` (出力が 1 ファイルの上限に収まらない)・`internal`。出力は残りません。
-- 別の機械のエンジン (`tts-wrapper`・`triposr`・`hyperflow`) の行で動くもの (読み上げの声・`mesh`・`video`) の仕様と注意は [ai-router.md の「別の機械のエンジン」](../ai-router.md#別の機械のエンジン-tts-wrappertriposrhyperflow) にあります。
+- 別の機械のエンジン (`tts-wrapper`・`triposr`・`trellis2`・`hyperflow`) の行で動くもの (読み上げの声・`mesh`・`video`) の仕様と注意は [ai-router.md の「別の機械のエンジン」](../ai-router.md#別の機械のエンジン-tts-wrappertriposrtrellis2hyperflow) にあります。
 
 ### 3.16 音声対話 GET /v1/dialogue
 

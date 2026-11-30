@@ -275,7 +275,7 @@ YuE2 が書き、読む ABC 記譜法の方言です。正本は YuE2 のスキ�
 
 ## 自分の API で話すエンジン (tts-wrapper・triposr・hyperflow・haru-server)
 
-次の 4 つの系統は、この文書の約束ではなく、**エンジンの API そのもの**で話します (`yue2-turbo` と同じ考え方。方針は new-backends-2026-11-15.md)。4 つとも別の機械で動かし、このリポジトリは入れも起こしもしません。共通の決めは次のとおりです。節は、段 T1・M1・V1 が書きました。呼び手から見た使い方は [ai-router.md の「別の機械のエンジン」](ai-router.md#別の機械のエンジン-tts-wrappertriposrhyperflow)です。
+次の 4 つの系統は、この文書の約束ではなく、**エンジンの API そのもの**で話します (`yue2-turbo` と同じ考え方。方針は new-backends-2026-11-15.md)。4 つとも別の機械で動かし、このリポジトリは入れも起こしもしません。共通の決めは次のとおりです。節は、段 T1・M1・V1 が書きました。呼び手から見た使い方は [ai-router.md の「別の機械のエンジン」](ai-router.md#別の機械のエンジン-tts-wrappertriposrtrellis2hyperflow)です。
 
 - 行の「API キー」があれば、**`X-API-Key`** で行の URL にだけ送ります (4 つのエンジンはどれもこれを読みます。ほかの系統の `Authorization: Bearer` は変わりません)。
 - 行の URL は**ループバックか私的アドレス**だけです。鍵があっても、公開アドレスの URL は設定の検査が断ります (`needs_private_address`)。TLS のプロキシを置くなら、その私的な名前を書きます。

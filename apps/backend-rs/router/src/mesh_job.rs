@@ -15,7 +15,7 @@
 //!   and writes it again as a PNG, upright, at most [`PICTURE_MAX_EDGE`] on its long
 //!   side (`Upscaler::copy_png`, the child's `copy --format png`), and that is what the engine is sent,
 //!   never the caller's bytes. With `remove_background` the engine's rembg can use a transparency,
-//!   so the alpha stays (RGBA); without it the engine would read a transparent area as whatever
+//!   so the alpha stays (RGBA; an alpha opaque everywhere is not sent, as it says nothing); without it the engine would read a transparent area as whatever
 //!   colour lies under it, so the picture is laid on a grey of [`MATTE_GREY`] (128, the colour TripoSR
 //!   itself fills a background with) as 8-bit RGB. The engine's documentation does not say how it
 //!   reads an alpha, so this is the reasoning, to be confirmed on a real engine. The pixels, sides and
@@ -63,7 +63,9 @@
 //!   `png`), `remesh`, `remove_background`, `foreground_ratio` (0.5 to 1.0, 1.0). TripoSR's
 //!   `mc_resolution` is `400 invalid_params` here, as TRELLIS.2's fields are on a `triposr` row.
 //! - **The picture** is the child's PNG as for TripoSR, but **its transparency is always kept**:
-//!   TRELLIS.2 reads it as the object's outline, and a grey under it would be taken for the object.
+//!   TRELLIS.2 reads it as the object's outline, and a grey under it would be taken for the object. An
+//!   alpha opaque everywhere is not sent: the engine would take it for a picture cut out already and skip
+//!   its own background removal (trellis2-remove-background-2026-11-30.md).
 //! - **The job's id is the router's** (`Run::id`), so a start whose answer is lost is sent again
 //!   without making a second job. The engine's `stage` and `progress` are the job's own.
 //! - **30 minutes in all** (`trellis2::JOB_MAX_WAIT`): the engine's queue and its own minutes.

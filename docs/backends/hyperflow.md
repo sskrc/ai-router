@@ -414,7 +414,7 @@ curl -s -o /dev/null -w '%{http_code}\n' $B/api/status               # 401
 | `max_duration` | 最も長い動画 (秒)。5〜600、既定 6。`frames` は「`max_duration` × 24」以下に切られる (6 秒なら全部、5 秒なら 124 フレームは頼めない) |
 | `license_note` | 任意。重みのライセンスの要約や、表示の義務など (200 字まで)。`GET /v1/engines` には出ない |
 
-モデルの欄・同時に取る数の欄はありません (1 つずつ)。呼び手が使う道は `POST /v1/jobs` の `kind: "video"` です ([../ai-router.md](../ai-router.md#別の機械のエンジン-tts-wrappertriposrhyperflow))。`input.file_id` の画像は任意で、あれば `i2v`、なければ `t2v` です。
+モデルの欄・同時に取る数の欄はありません (1 つずつ)。呼び手が使う道は `POST /v1/jobs` の `kind: "video"` です ([../ai-router.md](../ai-router.md#別の機械のエンジン-tts-wrappertriposrtrellis2hyperflow))。`input.file_id` の画像は任意で、あれば `i2v`、なければ `t2v` です。
 
 ## 出どころ
 
