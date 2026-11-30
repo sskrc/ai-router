@@ -49,7 +49,7 @@ pub enum RowField {
     /// `haru-server`: the longest dialogue session (`AiEndpoint::max_session_seconds`).
     MaxSessionSeconds,
     /// The engine's version and licence, in the admin's words
-    /// (`image-gen`, `music-gen`, `yue2-turbo`, `tts-wrapper`, `triposr`, `hyperflow`, `haru-server`).
+    /// (`image-gen`, `music-gen`, `yue2-turbo`, `tts-wrapper`, `triposr`, `trellis2`, `hyperflow`, `haru-server`).
     LicenseNote,
     /// `separation`: the models of the engine users may ask for (U).
     AllowedModels,
@@ -157,6 +157,9 @@ pub fn traits(service: &str) -> Option<ServiceTraits> {
                     // (the engine's lock, the one job at a time).
                     Family::TtsWrapper => vec![RowField::LicenseNote],
                     Family::Triposr => vec![RowField::LicenseNote],
+                    // TRELLIS.2 has a queue of its own; the router gives it one job at a time all the
+                    // same, since the GPU's turn is the router's to give (trellis2-mesh-2026-11-30.md).
+                    Family::Trellis2 => vec![RowField::LicenseNote],
                     Family::Hyperflow => vec![RowField::LicenseNote, RowField::MaxDuration],
                     // A dialogue row takes sessions at once as its `max_parallel` says (one
                     // GPU holds one model, a session is one stream of its frames), for at
@@ -215,7 +218,7 @@ fn llm_row_fields(provider: LlmProvider) -> Vec<RowField> {
 }
 
 /// Whether the engine of `service` speaks an API of its own (`tts-wrapper`,
-/// `triposr`, `hyperflow`, `haru-server`), so that a row of it is to be at a loopback or
+/// `triposr`, `trellis2`, `hyperflow`, `haru-server`), so that a row of it is to be at a loopback or
 /// private address, key or no key ([`crate::config::check_ai_endpoints`],
 /// `Invalid::NeedsPrivateAddress`). By the family, never by the engine's name.
 pub fn speaks_own_api(service: &str) -> bool {
@@ -329,8 +332,9 @@ mod tests {
         let line = |service: &str| traits(service).unwrap();
         assert_eq!(line("tts-wrapper").fields, [LicenseNote]);
         assert_eq!(line("triposr").fields, [LicenseNote]);
+        assert_eq!(line("trellis2").fields, [LicenseNote]);
         assert_eq!(line("hyperflow").fields, [LicenseNote, MaxDuration]);
-        for (service, family) in [("tts-wrapper", Family::TtsWrapper), ("triposr", Family::Triposr), ("hyperflow", Family::Hyperflow)] {
+        for (service, family) in [("tts-wrapper", Family::TtsWrapper), ("triposr", Family::Triposr), ("trellis2", Family::Trellis2), ("hyperflow", Family::Hyperflow)] {
             let line = line(service);
             let row = AiEndpoint::new(service, "http://10.0.0.5:9000", "gpu1");
             assert_eq!(line.family, family);
@@ -411,7 +415,7 @@ mod tests {
             errors
         };
         let refused = || vec![SettingError::new("ai_endpoints.0.url", Invalid::NeedsPrivateAddress)];
-        for service in ["tts-wrapper", "triposr", "hyperflow", "haru-server"] {
+        for service in ["tts-wrapper", "triposr", "trellis2", "hyperflow", "haru-server"] {
             for url in [
                 "http://1.1.1.1:8000",
                 "http://8.8.8.8:8000",

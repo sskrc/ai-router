@@ -715,3 +715,21 @@ async fn the_engines_of_their_own_api_are_measured() {
     assert_eq!(turbo.requests("submit"), 1);
     assert!(metric(result(&report, "turbo"), "duration_ms") > 0.0);
 }
+
+/// A TRELLIS.2 row is measured by one job of the defaults (`512`, a glb), its mesh taken and checked, and the
+/// job let go on the engine.
+#[tokio::test]
+async fn a_trellis2_row_is_measured_by_one_job_of_its_defaults() {
+    use ai_router_core::ai_service_client::mock_trellis2::MockTrellis2;
+    let engine = MockTrellis2::start().await;
+    let env = Env::new(json!([{"service": "trellis2", "url": engine.url, "id": "trellis", "group": "g1"}]));
+    let token = admin(&env).await;
+    let report = run(&env, &token, Some(&["trellis"])).await;
+    let one = result(&report, "trellis");
+    assert_eq!(one["status"], "ok", "{one}");
+    assert!(metric(one, "duration_ms") > 0.0);
+    let sent = engine.last_start().unwrap();
+    assert_eq!((sent["pipeline"].as_str(), sent["format"].as_str()), (Some("512"), Some("glb")));
+    assert!(engine.last_image().is_some_and(|image| image.len() > 100_000), "the 512x512 sample");
+    assert_eq!((engine.requests("create"), engine.requests("out"), engine.deleted().len()), (1, 1, 1));
+}

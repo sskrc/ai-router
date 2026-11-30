@@ -192,14 +192,43 @@ pub struct DialogueEngines {
     pub default_voice: Option<String>,
 }
 
-/// What a `mesh` job may ask for.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// What a `mesh` job may ask for: of a `triposr` engine (the fields of before, empty and 0 when no such
+/// engine answers) and of a `trellis2` one (`trellis2`, absent when none answers, and from a router of before).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct MeshEngines {
     /// The files it makes (`params.format`): `glb`, `obj`.
     pub formats: Vec<String>,
     /// The coarsest and the finest marching-cubes grid (`params.mc_resolution`).
     pub min_mc_resolution: u32,
     pub max_mc_resolution: u32,
+    /// What a job on a TRELLIS.2 engine takes (`"engine": "trellis2"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trellis2: Option<Trellis2Engines>,
+}
+
+/// What a `mesh` job on a TRELLIS.2 engine takes: the documented bounds, and the pipelines the
+/// answering engines run (each its `/api/info`'s; the documented two when it does not say).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Trellis2Engines {
+    pub formats: Vec<String>,
+    /// `params.pipeline`: `512`, `1024_cascade`, and what an engine was started with besides.
+    pub pipelines: Vec<String>,
+    /// `params.ss_steps`, `shape_steps`, `tex_steps`.
+    pub min_steps: u32,
+    pub max_steps: u32,
+    /// `params.ss_guidance`, `shape_guidance`, `tex_guidance`.
+    pub min_guidance: f64,
+    pub max_guidance: f64,
+    /// `params.decimation_target`: the faces of the mesh.
+    pub min_decimation_target: u32,
+    pub max_decimation_target: u32,
+    /// `params.texture_size`.
+    pub texture_sizes: Vec<u32>,
+    /// `params.texture_format`: `webp`, `png`.
+    pub texture_formats: Vec<String>,
+    /// `params.foreground_ratio`.
+    pub min_foreground_ratio: f64,
+    pub max_foreground_ratio: f64,
 }
 
 /// The upscaler of the router's machine (not a row of its table): the models

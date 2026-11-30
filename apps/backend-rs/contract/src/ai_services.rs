@@ -62,6 +62,11 @@ pub enum Family {
     /// A 3D mesh from one image through TripoSR's own API (`POST /generate`,
     /// a request held open, wrapped by a job; section 1 (c)). Keyed and placed like `TtsWrapper`.
     Triposr,
+    /// A 3D mesh with PBR textures from one image through TRELLIS.2's own
+    /// asynchronous API (`POST /api/jobs`, followed to its end, wrapped by the same
+    /// `mesh` job as TripoSR's; trellis2-mesh-2026-11-30.md). Keyed and placed like
+    /// `TtsWrapper`.
+    Trellis2,
     /// A video with its sound through HyperFlow H3 Flash's own API
     /// (`POST /api/jobs`, section 1 (d)). Keyed and placed like `TtsWrapper`.
     Hyperflow,
@@ -79,7 +84,7 @@ impl Family {
     /// `X-API-Key`: a row of the family sends its `api_key` so, and its URL must be
     /// a private address (`ai_backends::speaks_own_api`).
     pub fn is_own_api_engine(self) -> bool {
-        matches!(self, Family::TtsWrapper | Family::Triposr | Family::Hyperflow | Family::HaruServer)
+        matches!(self, Family::TtsWrapper | Family::Triposr | Family::Trellis2 | Family::Hyperflow | Family::HaruServer)
     }
 }
 
@@ -147,7 +152,7 @@ impl ServiceKind {
             Family::Embedding => ServiceKind::Embedding,
             Family::Whisper => ServiceKind::Whisper,
             Family::Tts | Family::TtsWrapper => ServiceKind::Tts,
-            Family::Triposr => ServiceKind::MeshGen,
+            Family::Triposr | Family::Trellis2 => ServiceKind::MeshGen,
             Family::Hyperflow => ServiceKind::VideoGen,
             Family::HaruServer => ServiceKind::Dialogue,
             Family::Separation => ServiceKind::Separation,
@@ -323,6 +328,7 @@ mod tests {
         for (service, family, kind, spelled) in [
             ("tts-wrapper", Family::TtsWrapper, ServiceKind::Tts, "tts"),
             ("triposr", Family::Triposr, ServiceKind::MeshGen, "mesh-gen"),
+            ("trellis2", Family::Trellis2, ServiceKind::MeshGen, "mesh-gen"),
             ("hyperflow", Family::Hyperflow, ServiceKind::VideoGen, "video-gen"),
             ("haru-server", Family::HaruServer, ServiceKind::Dialogue, "dialogue"),
         ] {
@@ -334,7 +340,7 @@ mod tests {
             assert!(spec.runtime.is_none() && spec.unit.is_none() && spec.install.is_none() && spec.port.is_none(), "{service} is hosted elsewhere");
         }
         let own: Vec<&str> = services().iter().filter(|service| service.family.is_own_api_engine()).map(|service| service.name.as_str()).collect();
-        assert_eq!(own, ["tts-wrapper", "triposr", "hyperflow", "haru-server"]);
+        assert_eq!(own, ["tts-wrapper", "triposr", "trellis2", "hyperflow", "haru-server"]);
         assert_eq!(serde_json::from_str::<ServiceKind>("\"video-gen\"").unwrap(), ServiceKind::VideoGen);
         assert_eq!(serde_json::from_str::<ServiceKind>("\"mesh-gen\"").unwrap(), ServiceKind::MeshGen);
     }
@@ -369,7 +375,7 @@ mod tests {
         assert_eq!(family_of("embedding"), Some(Family::Embedding));
         assert_eq!(family_of("openai"), Some(Family::Llm));
         // The generators are engines someone else hosts (chat-features-2026-10-22.md S).
-        for family in [Family::ImageGen, Family::MusicGen, Family::Yue2Turbo, Family::TtsWrapper, Family::Triposr, Family::Hyperflow, Family::HaruServer] {
+        for family in [Family::ImageGen, Family::MusicGen, Family::Yue2Turbo, Family::TtsWrapper, Family::Triposr, Family::Trellis2, Family::Hyperflow, Family::HaruServer] {
             assert!(services().iter().any(|service| service.family == family && service.runtime.is_none()), "{family:?}");
         }
     }

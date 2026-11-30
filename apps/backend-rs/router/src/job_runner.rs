@@ -34,6 +34,7 @@ use ai_router_core::ai_service_client::{AiService, ImageRequest, OutputShape, Re
 use ai_router_core::arbiter::media::MediaJobClass;
 use crate::upscale_models::ImageUpscaleModelSpec;
 use std::path::{Path, PathBuf};
+use futures::FutureExt as _;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
@@ -133,8 +134,18 @@ pub(crate) async fn execute(state: &AppState, call: &Call, run: &Run, work: Work
         ModelWait::Queued { ahead } => run.waiting("queued", Some(ahead)),
         ModelWait::Loading => run.waiting("loading", None),
     };
+    // A TRELLIS.2 job takes the model of its pipeline, as large as the engine says a job of it is
+    // (trellis2-mesh-2026-11-30.md): a `512` job does not hold the room of a `1024_cascade` one.
+    let pipeline = match &work {
+        Work::Mesh { ask: crate::mesh_job::MeshAsk::Trellis2(ask), .. } => Some(crate::mesh_job::pipeline_key(call, ask, state.serving.gpu)),
+        _ => None,
+    };
+    let engaged = match &pipeline {
+        Some(key) => call.engage_noting_as(state, JOB_WAIT, key, told).boxed(),
+        None => call.engage_noting(state, JOB_WAIT, told).boxed(),
+    };
     let _turn = tokio::select! {
-        turn = call.engage_noting(state, JOB_WAIT, told) => turn.map_err(|_| Failure::Code("model_busy"))?,
+        turn = engaged => turn.map_err(|_| Failure::Code("model_busy"))?,
         _ = cancel.cancelled() => return Err(Failure::Cancelled),
     };
     // A model that was not loaded is loaded by the work that follows: `loading` until the work says its first stage.
@@ -149,7 +160,14 @@ pub(crate) async fn execute(state: &AppState, call: &Call, run: &Run, work: Work
         Work::Cover { input, ask } => compose(state, call, run, &ask, Some(&input), cancel).await,
         Work::Upscale { input, spec } => upscale(state, call, run, &input, spec, cancel).await,
         Work::Image { request } => generate_image(state, call, run, &request, cancel).await,
-        Work::Mesh { input, ask } => crate::mesh_job::run(state, call, run, &input, &ask, cancel).await,
+        Work::Mesh { input, ask } => {
+            let made = crate::mesh_job::run(state, call, run, &input, &ask, cancel).await;
+            drop(_turn);
+            if let Some(key) = &pipeline {
+                crate::mesh_job::forget_if_let_go(state, call, key).await;
+            }
+            made
+        }
         Work::Video { input, ask } => crate::video_job::run(state, call, run, input.as_ref(), &ask, cancel).await,
     }
 }

@@ -36,7 +36,7 @@ use axum::response::Response;
 use ai_router_core::ai_services::{family_of, Family};
 use ai_router_core::arbiter::gpu::LeaseClass;
 use ai_router_core::config::AiEndpoint;
-use ai_router_core::arbiter::models::ModelWait;
+use ai_router_core::arbiter::models::{ModelKey, ModelWait};
 use ai_router_core::gpu_group::{endpoint_key, row_takes_gpu, use_key_noting, ModelHeld};
 use ai_router_core::llm_slots::{LlmSlot, Patience};
 use ai_router_core::row_choice::RowUse;
@@ -276,6 +276,21 @@ impl Call {
         engaged
     }
 
+    /// [`Self::engage_noting`] for a model of the row that is not the row's one key: a TRELLIS.2 job takes
+    /// the model of its pipeline (`(group, trellis2, "512")`), whose size the engine says
+    /// (trellis2-mesh-2026-11-30.md). `key` is of the row's group and service.
+    pub async fn engage_noting_as(&self, state: &AppState, wait: Duration, key: &ModelKey, mut on_wait: impl FnMut(ModelWait) + Send) -> Result<Engaged, ApiError> {
+        let started = std::time::Instant::now();
+        let windowed = self.window.as_ref().is_some_and(WindowPermit::attached);
+        let engaged = engage_row_keyed(state, &self.row, key, &self.owner, self.class, windowed, wait, |waiting| match waiting {
+            Waiting::Slot { ahead } => on_wait(ModelWait::Queued { ahead }),
+            Waiting::Gpu(wait) => on_wait(wait),
+        })
+        .await;
+        self.waited_ms.store(started.elapsed().as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+        engaged
+    }
+
     /// [`Self::engage_noting`] with the slot's wait and the GPU group's told apart ([`Waiting`]).
     pub async fn engage_staged(&self, state: &AppState, wait: Duration, on_wait: impl FnMut(Waiting) + Send) -> Result<Engaged, ApiError> {
         let started = std::time::Instant::now();
@@ -338,7 +353,13 @@ pub enum Waiting {
 }
 
 /// [`engage_row_noting`] with the slot's wait and the GPU group's told apart ([`Waiting`]).
-pub async fn engage_row_staged(state: &AppState, row: &AiEndpoint, owner: &str, class: LeaseClass, windowed: bool, wait: Duration, mut on_wait: impl FnMut(Waiting) + Send) -> Result<Engaged, ApiError> {
+pub async fn engage_row_staged(state: &AppState, row: &AiEndpoint, owner: &str, class: LeaseClass, windowed: bool, wait: Duration, on_wait: impl FnMut(Waiting) + Send) -> Result<Engaged, ApiError> {
+    engage_row_keyed(state, row, &endpoint_key(row), owner, class, windowed, wait, on_wait).await
+}
+
+/// [`engage_row_staged`] with the model on the group named by `key` instead of the row's own.
+#[allow(clippy::too_many_arguments)]
+async fn engage_row_keyed(state: &AppState, row: &AiEndpoint, key: &ModelKey, owner: &str, class: LeaseClass, windowed: bool, wait: Duration, mut on_wait: impl FnMut(Waiting) + Send) -> Result<Engaged, ApiError> {
     let serving = &state.serving;
     let busy = || ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_busy").retry_after(5);
     let slots = row.max_parallel.unwrap_or(1) as usize;
@@ -347,7 +368,7 @@ pub async fn engage_row_staged(state: &AppState, row: &AiEndpoint, owner: &str, 
     let slot = serving.engines.acquire_for(&queue_key(row), slots, owner, class, patience, |ahead| on_wait(Waiting::Slot { ahead })).await.map_err(|_| busy())?;
     let used = row_takes_gpu(row).then(|| serving.choice.use_row(row));
     let held = match (windowed, row_takes_gpu(row)) {
-        (false, true) => Some(use_key_noting(serving.gpu, &endpoint_key(row), class, wait, |wait| on_wait(Waiting::Gpu(wait))).await.map_err(|_| busy())?),
+        (false, true) => Some(use_key_noting(serving.gpu, key, class, wait, |wait| on_wait(Waiting::Gpu(wait))).await.map_err(|_| busy())?),
         _ => None,
     };
     Ok(Engaged { _slot: slot, _held: held, _used: used })

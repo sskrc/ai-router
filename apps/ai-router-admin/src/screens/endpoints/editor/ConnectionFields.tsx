@@ -23,7 +23,7 @@ const openAiKeyHint = (url: string): string => (isLocalAddress(url) ? 'rowEditor
  * operator's network (new-backends-2026-11-15.md): their key goes as
  * `X-API-Key`, and a row's URL is a private address (the router refuses a public one).
  */
-const OWN_API_FAMILIES: ReadonlySet<string> = new Set(['tts-wrapper', 'triposr', 'hyperflow', 'haru-server']);
+const OWN_API_FAMILIES: ReadonlySet<string> = new Set(['tts-wrapper', 'triposr', 'trellis2', 'hyperflow', 'haru-server']);
 
 /**
  * Where the row runs: kind, GPU, url, key. The kind opens the picker of kinds (`src/kinds`), filed by what they

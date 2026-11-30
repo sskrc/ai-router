@@ -17,12 +17,12 @@
 use crate::api::AppState;
 use crate::liveness::{Probes, Reach};
 use crate::policy::{Policy, ServiceKind};
-use ai_router_client::engines::{ClipEngines, DialogueEngines, Engines, ImageEngines, MeshEngines, MusicEngine, MusicEngines, SeparationEngines, SpeechEngines, SpeechParam, UpscaleEngines, UpscaleModel, VideoEngines};
+use ai_router_client::engines::{ClipEngines, DialogueEngines, Engines, ImageEngines, MeshEngines, MusicEngine, MusicEngines, SeparationEngines, SpeechEngines, SpeechParam, Trellis2Engines, UpscaleEngines, UpscaleModel, VideoEngines};
 use ai_router_core::ai_service_client::heavy::{EngineAbout, ImageCapabilities, SeparationModel, Voice, JOB_OUTPUTS_MAX};
 use ai_router_core::ai_service_client::music::{MusicCapabilities, MusicEngine as MusicClient};
 use ai_router_core::ai_service_client::haru_server::{self, HaruServer};
 use ai_router_core::ai_service_client::speech::{SettingRange, SpeechEngine, INTONATION, PITCH, SPEED, VOLUME};
-use ai_router_core::ai_service_client::{hyperflow, triposr, tts_wrapper, AiService};
+use ai_router_core::ai_service_client::{hyperflow, trellis2, triposr, tts_wrapper, AiService};
 use ai_router_core::ai_services::{family_of, Family};
 use ai_router_core::config::AiEndpoint;
 use crate::upscale_models::IMAGE_UPSCALE_MODELS;
@@ -49,6 +49,9 @@ pub enum Known {
     Video,
     /// A mesh engine (`triposr`): the same, its documented values.
     Mesh,
+    /// A TRELLIS.2 engine (`trellis2`): the pipelines its `/api/info` lists (the documented ones when it
+    /// does not answer it); the rest is its documented bounds.
+    Trellis2 { pipelines: Vec<String> },
     /// The model the picture-embedding engine's vectors are of (its status).
     Clip { model: String },
     /// A dialogue engine (`haru-server`): the voices of its configuration, from its `/health`.
@@ -140,6 +143,30 @@ fn mesh_engines() -> MeshEngines {
         formats: triposr::FORMATS.iter().map(|format| format.to_string()).collect(),
         min_mc_resolution: triposr::MC_RESOLUTION_MIN,
         max_mc_resolution: triposr::MC_RESOLUTION_MAX,
+        trellis2: None,
+    }
+}
+
+/// What a `mesh` job on a TRELLIS.2 engine takes: its documented bounds and the pipelines said, the
+/// default (`512`) first (an object's order is not kept as the engine wrote it).
+fn trellis2_engines(mut pipelines: Vec<String>) -> Trellis2Engines {
+    if let Some(at) = pipelines.iter().position(|pipeline| pipeline == trellis2::PIPELINE_DEFAULT) {
+        let default = pipelines.remove(at);
+        pipelines.insert(0, default);
+    }
+    Trellis2Engines {
+        formats: triposr::FORMATS.iter().map(|format| format.to_string()).collect(),
+        pipelines,
+        min_steps: trellis2::STEPS_MIN,
+        max_steps: trellis2::STEPS_MAX,
+        min_guidance: trellis2::GUIDANCE_MIN,
+        max_guidance: trellis2::GUIDANCE_MAX,
+        min_decimation_target: trellis2::DECIMATION_MIN,
+        max_decimation_target: trellis2::DECIMATION_MAX,
+        texture_sizes: trellis2::TEXTURE_SIZES.to_vec(),
+        texture_formats: trellis2::TEXTURE_FORMATS.iter().map(|format| format.to_string()).collect(),
+        min_foreground_ratio: trellis2::FOREGROUND_RATIO_MIN,
+        max_foreground_ratio: trellis2::FOREGROUND_RATIO_MAX,
     }
 }
 
@@ -176,6 +203,10 @@ async fn ask(probes: &Probes, row: &AiEndpoint) -> Option<Known> {
         // These two engines are not asked: they answer what the round found (up),
         // and what they can do is written in the client of each.
         ServiceKind::VideoGen => Some(Known::Video),
+        ServiceKind::MeshGen if family_of(&row.service) == Some(Family::Trellis2) => {
+            let info = trellis2::Trellis2::for_row(probes.ai.clone(), row).info(ASK_TIMEOUT).await.unwrap_or_else(|_| trellis2::Trellis2Info::documented());
+            Some(Known::Trellis2 { pipelines: info.pipelines.into_iter().map(|pipeline| pipeline.name).collect() })
+        }
         ServiceKind::MeshGen => Some(Known::Mesh),
         ServiceKind::Dialogue => {
             let health = HaruServer::for_row(probes.ai.clone(), row).health(ASK_TIMEOUT).await.ok()?;
@@ -287,7 +318,22 @@ pub fn build(policy: &Policy, rows: &[AiEndpoint], register: &Register, upscale:
     }
     if policy.allows_service(ServiceKind::MeshGen) {
         let answering = known(ServiceKind::MeshGen).any(|(_, known)| matches!(known, Known::Mesh));
-        answer.mesh_gen = Some(if answering { mesh_engines() } else { MeshEngines::default() });
+        let mut mesh = if answering { mesh_engines() } else { MeshEngines::default() };
+        // The pipelines of every TRELLIS.2 engine that answers, each once, in the order they were said.
+        let mut pipelines: Vec<String> = Vec::new();
+        let mut any = false;
+        for (_, known) in known(ServiceKind::MeshGen) {
+            if let Known::Trellis2 { pipelines: said } = known {
+                any = true;
+                for pipeline in said {
+                    if !pipelines.contains(pipeline) {
+                        pipelines.push(pipeline.clone());
+                    }
+                }
+            }
+        }
+        mesh.trellis2 = any.then(|| trellis2_engines(pipelines));
+        answer.mesh_gen = Some(mesh);
     }
     if policy.allows_service(ServiceKind::Dialogue) {
         // Every answering row counts; the voices are the answering engines', each once, and the default is the first one's.

@@ -366,6 +366,10 @@
           "label": "3D models (TripoSR)",
           "meta": "Make a 3D model (mesh) from a single picture"
         },
+        "trellis2": {
+          "label": "3D models (TRELLIS.2)",
+          "meta": "Make a 3D model (mesh) with PBR textures from a single picture"
+        },
         "hyperflow": {
           "label": "Video generation (HyperFlow)",
           "meta": "Make a video with sound from text"

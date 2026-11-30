@@ -19,19 +19,19 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 /// What the fake child writes as the picture it made: a PNG's magic and not the caller's bytes.
-const CHILD_MADE: &[u8] = b"\x89PNG\r\n\x1a\nCHILDMADE";
+pub(crate) const CHILD_MADE: &[u8] = b"\x89PNG\r\n\x1a\nCHILDMADE";
 
 const SIZE_OK: &str = "echo '{\"width\":8,\"height\":8}'";
 
 /// A directory with the fake child in it, removed when it ends.
-struct Child {
+pub(crate) struct Child {
     dir: PathBuf,
-    upscaler: Upscaler,
+    pub(crate) upscaler: Upscaler,
 }
 
 impl Child {
     /// `size` and `copy` are the script's two branches (`size` is what `check_picture` asks, `copy` what a job's run asks).
-    fn new(size: &str, copy: &str) -> Self {
+    pub(crate) fn new(size: &str, copy: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("ai-router-mesh-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).unwrap();
         let helper = dir.join("ai_router_image");
@@ -46,7 +46,7 @@ impl Child {
         Self { dir, upscaler }
     }
 
-    fn making() -> Self {
+    pub(crate) fn making() -> Self {
         Self::new(SIZE_OK, "printf '\\211PNG\\r\\n\\032\\nCHILDMADE' > \"$out\"; echo '{\"width\":8,\"height\":8}'")
     }
 
@@ -61,14 +61,14 @@ impl Child {
     }
 
     /// The arguments of the runs of `command`, in order.
-    fn args_of(&self, command: &str) -> Vec<String> {
+    pub(crate) fn args_of(&self, command: &str) -> Vec<String> {
         let commands = std::fs::read_to_string(self.dir.join("helper.log")).unwrap_or_default();
         let args = std::fs::read_to_string(self.dir.join("args.log")).unwrap_or_default();
         commands.lines().zip(args.lines()).filter(|(name, _)| *name == command).map(|(_, args)| args.to_string()).collect()
     }
 
     /// How many times the child was run with `command`.
-    fn runs(&self, command: &str) -> usize {
+    pub(crate) fn runs(&self, command: &str) -> usize {
         std::fs::read_to_string(self.dir.join("helper.log")).map(|text| text.lines().filter(|line| *line == command).count()).unwrap_or(0)
     }
 }
@@ -80,7 +80,7 @@ impl Drop for Child {
 }
 
 /// The policy of an app that may use the mesh kind.
-fn wide() -> String {
+pub(crate) fn wide() -> String {
     WIDE_FILES.replace("\"services\": [", "\"services\": [\"mesh-gen\", ")
 }
 
@@ -246,8 +246,11 @@ async fn params_the_engine_cannot_take_are_refused_before_the_job_waits() {
         let refused = r.start(&picture, params.clone()).await;
         assert_eq!((refused.status, refused.code().as_str()), (StatusCode::BAD_REQUEST, "invalid_params"), "{params}");
     }
-    let named = r.env.job(&r.token, json!({"kind": "mesh", "engine": "triposr"}), Some(("face.png", &picture))).await;
+    // The family can be named only as one of the mesh's: another kind's is refused, and one with no row here is not found.
+    let named = r.env.job(&r.token, json!({"kind": "mesh", "engine": "hyperflow"}), Some(("face.png", &picture))).await;
     assert_eq!((named.status, named.code().as_str()), (StatusCode::BAD_REQUEST, "invalid_engine"));
+    let named = r.env.job(&r.token, json!({"kind": "mesh", "engine": "trellis2"}), Some(("face.png", &picture))).await;
+    assert_eq!((named.status, named.code().as_str()), (StatusCode::NOT_FOUND, "model_not_found"));
     assert_eq!((r.child.runs("copy"), r.mock.requests("/generate")), (0, 0));
     assert_eq!(r.held(), 0);
 }

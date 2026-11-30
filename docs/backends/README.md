@@ -36,6 +36,7 @@ AI-Router は、自分では推論をしません。呼び手 (アプリ・チ�
 | `haru-server` | 音 | 独自 API (haru-server。HTTP と WebSocket) | 全二重の音声対話 (Haru-4B) | [haru-server.md](haru-server.md) |
 | `hyperflow` | 動画と 3D | 独自 API (HyperFlow H3 Flash) | プロンプト (と先頭の画像) から動画 | [hyperflow.md](hyperflow.md) |
 | `triposr` | 動画と 3D | 独自 API (TripoSR) | 画像から 3D のメッシュ | [triposr.md](triposr.md) |
+| `trellis2` | 動画と 3D | 独自 API (TRELLIS.2。非同期のジョブ) | 画像から PBR テクスチャ付きの 3D メッシュ | [trellis2.md](trellis2.md) |
 | `search` (表の行ではない) | 検索 | 標準 (SearXNG の JSON) | Web 検索 | [search.md](search.md) |
 
 表にない 1 つ: 画像の高解像度化 (`upscale`) は、この機械のプログラム (`realesrgan-ncnn-vulkan`) を AI-Router が直接動かすもので、バックエンドの API は求めません ([../ai-router.md](../ai-router.md#高解像度化-upscale))。
@@ -79,6 +80,7 @@ AI-Router は、自分では推論をしません。呼び手 (アプリ・チ�
 | `yue2-turbo` | `GET /internal/load` (`ready` が `true` なら `up`) |
 | `tts-wrapper` | `GET /health` と `GET /engines` |
 | `triposr` | `GET /status` |
+| `trellis2` | `GET /api/status` (と、`GET /v1/engines` のために `GET /api/info`) |
 | `haru-server` | `GET /health` (モデルは読まない。会話は WebSocket の `GET /v1/dialogue`) |
 | `hyperflow` | `GET /api/status` |
 | `search` | SearXNG の `GET /healthz` (`OK` なら `up`) |
@@ -93,7 +95,7 @@ AI-Router は、自分では推論をしません。呼び手 (アプリ・チ�
 | `whisper`・`yomitoku`・`face`・`clip` | `Authorization: Bearer <キー>` (行にキーがあれば。このリポジトリのサービスは確かめない) |
 | `embedding` | 公開 API の行 (公開アドレスで鍵あり) にだけ `Authorization: Bearer <キー>`。この機械のサービスの行には、行にキーがあっても送らない |
 | `anthropic`・`strata` | `x-api-key: <キー>` と `anthropic-version: 2023-06-01` (`strata` の下ろす道と `/health` は `Authorization: Bearer <キー>`) |
-| `tts-wrapper`・`triposr`・`hyperflow` | `X-API-Key: <キー>` |
+| `tts-wrapper`・`triposr`・`trellis2`・`hyperflow` | `X-API-Key: <キー>` |
 | `search` | 付けません (SearXNG は鍵を取らない。守りは接続元の制限) |
 
 - `openai` と `anthropic` の行にキーが無いときは、環境変数 `OPENAI_API_KEY`・`ANTHROPIC_API_KEY` を、その系統のキーのない全部の行が使います。
@@ -220,7 +222,7 @@ AI-Router は、応答を信じません。どの応答も上限まで読み、�
 
 ## 独自 API の種類の共通
 
-`tts-wrapper`・`triposr`・`hyperflow`・`haru-server` は、エンジンの API そのもので話します。4 つに共通の決めです。
+`tts-wrapper`・`triposr`・`trellis2`・`hyperflow`・`haru-server` は、エンジンの API そのもので話します。5 つに共通の決めです。
 
 - キーは **`X-API-Key`** で、行の URL にだけ送ります。
 - 行の URL は**ループバックか私的アドレス**だけです。キーがあっても、公開アドレスの URL は設定の検査が断ります (`needs_private_address`)。TLS のプロキシを置くなら、その私的な名前を書きます。

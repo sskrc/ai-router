@@ -366,6 +366,10 @@
           "label": "3D 生成 (TripoSR)",
           "meta": "画像 1 枚から 3D メッシュを生成"
         },
+        "trellis2": {
+          "label": "3D 生成 (TRELLIS.2)",
+          "meta": "画像 1 枚から PBR テクスチャ付きの 3D メッシュを生成"
+        },
         "hyperflow": {
           "label": "動画生成 (HyperFlow)",
           "meta": "テキストから音声付き動画を生成"

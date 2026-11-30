@@ -17,7 +17,7 @@
 //! this machine and not a row of the table: `upscale`), `video` (a clip with its
 //! sound from a prompt and, if given, a first picture: a `hyperflow` row,
 //! `video_job`) and `mesh` (a 3D mesh from a picture: a `triposr` row,
-//! `mesh_job`). The one input file is the part `input`, whatever the kind. The
+//! `mesh_job`; or a `trellis2` row). The one input file is the part `input`, whatever the kind. The
 //! job reads it from the work directory, makes what its engine takes from it,
 //! and streams what the engine makes: nothing of the caller's is kept when the
 //! request is over, and a caller that goes away ends the job.
@@ -66,7 +66,7 @@ struct Spec {
     #[serde(default)]
     model: Option<String>,
     /// The family of engine (`music-gen`, `yue2-turbo`) that makes a song or a
-    /// cover, for a caller that names no row.
+    /// cover, or (`triposr`, `trellis2`) a mesh, for a caller that names no row.
     #[serde(default)]
     engine: Option<String>,
     #[serde(default)]
@@ -364,6 +364,9 @@ pub async fn create(State(state): State<AppState>, Extension(principal): Extensi
         (Kind::Cover, None | Some(Family::Yue2Turbo)) => Some(Family::Yue2Turbo),
         (Kind::Cover, Some(Family::MusicGen)) => Some(Family::MusicGen),
         (Kind::Music, Some(family @ (Family::MusicGen | Family::Yue2Turbo))) => Some(family),
+        (Kind::Mesh, Some(family @ (Family::Triposr | Family::Trellis2))) => Some(family),
+        // A mesh by the family its params are of, when the caller names no row (mesh_job::family_of_params).
+        (Kind::Mesh, None) if request.model.as_deref().map(str::trim).is_none_or(str::is_empty) => mesh_job::family_of_params(request.params.as_ref()),
         (_, None) => None,
         _ => return Err(invalid("invalid_engine")),
     };

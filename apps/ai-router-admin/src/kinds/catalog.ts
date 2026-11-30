@@ -5,6 +5,7 @@ import {
   Binary,
   Box,
   Clapperboard,
+  Cuboid,
   Cloud,
   CircleHelp,
   Disc3,
@@ -98,6 +99,7 @@ export const KINDS: readonly KindInfo[] = [
   { service: 'yue2-turbo', category: 'music', icon: MicVocal, places: ['other_node'] },
   { service: 'hyperflow', category: 'video3d', icon: Film, places: ['other_node'] },
   { service: 'triposr', category: 'video3d', icon: Box, places: ['other_node'] },
+  { service: 'trellis2', category: 'video3d', icon: Cuboid, places: ['other_node'] },
 ]
 
 export const kindInfo = (service: string): KindInfo | undefined => KINDS.find((kind) => kind.service === service)

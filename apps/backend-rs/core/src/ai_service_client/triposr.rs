@@ -106,7 +106,7 @@ impl MeshFormat {
 
     /// Whether `content_type` is what the engine documents for this format
     /// (`model/gltf-binary`; `text/plain`, with or without a charset).
-    fn is_said_by_the_engine(self, content_type: &str) -> bool {
+    pub fn is_said_by_the_engine(self, content_type: &str) -> bool {
         let media = content_type.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
         match self {
             MeshFormat::Glb => media == "model/gltf-binary",

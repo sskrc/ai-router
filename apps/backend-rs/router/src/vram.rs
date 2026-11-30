@@ -225,7 +225,18 @@ pub async fn measure_seen(gpu: &GpuGroups, rows: &[AiEndpoint], http: &LlmHttp, 
                     }
                 }
             }
-        } else if let Some(state) = ai_router_core::ai_service_client::own_api::state_of(&http.ai, row, ASK_TIMEOUT).await {
+        } else if let Some(state) = {
+            let read_at = Instant::now();
+            ai_router_core::ai_service_client::own_api::state_of(&http.ai, row, ASK_TIMEOUT).await.map(|state| (state, read_at))
+        } {
+            let (state, read_at) = state;
+            // TRELLIS.2's models are the ones of its pipelines (`mesh_job::pipeline_key`): when the engine says its
+            // models are off the GPU, none of them holds room (trellis2-mesh-2026-11-30.md).
+            if ai_router_core::ai_services::family_of(&row.service) == Some(ai_router_core::ai_services::Family::Trellis2) && state.as_ref().is_ok_and(|state| state.loaded == Some(false)) {
+                for held in gpu.loaded_models().into_iter().filter(|held| held.group == row.group && held.service == row.service.trim()) {
+                    gpu.forget_unloaded(&ModelKey::new(&held.group, &held.service, &held.model), read_at);
+                }
+            }
             // An engine of its own API says what it takes in its own words (TripoSR's
             // `/status`); the others say nothing, and their model is loaded alone.
             if let Some(size) = state.ok().filter(|state| state.loaded == Some(true)).and_then(|state| state.vram_bytes).filter(|size| *size > 0) {

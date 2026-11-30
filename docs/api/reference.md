@@ -172,7 +172,7 @@ curl -fsS -H "Authorization: Bearer $AI_ROUTER_TOKEN" $AI_ROUTER_URL/v1/capabili
 | `clip` | `model` (画像のベクトルのモデル名) |
 | `upscale` | `models` (`id`・`scale`・`label`・`description`)・`max_megapixels` |
 | `video-gen` | `modes` (`t2v`・`i2v`)・`steps`・`frames`・`resolutions`・`fps`・`max_seconds`・`max_prompt_chars` |
-| `mesh-gen` | `formats`・`min_mc_resolution`・`max_mc_resolution` |
+| `mesh-gen` | `formats`・`min_mc_resolution`・`max_mc_resolution` (TripoSR。答える行が無ければ空と 0)・`trellis2` (TRELLIS.2 の行が答えるときだけ: `formats`・`pipelines`・`min_steps`/`max_steps`・`min_guidance`/`max_guidance`・`min_decimation_target`/`max_decimation_target`・`texture_sizes`・`texture_formats`・`min_foreground_ratio`/`max_foreground_ratio`) |
 | `dialogue` | `rows` (答えている行の数)・`sample_rate` (24000)・`frame_samples` (3200)・`max_seconds` (答えている行の `max_session_seconds` の最大)・`voices` (声の名前)・`default_voice` |
 
 方針が系統を挙げていなければ、その項目はありません。まだ尋ねていない (起動の直後) とき・どの行も答えないときは、項目はあっても中は空です (呼び手は何も出さず、ジョブは AI-Router が断ります)。
@@ -432,7 +432,7 @@ curl -sS -N $AI_ROUTER_URL/v1/jobs -H "Authorization: Bearer $AI_ROUTER_TOKEN" \
 | `cover` | `music` | part `input` (音声か動画。先頭の 10 分) | `tags` (必須)・`lyrics` (YuE2-Turbo では必須。歌の無い曲を作れる music-gen の行は無しでもよい)・`seed` | `music-1.<ext>` と楽譜 |
 | `upscale` | `upscale` | part `input` (画像) | `upscale_model` (`GET /v1/engines` の `upscale.models[].id`。書かなければ先頭) | `<元の名前>-x<倍率>.png` |
 | `video` | `video-gen` | part `input` (画像。**任意**。あれば i2v、なければ t2v) | `prompt` (必須・2,000 字まで)・`steps` (4・6)・`frames` (56・73・90・107・124)・`res` (`640x352`・`704x384`・`864x480`・`1056x576`・`1344x768`)・`seed` | `video.webm` |
-| `mesh` | `mesh-gen` | part `input` (画像。必須) | `format` (`glb`・`obj`)・`mc_resolution` (32〜320)・`remove_background`・`foreground_ratio` (0.5〜1.0) | `mesh.glb` か `mesh.obj` |
+| `mesh` | `mesh-gen` | part `input` (画像。必須) | `triposr` の行: `format` (`glb`・`obj`)・`mc_resolution` (32〜320)・`remove_background`・`foreground_ratio` (0.5〜1.0)。`trellis2` の行: `format`・`pipeline`・`seed`・`ss_steps`/`shape_steps`/`tex_steps` (1〜50)・`ss_guidance`/`shape_guidance`/`tex_guidance` (0〜20)・`decimation_target` (10,000〜2,000,000)・`texture_size` (512・1024・2048・4096)・`texture_format` (`webp`・`png`)・`remesh`・`remove_background`・`foreground_ratio` (0.5〜1.0、既定 1.0)。`engine` (`triposr`・`trellis2`) で系統を選べる。書かなければ `params` の欄で決まる ([backends/trellis2.md](../backends/trellis2.md#呼び手の-params)) | `mesh.glb` か `mesh.obj` |
 
 - 入力が要るのに無いと `400 input_missing`、要らないのに書くと `400 input_not_expected`。系統が方針に無ければ `403 service_not_allowed`。方針の `jobs` が `false` だと `403 jobs_not_allowed`。
 - 順番: ジョブはトークンとクラスごとの同時実行数に数え、行の枠をクラスの順で待ちます。エンジンは 1 つずつしか受けないので、2 件目は `queued` のまま待ちます (最長 30 分で `failed` / `model_busy`)。`upscale` は `batch` と窓を受けません (`400 batch_not_supported`・`window_not_supported`)。
@@ -498,7 +498,7 @@ curl -sS -N $AI_ROUTER_URL/v1/jobs -H "Authorization: Bearer $AI_ROUTER_TOKEN" \
 | `invalid_multipart`・`file_missing`・`file_twice`・`too_many_parts`・`field_too_large`・`invalid_field` | ファイルを受ける要求の形が違う |
 | `input_twice`・`too_many_files`・`invalid_frame_ms`・`unknown_voice`・`invalid_speed`・`input_too_long`・`invalid_device`・`invalid_prompt`・`invalid_n`・`invalid_size`・`n_over_limit`・`size_over_limit`・`invalid_negative_prompt`・`invalid_seed`・`invalid_steps` | AI サービスの API の欄が違う・行の上限を超える |
 | `invalid_request` | 文字の欄に文字列でない値 (読み上げ・画像の生成・OCR・顔・CLIP)・`include_perceptual_hash` が読めない |
-| `invalid_kind`・`input_missing`・`input_not_expected`・`invalid_params`・`invalid_engine`・`unknown_separation_model`・`invalid_stems` | ジョブの要求の形が違う (`invalid_engine` は `engine` がその種類の系統でない・`video`・`mesh`・`upscale`・`separation` で `engine` を書いた) |
+| `invalid_kind`・`input_missing`・`input_not_expected`・`invalid_params`・`invalid_engine`・`unknown_separation_model`・`invalid_stems` | ジョブの要求の形が違う (`invalid_engine` は `engine` がその種類の系統でない・`video`・`upscale`・`separation` で `engine` を書いた。`mesh` の `engine` は `triposr`・`trellis2`) |
 | `invalid_frames`・`invalid_res` (`invalid_prompt`・`invalid_steps`・`invalid_seed` も) | `video` の `params` がエンジンの取れない値 |
 | `unsupported_image` | `video` の先頭の画像が PNG・JPEG でない (画像を読む子が入っていない機械だけ) |
 | `unknown_upscale_model`・`unreadable_image`・`image_too_large`・`batch_not_supported`・`window_not_supported` | 高解像度化の要求が合わない |

@@ -18,6 +18,7 @@
 | `yue2-turbo` | 同じく音楽・楽譜、音からのカバー | YuE2-Turbo の API そのもの | 無い。別の機械に用意する |
 | `tts-wrapper` | VOICEVOX・COEIROINK で文から音声 | ラッパーの API そのもの (下の「自分の API で話すエンジン」) | 無い。別の機械に用意する |
 | `triposr` | 画像から 3D のメッシュ | TripoSR の API そのもの。ジョブで包む | 無い。別の機械に用意する |
+| `trellis2` | 画像から PBR テクスチャ付きの 3D メッシュ | TRELLIS.2 の非同期の API そのもの ([backends/trellis2.md](backends/trellis2.md)) | 無い。別の機械に用意する |
 | `hyperflow` | プロンプト (と先頭の画像) から動画 | HyperFlow の API そのもの | 無い。別の機械に用意する |
 | `haru-server` | 全二重の音声対話 (Haru-4B) | haru-server の API そのもの (HTTP と WebSocket。[backends/haru-server.md](backends/haru-server.md)) | 無い。別の機械に用意する |
 

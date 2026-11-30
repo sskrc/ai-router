@@ -52,13 +52,13 @@ curl -sS -X POST $AI_ROUTER_URL/admin/tokens -H "Authorization: Bearer $AI_ROUTE
 | `POST /admin/endpoints/rename` | `{"from": "<今の id>", "to": "<新しい id>"}` で、行の id (API でのモデルの名前) を替える。束の `members`・トークンの方針の `models` (取り消したトークンも)・ベンチマークの結果の id も、1 回の書き込みで一緒に替わり、鍵は行に残る。答えは `GET` と同じ形。誤りは `400 invalid_id` (`[A-Za-z0-9._:-]` の 1〜64 字でない)・`404 not_found`・`409 id_taken` (ほかの行か束がその名前)。同じ名前なら何もしない。古い名前で呼んでいる呼び手は、新しい名前に直す ([readable-row-ids-2026-11-24.md](../AI/prs/readable-row-ids-2026-11-24.md)) |
 
 - 行の欄: `service` (種類)・`url`・`group`・`id`・`api_key`・`model`・`label`・`temperature`・`context_length`・`images`・`thinking`・`thinking_level`・`thinking_levels`・`thinking_wire`・`max_parallel`・`router_mode`・`allowed_models`・`max_images`・`max_image_side`・`max_duration`・`license_note`。どの欄をどの種類が持てるかは [ai-features.md の「エンドポイントとグループ」](../ai-features.md#エンドポイントとグループ)。持てない欄は読むときに捨てます。
-- `service` は `ollama`・`openai`・`anthropic`・`strata`・`whisper`・`yomitoku`・`face`・`clip`・`kokoro`・`separator`・`image-gen`・`music-gen`・`yue2-turbo`・`tts-wrapper`・`triposr`・`hyperflow`・`embedding` の 17 種です (`deploy/ai-services.json`)。
+- `service` は `ollama`・`openai`・`anthropic`・`strata`・`whisper`・`yomitoku`・`face`・`clip`・`kokoro`・`separator`・`image-gen`・`music-gen`・`yue2-turbo`・`tts-wrapper`・`triposr`・`trellis2`・`hyperflow`・`embedding` の 17 種です (`deploy/ai-services.json`)。
 - **LLM の行 (`ollama`・`openai`・`anthropic`・`strata`) は 1 行 = 1 モデル**です。同じ URL にモデルごとの行を並べます。
 - 取り込みは厳密です: 形の違う行・知らない種類・URL のない行・同じ id の行が 1 つでもあれば、行の番号を挙げて断り (`400 invalid_endpoints`)、表は変わりません。空の表も断ります。id の無い行には、`service`・`url`・`model` から決まる id を付けます。
 - **行の id は、API でのモデルの名前**です (`GET /v1/models` の `id`、要求の `model`)。管理画面は、新しい行の id をモデルの名前から作ります (`/` などは `-` に。ほかの行か束と重なれば `-<GPU グループ>`、`-2`…)。id を替えるのは `PUT` でなく `rename` で: `PUT` で id を書き換えると、別の行として扱われ、鍵が残らず、束からも抜けます。
 - **鍵の扱い**: 鍵はサーバー (種類と URL の組) のものです。`PUT` で行の `api_key` が `""` なら、同じ id・同じ URL (末尾の `/` は見ない) の今の行の鍵を残します。そういう行が無い (サーバーに足したモデルの行) なら、同じ種類・同じ URL の保存済みの行の鍵を使います ([key-follows-server-2026-11-25.md](../AI/prs/key-follows-server-2026-11-25.md))。どちらでも鍵が決まらない行 (URL を変えた行。鍵はもらった URL にだけ送るため。または、同じ URL の行どうしで鍵が違う) は、行の番号と id を `error.detail` に挙げて表ごと断ります (`400 invalid_endpoints`。鍵を黙って落とさない)。欄が無ければ鍵を消します。文字があれば、それが新しい鍵です。`GET` の表示のまま送れば、鍵は変わりません。
 - `reach` は URL から決まります: `this_machine` (ループバック)・`other_node` (私的なアドレス・ローカルの名前)・`hosted_api` (公開アドレス)。`liveness` は `up`・`down`・`unknown`。`error` は、鍵のある行では `": "` より前だけ (`HTTP 401 Unauthorized`)。
-- `tts-wrapper`・`triposr`・`hyperflow` の行は、URL が私的なアドレスでなければ設定の検査が `needs_private_address` で断ります。鍵は `X-API-Key` で、その行の URL にだけ送ります ([ai-router.md の「別の機械のエンジン」](../ai-router.md#別の機械のエンジン-tts-wrappertriposrhyperflow))。
+- `tts-wrapper`・`triposr`・`trellis2`・`hyperflow` の行は、URL が私的なアドレスでなければ設定の検査が `needs_private_address` で断ります。鍵は `X-API-Key` で、その行の URL にだけ送ります ([ai-router.md の「別の機械のエンジン」](../ai-router.md#別の機械のエンジン-tts-wrappertriposrhyperflow))。
 
 ## 4. 束 (バンドル) (実装済み)
 
@@ -215,7 +215,7 @@ DELETE /admin/benchmarks
 
 | `row_ids` | 対象 |
 | --- | --- |
-| 省略 (または本文なし) | **公開の API でない行**のうち、**重い生成系を除く全部**。公開の API とは、URL が公開のアドレスの行 (`row_reach` が `hosted_api`。OpenAI・Anthropic の本家など。呼ぶたびに課金され、時間が回線の遅れを含む)。重い生成系は `image-gen`・`music-gen`・`yue2-turbo`・`hyperflow`・`triposr` |
+| 省略 (または本文なし) | **公開の API でない行**のうち、**重い生成系を除く全部**。公開の API とは、URL が公開のアドレスの行 (`row_reach` が `hosted_api`。OpenAI・Anthropic の本家など。呼ぶたびに課金され、時間が回線の遅れを含む)。重い生成系は `image-gen`・`music-gen`・`yue2-turbo`・`hyperflow`・`triposr`・`trellis2` |
 | 名指し | 名指した行**だけ**。公開の API の行も、重い生成系の行も、名指したときだけ測ります (課金は呼び手の判断)。同じ id は 1 回、順番は書いた順 |
 
 誤り: `400 invalid_json` (本文が JSON でない・知らない欄)・`400 unknown_row` (表に無い id。`error.detail` に id を並べる。何も始めません)・`400 no_rows` (測る行が 0 件: `row_ids: []`、または既定の対象が無い)・`403 admin_required`・`409 benchmark_running`。
@@ -248,6 +248,7 @@ DELETE /admin/benchmarks
 | music-gen・yue2-turbo | `duration_ms`: ms | `piano, calm`、10 秒 (行の `max_duration` か、エンジンの上限がそれ未満ならそれ。歌詞で長さが決まるエンジンは長さを指定しない)。歌詞は、無くて済むエンジンなら無し。譜面は付けない |
 | hyperflow (video-gen) | `duration_ms`: ms | 行の `max_duration` 以下で最も短い (56 フレーム) 動画を、最小の大きさ (640x352) で 1 本。モデルが載っていなければ読み込みを含み、`summary` に書く |
 | triposr (mesh-gen) | `duration_ms`: ms | 512x512 の絵 1 枚から GLB を 1 つ。同上 |
+| trellis2 (mesh-gen) | `duration_ms`: ms | 512x512 の絵 1 枚から、パイプライン `512` で GLB を 1 つ (エンジンのジョブを追う) |
 
   生成系は動画・メッシュ・曲・画像のファイルを**取りに行きません** (測るのはエンジンの仕事で、回線ではない)。重い生成系の打ち切りは全体で 15 分 (超えたら `timeout`)。測る入力 (画像・音) はルーターが測るたびに同じものを自分で作ります (サンプルのファイルは持ちません)。実物の写真・顔・声ではないので、顔のない絵・声でない音による差が出ることがあります (記録の「見られなかったこと」)。
 

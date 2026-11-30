@@ -37,6 +37,8 @@ pub mod mock_hyperflow;
 #[cfg(any(test, feature = "test-support"))]
 pub mod mock_llama_router;
 #[cfg(any(test, feature = "test-support"))]
+pub mod mock_trellis2;
+#[cfg(any(test, feature = "test-support"))]
 pub mod mock_triposr;
 #[cfg(any(test, feature = "test-support"))]
 pub mod mock_tts_wrapper;
@@ -45,6 +47,7 @@ pub mod mock_turbo;
 pub mod music;
 pub mod own_api;
 pub mod speech;
+pub mod trellis2;
 pub mod triposr;
 pub mod tts_wrapper;
 pub mod yue2_turbo;

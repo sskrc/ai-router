@@ -833,6 +833,8 @@ TripoSR (`triposr` の行。別の機械のエンジン) が、1 枚の画像か
 
 細かい決めは [ai-service-protocols.md](ai-service-protocols.md) の `triposr` の節です。
 
+**TRELLIS.2** (`trellis2` の行) でも、同じ `kind: "mesh"` で PBR テクスチャ付きのメッシュを作れます。エンジンの非同期のジョブ (`POST /api/jobs`) を AI-Router が追い、エンジンの段 (`sparse_structure`・`shape`・`texture`・`bake` など) と進み具合をそのままジョブの `progress` に出します。`params` はエンジンのもの (`pipeline`・`seed`・段ごとの steps と guidance・`decimation_target`・`texture_size`・`texture_format`・`remesh`・`remove_background`・`foreground_ratio`) で、画像の透明はいつも保ちます。全体で 30 分、GPU の順番はパイプラインごとの大きさ (エンジンの `/api/info` の実測) で取ります。行の選び方 (`engine`・`params` の欄) と細かい決めは [backends/trellis2.md](backends/trellis2.md) です。
+
 ### 別の機械のエンジン (tts-wrapper・triposr・hyperflow)
 
 VOICEVOX・COEIROINK のラッパー (`tts-wrapper`)・TripoSR (`triposr`)・HyperFlow (`hyperflow`) は、**AI-Router の機械では動かしません**。運用者が別の機械で立てたエンジンを、行の URL で指します。**セットアップは何も入れず・起こさず**、既定の行の表にも載りません (`deploy/ai-services.json` の 3 サービスは `runtime`・`unit`・`install`・`port` を持ちません)。行は管理画面で足します。エンジンの API をそのまま話します (`/api/ai/*` の約束ではありません)。
@@ -841,14 +843,15 @@ VOICEVOX・COEIROINK のラッパー (`tts-wrapper`)・TripoSR (`triposr`)・Hyp
 | --- | --- | --- | --- |
 | `tts-wrapper` | `tts` | `POST /v1/audio/speech`・`GET /v1/engines` の `tts.voices` | `http://<機械>:50031` |
 | `triposr` | `mesh-gen` | `POST /v1/jobs` の `kind: "mesh"` | `http://<機械>:8000` |
+| `trellis2` | `mesh-gen` | `POST /v1/jobs` の `kind: "mesh"` (`engine: "trellis2"` か TRELLIS.2 の `params`) | `http://<機械>:8000` |
 | `hyperflow` | `video-gen` | `POST /v1/jobs` の `kind: "video"` | `http://<機械>:7861` |
 
 - **鍵**: 3 つとも、エンジンの API キーを行の `api_key` に書くと、**`X-API-Key`** で行の URL にだけ送ります (ほかの系統の `Authorization: Bearer` とは別)。`api_key` は秘密で、管理画面は保存したあとの値を見せません。
 - **私的なネットワークだけ**: 行の URL が公開アドレスなら、鍵があってもなくても設定の検査が `needs_private_address` で断ります (ループバック・私的アドレス・私的な名前は通る)。TLS のプロキシを置くなら、その私的な名前を URL に書きます。エンジンの認証は鍵 1 つだけで、HTTPS ではありません。向こうの機械では、AI-Router の機械のアドレスだけを通してください。
 - **利用規約は AI-Router が判断しません**: VOICEVOX・COEIROINK のキャラクターごとの規約 (クレジット・商用・用途)、HyperFlow の重み (MiniMax H3 Community License: 地域の制限・AI 生成の明示・表示の義務) は、運用者と呼び手の責任です。AI-Router は声を断らず、クレジットも AI 生成の印も足しません。管理者は行の `license_note` に自分の言葉で書けます (`GET /v1/engines` には出ません)。
 - **向こうに残るもの**: エンジンの側に、生成した音・動画・メッシュが残ることがあります (HyperFlow の古い版は消す道が無く、増え続けます)。
-- **下ろす**: `tts-wrapper` は `POST /unload` (他の呼び手が使っていて `409` なら 5 秒おきに最大 3 回やり直す)、`triposr` は `POST /unload` (推論が終わるまで答えない。モデルは RAM へ退く)、`hyperflow` は `POST /api/offload` (動いていれば `409`、失敗ではない)。
-- **GPU の順番待ち**: `triposr` は `/status` の `vram_reserved_mb` をモデルの大きさとして渡します。`tts-wrapper` と `hyperflow` は大きさを言わないので、1 つずつ載ります。`hyperflow` の行のグループは HyperFlow だけにすることを勧めます。
+- **下ろす**: `tts-wrapper` は `POST /unload` (他の呼び手が使っていて `409` なら 5 秒おきに最大 3 回やり直す)、`triposr` は `POST /unload` (推論が終わるまで答えない。モデルは RAM へ退く)、`trellis2` と `hyperflow` は `POST /api/offload` (動いていれば `409`、失敗ではない)。
+- **GPU の順番待ち**: `triposr` は `/status` の `vram_reserved_mb` をモデルの大きさとして渡します。`trellis2` はジョブごとにパイプラインを名前にしたモデルの順番を取り、大きさは `/api/info` の `measured_peak_vram_mb` です。`tts-wrapper` と `hyperflow` は大きさを言わないので、1 つずつ載ります。`hyperflow` の行のグループは HyperFlow だけにすることを勧めます。
 - 仕様の全部 (道・守ること・信じないもの) は [ai-service-protocols.md](ai-service-protocols.md) の「自分の API で話すエンジン」です。
 
 ### 管理の API

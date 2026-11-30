@@ -273,6 +273,7 @@ async fn work(state: &AppState, row: &AiEndpoint, family: Family, cancel: &Cance
         Family::MusicGen | Family::Yue2Turbo => music(state, row, cancel).await,
         Family::Hyperflow => video(state, row, cancel).await,
         Family::Triposr => mesh(state, row, cancel).await,
+        Family::Trellis2 => mesh_trellis2(state, row, cancel).await,
         // A dialogue is a session of frames in real time, not a job with a time to measure.
         Family::HaruServer => Err(Fail::new("not_measurable", "対話の行は測定しません (実時間のセッションで、ジョブではありません)。")),
     };
@@ -671,6 +672,50 @@ async fn mesh(state: &AppState, row: &AiEndpoint, cancel: &CancellationToken) ->
         measured.summary.push_str(" (モデルの読み込みを含む)");
     }
     Ok(measured)
+}
+
+/// One TRELLIS.2 job of the defaults (`512`, a glb), as the mesh job makes it: started with an id of the
+/// benchmark's own, followed to its end, its mesh taken and checked, and let go on the engine. A cancel stops
+/// the job on the engine and waits for it, as the mesh job's does.
+async fn mesh_trellis2(state: &AppState, row: &AiEndpoint, cancel: &CancellationToken) -> Result<Measured, Fail> {
+    use ai_router_core::ai_service_client::trellis2::{self, JobEnd, MeshJobRequest, Trellis2};
+    let engine = Trellis2::for_row(state.serving.http.ai.clone(), row);
+    let image = super::samples::mesh_png();
+    let output = Sample(state.files.temp_path().map_err(|_| Fail::new("internal", "仮置きの場所を作れませんでした。"))?);
+    let request = MeshJobRequest {
+        id: format!("benchmark_{:016x}", rand::random::<u64>()),
+        format: MeshFormat::Glb,
+        pipeline: trellis2::PIPELINE_DEFAULT.to_string(),
+        seed: 1,
+        ss_steps: trellis2::STEPS_DEFAULT,
+        shape_steps: trellis2::STEPS_DEFAULT,
+        tex_steps: trellis2::STEPS_DEFAULT,
+        ss_guidance: trellis2::SS_GUIDANCE_DEFAULT,
+        shape_guidance: trellis2::SHAPE_GUIDANCE_DEFAULT,
+        tex_guidance: trellis2::TEX_GUIDANCE_DEFAULT,
+        decimation_target: trellis2::DECIMATION_DEFAULT,
+        texture_size: trellis2::TEXTURE_SIZE_DEFAULT,
+        texture_format: trellis2::TEXTURE_FORMAT_DEFAULT.to_string(),
+        remesh: true,
+        remove_background: true,
+        foreground_ratio: trellis2::FOREGROUND_RATIO_DEFAULT,
+    };
+    checked_cancel(cancel)?;
+    let give_up_at = Instant::now() + state.benchmarks.limits().total.min(trellis2::JOB_MAX_WAIT);
+    let started = Instant::now();
+    engine.submit(&request, &image, cancel, give_up_at).await.map_err(|error| upstream(row, &error))?;
+    let job = match engine.await_job(&request.id, cancel, give_up_at, |_| {}).await {
+        Ok(job) => job,
+        Err(JobEnd::Cancelled) => return Err(Fail::cancelled()),
+        Err(JobEnd::OutOfMemory(_)) => return Err(Fail::new("out_of_memory", "エンジンのメモリが足りませんでした (out_of_memory)。")),
+        Err(error) => return Err(upstream(row, &error.to_string())),
+    };
+    let elapsed = started.elapsed();
+    let fetched = engine.fetch_output(&job, MeshFormat::Glb, &output.0, trellis2::MESH_MAX_BYTES.min(state.files.config().max_file_bytes()), cancel).await;
+    engine.delete_job(&request.id, Duration::from_secs(30)).await;
+    fetched.map_err(|error| upstream(row, &error))?;
+    checked_cancel(cancel)?;
+    Ok(duration_measured("512x512 の絵 1 枚からの 3D メッシュ (パイプライン 512、glb)".to_string(), elapsed))
 }
 
 /// Whether the engine of an own-API row says its model is not loaded, so that its job loads it.

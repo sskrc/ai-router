@@ -154,7 +154,7 @@ label?: string,
  */
 members: Array<string>, };
 
-export type Family = "llm" | "ai-worker" | "whisper" | "tts" | "separation" | "image-gen" | "music-gen" | "yue2-turbo" | "embedding" | "tts-wrapper" | "triposr" | "hyperflow" | "haru-server";
+export type Family = "llm" | "ai-worker" | "whisper" | "tts" | "separation" | "image-gen" | "music-gen" | "yue2-turbo" | "embedding" | "tts-wrapper" | "triposr" | "trellis2" | "hyperflow" | "haru-server";
 
 export type RowField = "model" | "label" | "temperature" | "context_length" | "images" | "thinking" | "thinking_level" | "thinking_levels" | "thinking_wire" | "max_parallel" | "max_images" | "max_image_side" | "max_duration" | "max_session_seconds" | "license_note" | "allowed_models" | "router_mode";
 
@@ -196,7 +196,7 @@ thinking_levels: Array<ThinkingLevel>,
 url_example: string, model_example?: string, };
 
 /** The services an endpoint row may name (`deploy/ai-services.json`). */
-export const AI_ENDPOINT_SERVICES = ['ollama', 'openai', 'anthropic', 'strata', 'whisper', 'yomitoku', 'face', 'clip', 'kokoro', 'separator', 'image-gen', 'music-gen', 'yue2-turbo', 'tts-wrapper', 'triposr', 'hyperflow', 'haru-server', 'embedding'] as const;
+export const AI_ENDPOINT_SERVICES = ['ollama', 'openai', 'anthropic', 'strata', 'whisper', 'yomitoku', 'face', 'clip', 'kokoro', 'separator', 'image-gen', 'music-gen', 'yue2-turbo', 'tts-wrapper', 'triposr', 'trellis2', 'hyperflow', 'haru-server', 'embedding'] as const;
 
 export type AiServiceName = (typeof AI_ENDPOINT_SERVICES)[number];
 
@@ -449,6 +449,19 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
   {
     "service": "triposr",
     "family": "triposr",
+    "fields": [
+      "license_note"
+    ],
+    "can_pull": false,
+    "can_unload": true,
+    "default_group": "gpu1",
+    "thinking_wires": [],
+    "thinking_levels": [],
+    "url_example": ""
+  },
+  {
+    "service": "trellis2",
+    "family": "trellis2",
     "fields": [
       "license_note"
     ],
