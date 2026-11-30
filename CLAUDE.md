@@ -69,6 +69,27 @@ docs/AI/
 `docs/AI/` を後回しにしない。
 実装とテストが完了したら、明示的な指示を待たずに commit と push まで自動で行う。
 
+### 動いているものを最新にする
+
+コードを変えたら、**commit と push のあと、明示的な指示を待たずに**、動いている AI-Router (この機械の LXD コンテナ `ai-router-dev`) を最新にして再起動する。「試験は通ったが動いているものは古い」で終わらせない。
+
+- コンテナの `/opt/ai-router` は、このリポジトリの作業ツリーそのもの (`dev-source` のマウント)。写し直しは要らない。ビルドは `setup/container/60-builds.sh` の dev の手順と同じに、ビルド用の利用者 `ai-dev-build` で行う (root でツリーの中をビルドしない)。`/usr/local/bin/ai_router` はビルド先 `/var/lib/ai-router-state/dev/rust-target/release/ai_router` への symlink なので、ビルドして再起動すれば入れ替わる。
+- 変えたものに応じて:
+  - **Rust** (`apps/backend-rs/`): `ai_router`・`ai_router_image` をビルドし直し (`ai-router-core` の別の bin、`embedding_service`・`whisper_service` などを変えたらそれも)、`systemctl restart ai-router` (と、変えた bin のユニット)。
+    ```sh
+    lxc exec ai-router-dev -- bash -c 'S=/var/lib/ai-router-state/dev H=$S/build-home TC=$S/rust-toolchain; cd /opt/ai-router/apps/backend-rs &&
+      setpriv --reuid=ai-dev-build --regid=ai-dev-build --init-groups --no-new-privs -- env -i HOME=$H TMPDIR=$H/tmp \
+        PATH=$TC/bin:/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 CARGO_HOME=$H/cargo CARGO_TARGET_DIR=$S/rust-target \
+        cargo build --release --locked -p ai-router --bin ai_router --bin ai_router_image && systemctl restart ai-router'
+    ```
+    `rust-toolchain/.stamp` が `rustc -vV` の hash と違うときは、`60-builds.sh` の `cargo_build` のとおり写し直してから。
+  - **管理画面** (`apps/ai-router-admin`・`apps/ai-types`): `60-builds.sh` の `build_admin_ui` の dev の道 (ビルド用の利用者の写しで `pnpm build` し、`publish_ai_router_admin`)。
+  - **セットアップ・設定の形・ユニット**: 利用者に確かめてから `./ai-router-setup.sh --dev` (dev の設定ファイル `ai-router-dev.toml` は git の外。無ければ流さない)。
+  - **文書だけ**: 再起動は要らない。
+- 再起動のあと、`curl -fsS http://127.0.0.1:<port>/healthz` が `{"status":"ok",...}` で、`journalctl -u ai-router` に error・panic が無いことを見る。`router.db` の形を変えたときは、先に `router.db` をコンテナの中に写しておく。
+- 入れたこと (日時・コミット・再起動したユニット・`/healthz`) を、その修正の `prs/` の文書に書く。入れられなかったときは、理由をそこと報告に書く。
+- 本番のコンテナ `ai-router` が別の機械にあっても、そちらは利用者の仕事 (Release とインストーラで入れる)。ここで触るのは `ai-router-dev` だけ。
+
 ## このリポジトリについて
 
 AI-Router は、2026-11-02 に RAG-System (`sskrc/RAG-System-2`) から分けたリポジトリである。分けた経緯と、元のリポジトリに残したものは [docs/AI/prs/repo-split-2026-11-02.md](docs/AI/prs/repo-split-2026-11-02.md) にある。

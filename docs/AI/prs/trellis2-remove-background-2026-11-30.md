@@ -1,6 +1,6 @@
 # TRELLIS.2 の `remove_background` の確かめと、TRELLIS.2 の文書の抜け
 
-2026-11-30。調査は [trellis2-remove-background-2026-11-30.md](../research/done/trellis2-remove-background-2026-11-30.md)。版は上げていない・Release は切っていない・`ai-router-dev` には入れていない。
+2026-11-30。調査は [trellis2-remove-background-2026-11-30.md](../research/done/trellis2-remove-background-2026-11-30.md)。版は上げていない・Release は切っていない。`ai-router-dev` には 2026-11-30 20:44 (JST) に `d7d363f` で入れた (`ai_router`・`ai_router_image` をビルドし直し、`ai-router` を再起動。`/healthz` は `{"status":"ok","version":"0.9.0"}`。[dev-redeploy-rule-2026-11-30.md](dev-redeploy-rule-2026-11-30.md))。
 
 ## 分かったこと
 
