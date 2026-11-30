@@ -736,8 +736,12 @@ async fn show_gpus(State(state): State<AppState>) -> Result<Json<Value>, ApiErro
                 .iter()
                 .map(|model| {
                     let key = ai_router_core::arbiter::models::ModelKey::new(&group, &model.service, &model.model);
-                    let row_id = rows.iter().find(|row| ai_router_core::gpu_group::endpoint_key(row) == key).and_then(|row| row.id.clone()).unwrap_or_else(|| model.service.clone());
-                    json!({"row_id": row_id, "model": model.model, "since": now - (model.loaded_seconds as i64) * 1000, "in_use": model.users > 0, "vram": model.size})
+                    // A service's row is its group's and service's (TRELLIS.2's models are its pipelines, which no row names).
+                    let row = rows.iter().find(|row| ai_router_core::gpu_group::endpoint_key(row) == key).or_else(|| rows.iter().find(|row| !row.is_llm() && row.group == group && row.service.trim() == model.service));
+                    let row_id = row.and_then(|row| row.id.clone()).unwrap_or_else(|| model.service.clone());
+                    // Whether `POST /admin/endpoints/unload` has a way for it (the upscaler has no row; YuE2-Turbo, no way).
+                    let unloadable = row.is_some_and(|row| row.id.is_some() && row_unloads(row));
+                    json!({"row_id": row_id, "model": model.model, "since": now - (model.loaded_seconds as i64) * 1000, "in_use": model.users > 0, "vram": model.size, "unloadable": unloadable})
                 })
                 .collect();
             json!({"id": group, "name": state.serving.group_labels.get(&group).cloned().unwrap_or_else(|| group.clone()), "vram_total": total, "vram_used": used, "loaded": listed})
@@ -773,6 +777,9 @@ async fn unload_endpoint(State(state): State<AppState>, body: Bytes) -> Result<J
     let request: UnloadRequest = read_body(&body)?;
     let rows = state.db.run(endpoints::load).await.map_err(|error| failed(error, "invalid_endpoints"))?;
     let row = rows.iter().find(|row| row.id.as_deref() == Some(request.row_id.as_str())).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found"))?;
+    if !row.is_llm() {
+        return Ok(unload_service_row(&state, &rows, row).await);
+    }
     let model = row.model.as_deref().map(str::trim).unwrap_or_default();
     let Some(provider) = LlmProvider::of(&row.service).filter(|_| !model.is_empty()) else {
         return Ok(not_released("この行はモデルを持つ LLM の行ではないため、アンロードの対象ではありません。"));
@@ -807,6 +814,61 @@ async fn unload_endpoint(State(state): State<AppState>, body: Bytes) -> Result<J
         Release::Refused(status) => not_released(format!("サーバーがアンロードを断りました (HTTP {})。", status.as_u16())),
         Release::StillLoaded => not_released("アンロードを頼みましたが、まだ読み込まれたままです。しばらくしてから確かめてください。"),
     })
+}
+
+/// The unload of a row that is not an LLM's (unload-every-model-2026-11-30.md): an AI service's
+/// `POST /api/ai/unload`, or an engine of its own API in its own words (haru-server's `POST /unload`,
+/// TripoSR's, TRELLIS.2's, HyperFlow's, the TTS wrapper's), as the arbiter asks it for another model
+/// (`gpu_group::evict_model`: every row of the same group and service, once per URL, since they are one
+/// model to the table). The model is not unloaded while a call uses it (TRELLIS.2's pipelines are its
+/// models: any of them in use counts). Once asked, the engine's state is read again, and the table forgets
+/// the model unless the engine says it still holds it. YuE2-Turbo has no way to let go.
+async fn unload_service_row(state: &AppState, rows: &[AiEndpoint], row: &AiEndpoint) -> Json<Value> {
+    use ai_router_core::gpu_group::{unload_service_reporting, ServiceUnload};
+    let unloads = ai_router_core::ai_backends::traits(&row.service).is_some_and(|traits| traits.unloads(row));
+    if !unloads || row.is_hosted_api() {
+        return not_released("このエンジンにはモデルを手放させる仕組みがありません (YuE2-Turbo は重みを載せたままにします)。");
+    }
+    let (group, service) = (row.group.as_str(), row.service.trim());
+    let held: Vec<_> = state.serving.gpu.loaded_models().into_iter().filter(|model| model.group == group && model.service == service).collect();
+    let users: usize = held.iter().map(|model| model.users).sum();
+    if users > 0 {
+        return not_released(format!("このモデルは今 {users} 件の処理が使っているため、アンロードしませんでした。終わってからもう一度試してください。"));
+    }
+    let read_at = tokio::time::Instant::now();
+    let client = &state.serving.http.ai;
+    let mut asked: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for one in rows.iter().filter(|one| one.group == row.group && one.service.trim() == service) {
+        if !asked.insert(one.url.as_str()) {
+            continue;
+        }
+        let outcome = unload_service_reporting(client, one).await;
+        tracing::info!(row = one.id.as_deref().unwrap_or_default(), service, ok = outcome.is_ok(), "the admin asked a service to let go of its model");
+        if let Err(ServiceUnload::Failed(error)) = outcome {
+            tracing::warn!(row = one.id.as_deref().unwrap_or_default(), error = %error.chars().take(200).collect::<String>(), "a service refused the admin's unload");
+            return not_released("サーバーがアンロードを断ったか、応えませんでした。処理中なら、終わってからもう一度試してください。");
+        }
+    }
+    // What it says now: one that says it still holds the model keeps its place in the table.
+    let loaded = match ai_router_core::ai_service_client::own_api::state_of(client, row, std::time::Duration::from_secs(10)).await {
+        Some(state) => state.ok().and_then(|state| state.loaded),
+        None => ai_router_core::ai_service_client::AiService::for_row(client.clone(), row).status(false, None, std::time::Duration::from_secs(10)).await.ok().and_then(|status| status.get("loaded").and_then(Value::as_bool)),
+    };
+    if loaded == Some(true) {
+        return not_released("アンロードを頼みましたが、まだ読み込まれたままです。しばらくしてから確かめてください。");
+    }
+    let mut keys: Vec<ai_router_core::arbiter::models::ModelKey> = held.iter().map(|model| ai_router_core::arbiter::models::ModelKey::new(&model.group, &model.service, &model.model)).collect();
+    keys.push(ai_router_core::gpu_group::endpoint_key(row));
+    for key in keys {
+        state.serving.gpu.forget_unloaded(&key, read_at);
+    }
+    Json(json!({"released": true}))
+}
+
+/// Whether the admin's unload has a way for the model of `row` (`POST /admin/endpoints/unload`): an LLM row
+/// whose server lets go of one model, a service that lets go of its own; never a hosted API or YuE2-Turbo.
+fn row_unloads(row: &AiEndpoint) -> bool {
+    !row.is_hosted_api() && ai_router_core::ai_backends::traits(&row.service).is_some_and(|traits| traits.unloads(row)) && (!row.is_llm() || row.model.as_deref().is_some_and(|model| !model.trim().is_empty()))
 }
 
 #[derive(Deserialize, Default)]
@@ -1465,7 +1527,7 @@ mod tests {
         assert_eq!(again.json()["released"], true, "a model already gone is gone");
         assert_eq!(mock.unloads(), 1);
 
-        for (id, said) in [("row-plain", "ルーターモード"), ("row-claude", "Anthropic"), ("ocr", "LLM")] {
+        for (id, said) in [("row-plain", "ルーターモード"), ("row-claude", "Anthropic"), ("ocr", "応えませんでした")] {
             let refused = unload(&env, &admin, id).await;
             assert_eq!(refused.status, StatusCode::OK, "{id}");
             assert_eq!(refused.json()["released"], false, "{id}");
@@ -1489,6 +1551,107 @@ mod tests {
         assert_eq!(refused["released"], false);
         assert!(refused["detail"].as_str().unwrap().contains("HTTP 403"), "{refused}");
     }
+    /// A row that is not an LLM's is unloaded too (unload-every-model-2026-11-30.md): haru-server through
+    /// its `POST /unload` (with its key as `X-API-Key`), an AI service (YuE2-V100's `music-gen`) through
+    /// `POST /api/ai/unload`; the table forgets the model once the engine says it let go. One in use is not
+    /// touched, a refusal and a model that stays are said, YuE2-Turbo has no way, and `/admin/gpus` says
+    /// which loaded model the screen may offer to unload.
+    #[tokio::test]
+    async fn a_service_row_is_unloaded_in_its_own_words_and_the_table_follows() {
+        use ai_router_core::arbiter::gpu::LeaseClass;
+        use axum::routing::{get, post};
+        use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
+        use std::sync::Arc;
+        let serve = |app: axum::Router| async move {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            tokio::spawn(async move { axum::serve(listener, app).await });
+            url
+        };
+        // haru-server: `ready` until it is told to unload; `refuse` answers the unload with that status instead.
+        let (ready, refuse, unloads) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicU16::new(0)), Arc::new(AtomicU32::new(0)));
+        let (r1, r2, f, u) = (ready.clone(), ready.clone(), refuse.clone(), unloads.clone());
+        let haru = serve(
+            axum::Router::new()
+                .route("/health", get(move || { let ready = r1.clone(); async move { Json(json!({"ready": ready.load(Ordering::SeqCst), "busy": false, "sessions": 0, "max_sessions": 1, "vram_bytes": null, "model": "m", "voices": [], "default_voice": null})) } }))
+                .route("/unload", post(move |headers: axum::http::HeaderMap| {
+                    let (ready, refuse, unloads) = (r2.clone(), f.clone(), u.clone());
+                    async move {
+                        assert_eq!(headers.get("x-api-key").and_then(|value| value.to_str().ok()), Some("HARU-KEY"));
+                        unloads.fetch_add(1, Ordering::SeqCst);
+                        match refuse.load(Ordering::SeqCst) {
+                            0 => {
+                                ready.store(false, Ordering::SeqCst);
+                                (StatusCode::OK, Json(json!({"ok": true})))
+                            }
+                            // Answers yes and keeps it.
+                            200 => (StatusCode::OK, Json(json!({"ok": true}))),
+                            status => (StatusCode::from_u16(status).unwrap(), Json(json!({"error": {"code": "busy", "message": "a session runs"}}))),
+                        }
+                    }
+                })),
+        )
+        .await;
+        let music_loaded = Arc::new(AtomicBool::new(true));
+        let (m1, m2) = (music_loaded.clone(), music_loaded.clone());
+        let music = serve(
+            axum::Router::new()
+                .route("/api/ai/status", get(move || { let loaded = m1.clone(); async move { Json(json!({"status": "ok", "loaded": loaded.load(Ordering::SeqCst), "busy": false})) } }))
+                .route("/api/ai/unload", post(move || { let loaded = m2.clone(); async move { loaded.store(false, Ordering::SeqCst); Json(json!({"status": "ok"})) } })),
+        )
+        .await;
+        let env = Env::new(json!([
+            {"service": "haru-server", "url": haru, "id": "haru", "group": "V100", "api_key": "HARU-KEY"},
+            {"service": "music-gen", "url": music, "id": "music", "group": "V100"},
+            {"service": "yue2-turbo", "url": "http://127.0.0.1:9", "id": "turbo", "group": "turbo"}
+        ]));
+        let admin = env.token("admin", ADMIN);
+        let rows = crate::endpoints::load(&env.db).unwrap();
+        let gpu = env.state.serving.gpu;
+        let (haru_key, music_key, turbo_key) = (ai_router_core::gpu_group::endpoint_key(&rows[0]), ai_router_core::gpu_group::endpoint_key(&rows[1]), ai_router_core::gpu_group::endpoint_key(&rows[2]));
+
+        // In use (a dialogue): not touched.
+        let used = gpu.use_model(&haru_key, LeaseClass::Interactive, std::time::Duration::from_secs(1)).await.unwrap();
+        let listed = env.get(&admin, "/admin/gpus").await.json();
+        let haru_line = listed["gpus"].as_array().unwrap().iter().find(|gpu| gpu["id"] == "V100").unwrap()["loaded"][0].clone();
+        assert_eq!((haru_line["row_id"].as_str(), haru_line["unloadable"].as_bool()), (Some("haru"), Some(true)));
+        let busy = unload(&env, &admin, "haru").await.json();
+        assert_eq!(busy["released"], false);
+        assert!(busy["detail"].as_str().unwrap().contains("1 件"), "{busy}");
+        assert_eq!(unloads.load(Ordering::SeqCst), 0);
+        drop(used);
+
+        // Refused (409), then said yes but kept: the table keeps it both times.
+        refuse.store(409, Ordering::SeqCst);
+        assert_eq!(unload(&env, &admin, "haru").await.json()["released"], false);
+        refuse.store(200, Ordering::SeqCst);
+        let kept = unload(&env, &admin, "haru").await.json();
+        assert_eq!(kept["released"], false);
+        assert!(kept["detail"].as_str().unwrap().contains("まだ読み込まれたまま"), "{kept}");
+        assert!(gpu.is_loaded(&haru_key));
+
+        refuse.store(0, Ordering::SeqCst);
+        let done = unload(&env, &admin, "haru").await;
+        assert_eq!(done.json(), json!({"released": true}), "{}", done.text());
+        assert!(!ready.load(Ordering::SeqCst) && !gpu.is_loaded(&haru_key), "the table forgot it");
+        assert_eq!(unloads.load(Ordering::SeqCst), 3);
+        assert!(!done.text().contains("HARU-KEY"));
+
+        // The music engine of the protocols.
+        drop(gpu.use_model(&music_key, LeaseClass::Interactive, std::time::Duration::from_secs(1)).await.unwrap());
+        assert_eq!(unload(&env, &admin, "music").await.json(), json!({"released": true}));
+        assert!(!music_loaded.load(Ordering::SeqCst) && !gpu.is_loaded(&music_key));
+
+        // YuE2-Turbo keeps its weights: no way, and the screen is not offered one.
+        drop(gpu.use_model(&turbo_key, LeaseClass::Interactive, std::time::Duration::from_secs(1)).await.unwrap());
+        let turbo = unload(&env, &admin, "turbo").await.json();
+        assert_eq!(turbo["released"], false);
+        assert!(turbo["detail"].as_str().unwrap().contains("YuE2-Turbo"), "{turbo}");
+        let listed = env.get(&admin, "/admin/gpus").await.json();
+        let turbo_line = listed["gpus"].as_array().unwrap().iter().find(|gpu| gpu["id"] == "turbo").unwrap()["loaded"][0].clone();
+        assert_eq!(turbo_line["unloadable"], false);
+    }
+
     /// A `strata` row is unloaded through Strata's own `POST /v1/unload` (with its
     /// key as a bearer) and the screen is told when the model is gone, when Strata is
     /// busy (`409`), and when it is already unloaded (nothing is sent).

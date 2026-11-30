@@ -38,6 +38,16 @@ describe('the GPUs', () => {
     expect(usedShare(cards[0])).toBeNull()
   })
 
+  it('offer to unload what the router has a way for (a router that does not say has one)', () => {
+    const loaded = [
+      { row_id: 'a', model: '', since: null, in_use: false, vram: null, unloadable: true },
+      { row_id: 'a', model: 'turbo', since: null, in_use: false, vram: null, unloadable: false },
+      { row_id: 'a', model: 'old', since: null, in_use: false, vram: null },
+    ]
+    const cards = gpuCardsOf({ gpus: [{ id: 'gpu1', name: 'gpu1', vram_total: null, vram_used: null, loaded }] }, undefined, [row({})], [], label)
+    expect(cards[0].loaded.map((model) => model.unloadable)).toEqual([true, false, true])
+  })
+
   it('works from the arbiter where the router has no GPU call, and keeps an idle GPU as a card', () => {
     const answer = arbiter({
       gpu: [{ group: 'gpu1', models: [{ service: 'ollama', model: 'gemma4', users: 0, size: 4e9, idle_seconds: 12, yield_requested: false }, { service: 'ollama', model: 'big', users: 1, size: null, idle_seconds: null, yield_requested: false }], model_waiting: 2, budget: 24e9 }],

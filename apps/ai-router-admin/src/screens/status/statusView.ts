@@ -21,6 +21,8 @@ export interface LoadedModel {
   inUse: boolean
   yielding: boolean
   vram: number | null
+  /** Whether the router has a way to unload it; a router that does not say is taken to have one. */
+  unloadable: boolean
 }
 
 export interface GpuCard {
@@ -85,7 +87,7 @@ export const gpuCardsOf = (gpus: GpusAnswer | null | undefined, arbiter: Arbiter
       waiting: waitingOf(gpu.id),
       loaded: gpu.loaded.map((model) => {
         const row = rowById(model.row_id)
-        return { key: `${model.row_id}|${model.model}`, rowId: row ? model.row_id : null, name: row ? nameOfRow(row) : model.model || model.row_id, since: sinceMs(model.since), inUse: model.in_use, yielding: false, vram: model.vram }
+        return { key: `${model.row_id}|${model.model}`, rowId: row ? model.row_id : null, name: row ? nameOfRow(row) : model.model || model.row_id, since: sinceMs(model.since), inUse: model.in_use, yielding: false, vram: model.vram, unloadable: model.unloadable ?? true }
       }),
     }))
   }
@@ -108,6 +110,7 @@ export const gpuCardsOf = (gpus: GpusAnswer | null | undefined, arbiter: Arbiter
         inUse: model.users > 0,
         yielding: model.yield_requested,
         vram: model.size,
+        unloadable: true,
       }
     })
     const sizesKnown = own !== undefined && loaded.every((model) => model.vram !== null)

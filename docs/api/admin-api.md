@@ -123,10 +123,12 @@ GET /admin/activity?limit=<n≤500>&failed=<bool>&row_id=<行の id>&token=<ト�
 ```
 GET /admin/gpus
 → 200 {"gpus": [{"id": "gpu1", "name": "Tesla P40", "vram_total": 25769803776 | null, "vram_used": 6442450944 | null,
-                 "loaded": [{"row_id": "local", "model": "gemma4", "since": <ミリ秒> | null, "in_use": true, "vram": 6442450944 | null}]}]}
+                 "loaded": [{"row_id": "local", "model": "gemma4", "since": <ミリ秒> | null, "in_use": true, "vram": 6442450944 | null,
+                             "unloadable": true}]}]}
 ```
 
 - GPU グループごと。`name` は設定 `[groups.<id>] label` (無ければ `id`)。`vram_total` は量が分かっているときだけ、`vram_used` は載っているモデルの全部が大きさを言っているときの合計です (分からない値は `null` で、`0` にしません)。`loaded` はアービターの表のモデルで、`since` は表に載った時刻です。
+- `row_id` は、そのモデルの行の id です。LLM の行はモデルで、それ以外の行はグループとサービスで引きます (TRELLIS.2 の表のモデルはパイプラインごとで、行の名はありません)。行の無いモデル (拡大の `upscaler`) は、サービスの名前が入ります。`unloadable` は、§6.2 の `POST /admin/endpoints/unload` に下ろし方があるかです。行の無いモデル・YuE2-Turbo (`yue2-turbo`)・Anthropic・`router_mode` でない `openai` の行は `false` です。
 
 ## 6. モデル一覧の取得・アンロード・ベンチマーク・文書 (R1・R2・R3。実装済み)
 
@@ -177,7 +179,7 @@ POST /admin/models/check   {"row_id": "<保存済みの行の id>", "part": "thi
 
 ### 6.2 `POST /admin/endpoints/unload` (R1。実装済み)
 
-行のモデルを GPU から下ろします (`router_mode` が真の `openai` 行・Ollama・`strata` 行・AI サービスなど、下ろし方を持つ行)。
+行のモデルを GPU から下ろします。下ろし方を持つ行はすべて対象です: `router_mode` が真の `openai` 行・Ollama・`strata` 行・AI サービス (`/api/ai/unload`)・独自 API のエンジン (haru-server・TripoSR・TRELLIS.2・HyperFlow・`tts-wrapper`)。YuE2-Turbo だけは下ろす道を持ちません。
 
 ```
 POST /admin/endpoints/unload   {"row_id": "<行の id>"}
@@ -185,6 +187,7 @@ POST /admin/endpoints/unload   {"row_id": "<行の id>"}
 ```
 
 - `released: false` は失敗の HTTP 状態ではなく、理由を `detail` に日本語で言います: 行がモデルを持つ LLM の行でない・Anthropic の行 (下ろす仕組みが無い)・`router_mode` が真でない `openai` 行・モデルを今使っている処理がある・サーバーが断った・まだ載っている、など。行の id が無ければ `404 not_found`。下ろし方は、Ollama は `keep_alive: 0`、`router_mode` が真の llama-server は `POST /models/unload`、`strata` 行は `POST /v1/unload` (処理中は `409` で、`released: false` と理由。行の URL が llama-swap なら、`/health` が JSON でないのでそうと分かり、`POST /api/models/unload/<行の model>` でその行のモデルだけを下ろし、`GET /running` で消えたのを確かめる。sskrc/ai-router#21) で、GPU の順番待ちが別のモデルのために下ろすときと同じです。
+- LLM でない行 (2026-11-30、[unload-every-model-2026-11-30.md](../AI/prs/unload-every-model-2026-11-30.md)): AI サービスは `POST /api/ai/unload`、独自 API のエンジンはそれぞれの道 (haru-server は `POST /unload`、`X-API-Key`) で、GPU の順番待ちが下ろすときと同じです。同じグループ・同じサービスの行は表の上で 1 つのモデルなので、その行のすべての URL に 1 回ずつ頼みます。そのモデル (TRELLIS.2 ならどれかのパイプライン) を処理が使っていれば下ろしません。頼んだあとにエンジンの状態 (`/api/ai/status` の `loaded`、haru-server の `/health` の `ready` など) を読み直し、まだ載っていると言えば `released: false` です。断った・応えなかったときも `released: false` で、理由の文は短く、エンジンの言葉はログにだけ残します。YuE2-Turbo は「仕組みが無い」と言います。
 
 ### 6.3 `POST /admin/benchmarks`・`GET /admin/benchmarks`・`DELETE /admin/benchmarks` (R2。実装済み)
 

@@ -230,11 +230,26 @@ pub async fn measure_seen(gpu: &GpuGroups, rows: &[AiEndpoint], http: &LlmHttp, 
             ai_router_core::ai_service_client::own_api::state_of(&http.ai, row, ASK_TIMEOUT).await.map(|state| (state, read_at))
         } {
             let (state, read_at) = state;
+            let trellis2 = ai_router_core::ai_services::family_of(&row.service) == Some(ai_router_core::ai_services::Family::Trellis2);
             // TRELLIS.2's models are the ones of its pipelines (`mesh_job::pipeline_key`): when the engine says its
-            // models are off the GPU, none of them holds room (trellis2-mesh-2026-11-30.md).
-            if ai_router_core::ai_services::family_of(&row.service) == Some(ai_router_core::ai_services::Family::Trellis2) && state.as_ref().is_ok_and(|state| state.loaded == Some(false)) {
+            // models are off the GPU, none of them holds room (trellis2-mesh-2026-11-30.md). Which pipeline it holds
+            // it does not say, so a loaded one is not added here.
+            if trellis2 && state.as_ref().is_ok_and(|state| state.loaded == Some(false)) {
                 for held in gpu.loaded_models().into_iter().filter(|held| held.group == row.group && held.service == row.service.trim()) {
                     gpu.forget_unloaded(&ModelKey::new(&held.group, &held.service, &held.model), read_at);
+                }
+            }
+            // The others' one model is the row's: what the engine says of it goes to the table as a service's
+            // `/api/ai/status` does, so that a model loaded before the router started, or left loaded by an
+            // unload it refused, is unloaded for the next model of the group (haru-server's Haru-4B,
+            // unload-every-model-2026-11-30.md).
+            if !trellis2 {
+                let entry = said.entry(endpoint_key(row)).or_insert(Said { loaded: false, unsure: false, read_at });
+                entry.read_at = entry.read_at.min(read_at);
+                match state.as_ref().map(|state| state.loaded) {
+                    Ok(Some(true)) => entry.loaded = true,
+                    Ok(Some(false)) => {}
+                    Ok(None) | Err(_) => entry.unsure = true,
                 }
             }
             // An engine of its own API says what it takes in its own words (TripoSR's
@@ -687,6 +702,61 @@ mod tests {
         assert_eq!(unloads.load(Ordering::SeqCst), 1, "Strata was asked to let go");
         assert!(!loaded.load(Ordering::SeqCst) && !gpu.is_loaded(&endpoint_key(&table[0])) && gpu.is_loaded(&endpoint_key(&table[1])));
         drop(used);
+    }
+
+    /// An engine of its own API is followed like a service of the protocols
+    /// (unload-every-model-2026-11-30.md): haru-server says `ready` with no session
+    /// through the router (it was loaded before the router restarted), the round
+    /// puts Haru-4B in the table, and another model of the group has it unloaded
+    /// (`POST /unload`) to take its room. A Haru that says it let go by itself leaves
+    /// the table.
+    #[tokio::test]
+    async fn another_model_of_the_group_unloads_the_haru_the_round_found() {
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+        use std::sync::Arc;
+        let (ready, unloads) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicU32::new(0)));
+        let (r1, r2, u) = (ready.clone(), ready.clone(), unloads.clone());
+        let health = move || {
+            let ready = r1.clone();
+            async move {
+                let ready = ready.load(Ordering::SeqCst);
+                Json(json!({"ready": ready, "busy": false, "sessions": 0, "max_sessions": 1, "vram_bytes": if ready { json!(12u64 << 30) } else { json!(0) }, "model": "m", "voices": [], "default_voice": null}))
+            }
+        };
+        let unload = move || {
+            let (ready, unloads) = (r2.clone(), u.clone());
+            async move {
+                unloads.fetch_add(1, Ordering::SeqCst);
+                ready.store(false, Ordering::SeqCst);
+                Json(json!({"ok": true}))
+            }
+        };
+        let haru = serve(Router::new().route("/health", get(health)).route("/unload", axum::routing::post(unload))).await;
+        let table = rows(&json!([
+            {"service": "haru-server", "url": haru, "id": "haru", "group": "V100"},
+            {"service": "music-gen", "url": status_says(false).await, "id": "music", "group": "V100"}
+        ]).to_string());
+        let http = ai_router_core::http::Clients::new().unwrap().llm();
+        let gpu = gpu();
+        let shared = table.clone();
+        gpu.set_evictor(ai_router_core::gpu_group::EndpointEvictor::new(http.clone(), move || shared.clone()));
+        measure(gpu, &table, &http).await;
+        assert!(gpu.is_loaded(&endpoint_key(&table[0])), "the round found Haru loaded");
+        assert_eq!(models_of(gpu), [("haru-server".to_string(), Some(12 * GB))]);
+        let used = gpu.use_model(&endpoint_key(&table[1]), LeaseClass::Interactive, Duration::from_secs(5)).await.expect("the room is made");
+        assert_eq!(unloads.load(Ordering::SeqCst), 1, "haru-server was asked to let go");
+        assert!(!ready.load(Ordering::SeqCst) && !gpu.is_loaded(&endpoint_key(&table[0])));
+        drop(used);
+
+        // Loaded again, then let go by itself (its idle time): the round forgets it.
+        let gpu = super::tests::gpu();
+        ready.store(true, Ordering::SeqCst);
+        measure(gpu, &table, &http).await;
+        assert!(gpu.is_loaded(&endpoint_key(&table[0])));
+        ready.store(false, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        measure(gpu, &table, &http).await;
+        assert!(!gpu.is_loaded(&endpoint_key(&table[0])), "it said it let go");
     }
 
     /// A model its service says is loaded, with no row in the table (the router

@@ -53,7 +53,7 @@ AI-Router の API・設定・ログに出てくる語と、その意味の対応
 | 使用 (use) | モデルを呼んでいる間、アービターが持つ「使っている」の記録。使用のあるモデルは下ろされない | 使用中・アイドル | `/admin/arbiter` の `users` |
 | 枠 (slot, `max_parallel`) | 1 つの行に同時に送れる数。埋まると要求は待つ (最大 32 件・600 秒) | 同時実行数 | 行の `max_parallel`・エラー `queue_full`・`rows_busy` |
 | 予算 | グループの GPU メモリから余白を引いた、モデルに使える量 | VRAM 使用量 | `/admin/arbiter` の `budget` |
-| 載せる・下ろす (load・unload) | モデルを GPU に置く・外す。使うときに載り、アイドルか別のモデルが部屋を要るときに下りる | ロード済み / 未ロード・アンロード | 行の死活の `loaded`・`POST /admin/endpoints/unload` (計画) |
+| 載せる・下ろす (load・unload) | モデルを GPU に置く・外す。使うときに載り、アイドルか別のモデルが部屋を要るときに下りる | ロード済み / 未ロード・アンロード | 行の死活の `loaded`・`POST /admin/endpoints/unload` |
 | `router_mode` | `openai` 行の欄。真なら、その行は llama-server の router mode で、`POST /models/unload` で下ろせる行として扱う | ルーターモード (llama-server) | 行の欄 |
 | 巡回 | 15 秒ごとに、行のサーバーの死活とモデルの能力を調べる裏の処理。要求の中では調べない | 画面には出ない (状態の「最終更新」は画面が読んだ時刻) | `checked_at` |
 | ジョブと記憶の許可 (`jobs`・`memo`) | トークンごとの、ジョブを頼んでよいか・文字起こしや OCR の結果 (文字) を覚えてよいか | 権限の「ジョブ」「結果のキャッシュ」 | 方針 |

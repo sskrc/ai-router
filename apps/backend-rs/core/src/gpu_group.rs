@@ -115,19 +115,40 @@ pub async fn use_llm_noting(groups: &'static GpuGroups, row: &LlmModel, class: L
 /// An engine of its own API (`tts-wrapper`, `triposr`, `hyperflow`) is asked in
 /// its own words (`ai_service_client::own_api`), by the row's family.
 pub async fn unload_service(client: &reqwest::Client, row: &AiEndpoint) {
+    // The arbiter has asked, and goes on; a refusal is in the log with the row. The model
+    // leaves the table all the same, and the next round of `vram` puts it back if its
+    // engine still says it is loaded, for the next model to unload it again
+    // (unload-every-model-2026-11-30.md).
+    if let Err(ServiceUnload::Failed(error)) = unload_service_reporting(client, row).await {
+        tracing::warn!(row = row.id.as_deref().unwrap_or_default(), service = row.service.trim(), error = %error.chars().take(200).collect::<String>(), "a service did not let its model go");
+    }
+}
+
+/// Why [`unload_service_reporting`] did not unload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServiceUnload {
+    /// The row has no way to let its model go (YuE2-Turbo, a hosted API).
+    NoWay,
+    /// It was asked and refused, or did not answer.
+    Failed(String),
+}
+
+/// [`unload_service`], saying how it went: the admin's unload of one row
+/// (`POST /admin/endpoints/unload`) reads it.
+pub async fn unload_service_reporting(client: &reqwest::Client, row: &AiEndpoint) -> Result<(), ServiceUnload> {
     if !crate::ai_backends::traits(&row.service).is_none_or(|traits| traits.unloads(row)) {
-        return;
+        return Err(ServiceUnload::NoWay);
     }
     // A hosted API (an embedding row with a key at a public name) has no model of ours to
     // unload, and its key stays with it.
     if row.is_hosted_api() {
-        return;
+        return Err(ServiceUnload::NoWay);
     }
-    // Its failure is dropped like the others': the arbiter has asked, and goes on.
-    if crate::ai_service_client::own_api::unload(client, row, crate::ai_service_client::own_api::UNLOAD_TIMEOUT).await.is_some() {
-        return;
-    }
-    let _ = crate::ai_service_client::AiService::for_row(client.clone(), row).unload(Duration::from_secs(120)).await;
+    let done = match crate::ai_service_client::own_api::unload(client, row, crate::ai_service_client::own_api::UNLOAD_TIMEOUT).await {
+        Some(done) => done,
+        None => crate::ai_service_client::AiService::for_row(client.clone(), row).unload(Duration::from_secs(120)).await,
+    };
+    done.map_err(ServiceUnload::Failed)
 }
 
 /// Unload one model of the arbiter's table from the endpoints of its group

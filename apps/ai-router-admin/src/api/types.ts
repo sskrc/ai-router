@@ -315,6 +315,8 @@ export interface GpuLoadedModel {
   since: number | null
   in_use: boolean
   vram: number | null
+  /** Whether `POST /admin/endpoints/unload` has a way for it (the upscaler has no row; YuE2-Turbo keeps its weights). */
+  unloadable?: boolean
 }
 
 export interface GpuInfo {

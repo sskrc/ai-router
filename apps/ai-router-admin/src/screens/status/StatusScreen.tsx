@@ -50,7 +50,7 @@ const ModelLine: React.FC<{ model: LoadedModel; now: number; onUnload: (model: L
       <span className={`${styles.chip} ${model.yielding ? styles.toneWarn : model.inUse ? styles.toneGood : styles.toneQuiet}`}>
         {t(model.yielding ? 'admin.status.gpu.yielding' : model.inUse ? 'admin.status.gpu.inUse' : 'admin.status.gpu.idle')}
       </span>
-      {model.rowId && (
+      {model.rowId && model.unloadable && (
         <button type="button" className="ui-outline-action" onClick={() => onUnload(model)}>
           <PowerOff size={14} aria-hidden="true" /> {t('admin.status.gpu.unload')}
         </button>

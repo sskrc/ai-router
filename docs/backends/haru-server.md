@@ -92,7 +92,11 @@ AI-Router の `haru-server` の行は、次の 3 つの場面でバックエン�
 | 2xx で JSON が読めない | down (「unexpected reply from haru-server」) |
 | 2xx | up。`loaded` = `ready`、`busy` = `busy`、VRAM = `vram_bytes` (`ready` が `true` のときだけ) |
 
-**GPU の順番待ち**: 対話の間、AI-Router は行のモデルの利用を持ち続けるので、会話中のモデルは他のモデルのために下ろされません。会話が無いときは、同じグループの他のモデルのために `POST /unload` で下ろされます (`409` なら下ろせず、そのまま)。**この行のグループは haru-server だけ**にすることを勧めます (約 12 GB)。
+**GPU の順番待ち**: 対話の間、AI-Router は行のモデルの利用を持ち続けるので、会話中のモデルは他のモデルのために下ろされません。会話が無いときは、同じグループの他のモデルのために `POST /unload` で下ろされます (`409` なら下ろせず、そのまま)。
+
+AI-Router は 10 秒ごとの VRAM の巡回でも `GET /health` を読み、`ready` が `true` なら Haru-4B を GPU の表に (使われていないモデルとして) 入れ、`false` なら表から外します。AI-Router が始まる前から載っていたモデルや、断られた `POST /unload` のあとも載ったままのモデルも、こうして次に同じグループの他のモデルが使われるときに下ろされます (2026-11-30、`unload-every-model-2026-11-30.md`)。管理画面の「状態」の GPU の「アンロード」(`POST /admin/endpoints/unload`) でも、手で下ろせます。
+
+約 12 GB と大きいので、同じグループの他のモデルが使われるたびに下ろされ、次の対話で読み直されます。読み直しの待ちを避けたいときは、**この行のグループを haru-server だけ**にします (そのグループの GPU を他のモデルが使わないとき)。
 
 ## 呼び手の側 (`GET /v1/dialogue`)
 
