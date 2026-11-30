@@ -390,12 +390,14 @@ const ModelsScreen: React.FC = () => {
       {!endpoints.data && !loadError && <p className="ui-loading-note">{t('admin.common.loading')}</p>}
 
       {endpoints.data && (
-        <div className={styles.layout}>
-          <aside className={`panel ${styles.side}`}>
-            <ModelTree tree={tree} bundles={bundleTree} off={offs ?? undefined} selection={current} onSelect={setSelection} />
-          </aside>
-          <div className={`panel ${styles.main}`}>
-            {pane()}
+        <div className={styles.frame}>
+          <div className={styles.layout}>
+            <aside className={`panel ${styles.side}`}>
+              <ModelTree tree={tree} bundles={bundleTree} off={offs ?? undefined} selection={current} onSelect={setSelection} />
+            </aside>
+            <div className={`panel ${styles.main}`}>
+              {pane()}
+            </div>
           </div>
         </div>
       )}

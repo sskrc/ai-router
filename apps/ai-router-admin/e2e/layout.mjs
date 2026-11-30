@@ -1,5 +1,8 @@
 // The admin screens against a stand-in for the router's admin API: nothing overflows sideways at a phone's width, every
-// screen opens without an error, and the pictures of each (desktop and 390 px wide) are written to `outDir`.
+// screen opens without an error, and the pictures of each (1440, 960 and 390 px wide) are written to `outDir`.
+// 960 px is the narrow band just above the shell's 900 px breakpoint: the side menu is still there, so the screens get
+// less room than at 900 px (admin-layout-container-width-2026-11-30.md). There a squeezed column need not overflow, so
+// the pane's title and the log's model column are measured too.
 // A stand-in, not a router: it answers the calls the screens make with fixed rows (a model that is loaded, one that is
 // down with a reason, a GPU the router has no call for, a GPU it has), so the layout is looked at with what the screens
 // show most. See README.md.
@@ -87,19 +90,21 @@ const base = `http://127.0.0.1:${server.address().port}`;
 
 const results = [];
 const failures = [];
-for (const [name, width, mobile] of [['desktop', 1440, false], ['mobile', 390, true]]) {
+for (const [name, width, mobile] of [['desktop', 1440, false], ['mid', 960, false], ['mobile', 390, true]]) {
   const cdp = await launch({ dir: out, width: mobile ? 390 : width, height: mobile ? 844 : 1000, mobile });
   try {
     await cdp.send('Page.navigate', { url: `${base}/ui/` });
     await sleep(500);
     await evaluate(cdp, `sessionStorage.setItem('ai-router-admin-token', 'air_stub')`);
     await cdp.send('Page.reload');
-    const sideways = () => evaluate(cdp, `(() => { const over = (el) => el.scrollWidth - el.clientWidth; const wide = [...document.querySelectorAll('main *, .modal-sheet *')].filter((el) => el.getBoundingClientRect().right > innerWidth + 1 && el.offsetParent !== null).slice(0, 3).map((el) => el.tagName + '.' + String(el.className).slice(0, 40)); return { page: over(document.documentElement), main: over(document.querySelector('main')), sheet: document.querySelector('.modal-sheet') ? over(document.querySelector('.modal-sheet')) : 0, wide } })()`);
+    // `titleLines`: how many lines the pane's title takes (a squeezed pane breaks a short name into one letter a line).
+    // `modelColumn`: the narrowest model cell of the log (a squeezed grid gives that column no width at all).
+    const sideways = () => evaluate(cdp, `(() => { const over = (el) => el.scrollWidth - el.clientWidth; const wide = [...document.querySelectorAll('main *, .modal-sheet *')].filter((el) => el.getBoundingClientRect().right > innerWidth + 1 && el.offsetParent !== null).slice(0, 3).map((el) => el.tagName + '.' + String(el.className).slice(0, 40)); const title = document.querySelector('main #pane-title'); const titleLines = title ? Math.round(title.getBoundingClientRect().height / (parseFloat(getComputedStyle(title).fontSize) * 1.5)) : 0; const cells = [...document.querySelectorAll('main ul > li:not([aria-hidden]) > span:nth-child(3)')].map((el) => el.getBoundingClientRect().width); const modelColumn = location.hash === '#/activity' && cells.length ? Math.round(Math.min(...cells)) : null; return { page: over(document.documentElement), main: over(document.querySelector('main')), sheet: document.querySelector('.modal-sheet') ? over(document.querySelector('.modal-sheet')) : 0, wide, titleLines, modelColumn } })()`);
     const go = (tab) => evaluate(cdp, `location.hash = '#/${tab}'`);
     const look = async (label) => {
       await sleep(400);
       const found = await sideways();
-      const bad = found.page > 1 || found.main > 1 || found.sheet > 1;
+      const bad = found.page > 1 || found.main > 1 || found.sheet > 1 || found.titleLines > 3 || (found.modelColumn !== null && found.modelColumn < 60);
       results.push(`${name} ${label}: ${JSON.stringify(found)}${bad ? ' OVERFLOW' : ''}`);
       if (bad) failures.push(`${name} ${label}`);
       await shot(cdp, `new-${name}-${label}`);
@@ -169,5 +174,5 @@ for (const [name, width, mobile] of [['desktop', 1440, false], ['mobile', 390, t
 server.close();
 console.log(results.join('\n'));
 if (failures.length) { console.log(`FAILED: ${failures.join(', ')}`); process.exit(1); }
-console.log('ok: no screen overflows sideways, no error in the page');
+console.log('ok: no screen overflows sideways or squeezes a column, no error in the page');
 process.exit(0);

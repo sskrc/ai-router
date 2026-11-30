@@ -8,6 +8,7 @@
 
 .head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: var(--space-5);
   padding-bottom: var(--space-6);
@@ -26,8 +27,10 @@
   color: var(--accent-primary);
 }
 
+/* The name keeps at least 14rem of the line; when the buttons beside it leave less, they go to the next line
+   (admin-layout-container-width-2026-11-30.md). */
 .titles {
-  flex: 1 1 auto;
+  flex: 1 1 14rem;
   min-width: 0;
 }
 
@@ -185,10 +188,6 @@
 }
 
 @media (max-width: 768px) {
-  .head {
-    flex-wrap: wrap;
-  }
-
   .actions {
     width: 100%;
   }

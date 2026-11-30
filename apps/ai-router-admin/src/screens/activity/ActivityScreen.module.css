@@ -61,7 +61,9 @@
   color: var(--text-muted);
 }
 
+/* The lines are laid out by the list's own width, not the window's (admin-layout-container-width-2026-11-30.md). */
 .list {
+  container: activity-list / inline-size;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -151,7 +153,7 @@
   color: var(--text-muted);
 }
 
-@media (max-width: 760px) {
+@container activity-list (max-width: 720px) {
   .header {
     display: none;
   }
