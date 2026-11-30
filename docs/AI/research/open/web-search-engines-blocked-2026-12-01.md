@@ -1,7 +1,7 @@
 # ウェブ検索が unavailable を返す: SearXNG の検索エンジンが向こうに止められている (2026-12-01)
 
 利用者の指摘 (RAG-System のチャット): 「web_search をスペース区切りで検索するとエラーになる」。
-何が起きているかの調査。直し方は [web-search-engines-blocked-2026-12-01.md](../../plan/open/web-search-engines-blocked-2026-12-01.md) (方針)。
+何が起きているかの調査。直し方は [web-search-engines-blocked-2026-12-01.md](../../plan/done/web-search-engines-blocked-2026-12-01.md) (方針。E2 を入れた) と、残りの [web-search-engines-blocked-remaining-2026-12-01.md](../../plan/open/web-search-engines-blocked-remaining-2026-12-01.md) (鍵の要る API)。
 チャットの側 (再試行・言い方) は RAG-System の `web-search-unavailable-2026-12-01.md` にある。
 
 ## 1. 結論

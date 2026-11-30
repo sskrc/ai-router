@@ -826,7 +826,7 @@ log() {{ :; }}"#
         }
         assert!(!compose.contains("valkey") && !compose.contains("privileged") && !compose.contains("cap_add"), "{compose}");
         let settings = rendered_file("", "/etc/ai-router/searxng/config/settings.yml");
-        for line in ["use_default_settings: true\n", "  secret_key: \"rendered-searxng-secret-key\"\n", "  limiter: false\n", "  formats:\n    - html\n    - json\n"] {
+        for line in ["use_default_settings: true\n", "  secret_key: \"rendered-searxng-secret-key\"\n", "  limiter: false\n", "  formats:\n    - html\n    - json\n", "engines:\n  - name: bing\n    disabled: false\n  - name: yahoo\n    disabled: false\n"] {
             assert!(settings.contains(line), "{line} in\n{settings}");
         }
         assert!(!settings.contains("valkey") && !settings.contains("bind_address"), "{settings}");

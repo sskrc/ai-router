@@ -3,8 +3,9 @@
 調査は [web-search-engines-blocked-2026-12-01.md](../../research/open/web-search-engines-blocked-2026-12-01.md)。
 チャットの側の段は RAG-System の `web-search-unavailable-2026-12-01.md` (plan)。
 
-**どれを採るかは利用者が決める。** 検索エンジンの選び方を替えるのは方式の変更で、鍵の要るものは費用と契約が絡む。
-決まるまでどの段も着手しない。
+12-01 に利用者の指示 (「両方修正して最新版にしておいて」) で E2 を入れた。E3〜E5 は行わない (下の表)。
+E1 は鍵が要るので利用者の手が要り、[web-search-engines-blocked-remaining-2026-12-01.md](../open/web-search-engines-blocked-remaining-2026-12-01.md) に分けた。
+入れたものは [web-search-more-engines-2026-12-01.md](../../prs/web-search-more-engines-2026-12-01.md)。
 
 ## 原因
 
@@ -25,4 +26,8 @@
 
 | 段 | 状態 |
 | --- | --- |
-| E1〜E5 のどれを採るか利用者が決める | 未 |
+| E1 | 分けた (`web-search-engines-blocked-remaining-2026-12-01.md`) |
+| E2 | ✅ `bing`・`yahoo` を有効にした。12-01 にこの機械から試した候補のうち、結果を返したのはこの 2 つだけ (`qwant`・`google` の直読みは拒否、`yep` は HTTP エラー。`startpage`・`mojeek` は像の既定で CAPTCHA のため休止扱い) |
+| E3 | 行わない。SearXNG はエンジンが失敗したときに検索の語を含む URL をログに書くので、ログを捨てるのは意図した設計 (`docs/setup.md` の「ログ」)。エンジンの失敗は `/stats/errors` で見られる |
+| E4 | 行わない。止められたのか SearXNG が落ちたのかで、呼び手のすることは変わらない (すぐ繰り返さない)。チャットの側が `unavailable` をそう伝えるようにした (RAG-System の `web-search-unavailable-2026-12-01.md`) |
+| E5 | 行わない。原因ではない (1 頁目で件数が埋まることが多く、空なら 1 頁で終わる) |
