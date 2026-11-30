@@ -103,6 +103,15 @@ A1 で AI-Router からチャットの機能を外した版です (記録 [docs/
 - AI-Router のサーバー: `app` の型のトークンの方針が `video-gen`・`mesh-gen` を許す (`index` は許さない。**すでに作ったトークンの方針は、`apply-config` で当て直すまで変わらない**)。`kind: "video"`・`"mesh"` のジョブは、方針が許さないトークンには `403 service_not_allowed` です。行に `router_mode` (`openai` の行だけ) が増えた。
 - **順番 (破壊的)**: v0.4.0 以前の `ai-router-client` は、`ServiceKind` の知らない値 (`video-gen`・`mesh-gen`) を含む `capabilities` を読めない (知らない値を読み飛ばさない)。新しいクライアントは古い AI-Router の答えを読める。**取り込む側 (RAG-System。当時は ai-chat も) を先に v0.5.0 に替えてから、AI-Router を入れ替える**。
 
+### v0.9.0 の変更 (v0.8.0 から)
+
+読み上げのアクセントを呼び手が取得・編集できるようにした版です (#23。記録 [docs/AI/prs/tts-accent-editing-2026-11-30.md](docs/AI/prs/tts-accent-editing-2026-11-30.md)・[docs/AI/prs/tts-accent-client-2026-11-30.md](docs/AI/prs/tts-accent-client-2026-11-30.md)・[docs/AI/prs/release-v0-9-0-2026-11-30.md](docs/AI/prs/release-v0-9-0-2026-11-30.md))。
+
+- AI-Router のサーバー (`tts-wrapper` の行だけ): `POST /v1/audio/accent-phrases` (文のアクセント句)・`POST /v1/audio/speech` の `accent_phrases` (直した句で読み上げる)・`GET /v1/audio/voices/{id}/icon`・`/portrait`・`/policy` (声の画像と利用規約)。`tts.voices[]` に `speaker`・`style`・`speaker_uuid`。読み上げの設定に `pre_phoneme_length`・`post_phoneme_length`。`422 invalid_kana` に誤りの位置 `error.problems`。ラッパーの `POST /kana` と `/raw/*` の 7 つの道を新しく呼ぶ (どれも任意。無ければその要求だけが `502`)。
+- `ai-contract`: アクセント句の型 `accent::{AccentPhrase, Mora, ReadingWarning}` が増えた。`engine::Voice` に省略できる欄 `speaker`・`style`・`speaker_uuid` が増えた。**`Voice { id, name, lang }` と欄を全部書いて作るコードは、取り込むとコンパイルが止まる** (`Voice::plain(id, name, lang)` か `..` を使う)。
+- `ai-router-client`: `accent_phrases`・`speech_of_accent_phrases`・`voice_icon`・`voice_portrait`・`voice_policy`。`SpeechRequest` に `pre_phoneme_length`・`post_phoneme_length` (`SpeechRequest::new` から作るコードはそのまま)。答えの読み書きは前後の版と合う (古いクライアントは `Voice` の新しい欄を読み飛ばす) ので、取り込みと AI-Router の入れ替えの順は問わない。
+- 管理画面: 幅 900px を少し超えたところで、モデル・API ドキュメント・ログの画面が崩れていたのを直した。
+
 ### v0.8.0 の変更 (v0.7.1 から)
 
 画像から PBR テクスチャ付きの 3D メッシュを作る TRELLIS.2 を足した版です (記録 [docs/AI/prs/trellis2-mesh-2026-11-30.md](docs/AI/prs/trellis2-mesh-2026-11-30.md)・[docs/AI/prs/release-v0-8-0-2026-11-30.md](docs/AI/prs/release-v0-8-0-2026-11-30.md))。
