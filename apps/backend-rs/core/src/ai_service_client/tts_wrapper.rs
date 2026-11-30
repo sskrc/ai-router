@@ -43,6 +43,10 @@ use std::sync::LazyLock;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
+pub mod accent;
+
+use accent::{AccentPhrase, ReadingWarning};
+
 /// What a refusal of a voice starts with (see [`is_voice_refusal`]).
 pub const VOICE_REFUSED: &str = "the wrapper does not know the voice";
 
@@ -59,6 +63,12 @@ const VOICES_MAX: usize = 2_000;
 const VOICE_NAME_MAX_CHARS: usize = 64;
 const MESSAGE_MAX_CHARS: usize = 1_000;
 const JSON_MAX_BYTES: usize = crate::http::AI_STATUS_MAX_BYTES;
+/// The wrapper's reading of a text (`POST /kana`) and VOICEVOX's answers of accent phrases are read up to this.
+const ACCENT_JSON_MAX_BYTES: usize = 4 * 1024 * 1024;
+/// The routes of the wrapper and of its engines (`/raw/<engine>/...`) the router asks for a reading's
+/// accents (sskrc/ai-router#23). Constants: what a caller says goes in the query or the body, never in a path.
+const KANA_ROUTE: &str = "kana";
+const VOICEVOX_ACCENT_PHRASES: &str = "raw/voicevox/accent_phrases";
 /// How many times, and after how long, a busy wrapper's `POST /unload` is asked again.
 const UNLOAD_RETRIES: u32 = 3;
 const UNLOAD_WAIT: Duration = Duration::from_secs(5);
@@ -155,6 +165,28 @@ fn wrapper_voice(id: &str) -> Option<String> {
 /// sent back in a query (`speaker_uuid=`, `speakerUuid=`), so ASCII letters, digits and `-` only, 64 at most.
 pub fn is_speaker_uuid(uuid: &str) -> bool {
     !uuid.is_empty() && uuid.len() <= 64 && uuid.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+/// The engine (`voicevox`, `coeiroink`) and the style number of one of the router's voice ids.
+fn voice_parts(id: &str) -> Option<(&'static str, u32)> {
+    let voice = wrapper_voice(id)?;
+    let (engine, number) = voice.split_once(':')?;
+    let engine = match engine {
+        "voicevox" => "voicevox",
+        "coeiroink" => "coeiroink",
+        _ => return None,
+    };
+    Some((engine, number.parse().ok()?))
+}
+
+/// What a text reads as in a voice (`POST /v1/audio/accent-phrases`): its accent phrases (VOICEVOX's
+/// shape; a VOICEVOX voice's with the pitch and the lengths of that voice, a COEIROINK voice's with
+/// none), the same as the wrapper's notation, and what of the text no engine reads.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct AccentReading {
+    pub accent_phrases: Vec<AccentPhrase>,
+    pub kana: String,
+    pub warnings: Vec<ReadingWarning>,
 }
 
 /// A character that is not seen and may change what is: Cc (control), Zl/Zp (line and paragraph
@@ -639,6 +671,49 @@ impl TtsWrapper {
             }
         });
         Ok(rx)
+    }
+
+    /// A JSON answer of `path`, or the line of its failure: a refused key, the voice's or the notation's
+    /// refusal ([`refusal`]), or what the wrapper (or the engine behind `/raw`) said.
+    async fn json_answer(&self, request: reqwest::RequestBuilder, timeout: Duration) -> Result<Value, String> {
+        let response = request.timeout(timeout).send().await.map_err(send_error)?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(match refused_key(status) {
+                Some(refused) => refused,
+                None => refusal(response).await,
+            });
+        }
+        crate::http::read_json_as_capped(response, ACCENT_JSON_MAX_BYTES).await.map_err(|error| format!("unexpected reply from the voice wrapper: {error}"))
+    }
+
+    /// What `text` reads as in `voice` (sskrc/ai-router#23 A). The wrapper's `POST /kana` reads it (its
+    /// VOICEVOX phonemizer, whichever engine the voice is; it checks the voice, a `404 unknown_voice`
+    /// being [`is_voice_refusal`], and names the characters it cannot read, answering no phrases then).
+    /// For a VOICEVOX voice its notation is read again by VOICEVOX in that voice
+    /// (`/raw/voicevox/accent_phrases`, `is_kana`), which says each mora's pitch and lengths: what an
+    /// editor of the sound shows and changes. COEIROINK takes no pitch and no length, so its voice's
+    /// phrases have none. Both answers are checked ([`accent::phrases_of`]). Asking starts VOICEVOX.
+    pub async fn accent_phrases(&self, text: &str, voice: &str, timeout: Duration) -> Result<AccentReading, String> {
+        let chars = text.chars().count();
+        if chars == 0 || chars > SPEECH_TEXT_MAX_CHARS {
+            return Err(format!("a reading takes 1 to {SPEECH_TEXT_MAX_CHARS} characters, not {chars}"));
+        }
+        let (Some(wrapper), Some((engine, style))) = (wrapper_voice(voice), voice_parts(voice)) else {
+            return Err(format!("{VOICE_REFUSED} (it is not a voicevox.<number> or coeiroink.<number>)"));
+        };
+        let unexpected = |error: String| format!("unexpected reply from the voice wrapper: {error}");
+        let read = self.json_answer(self.server.request(reqwest::Method::POST, KANA_ROUTE).json(&json!({"text": text, "voice": wrapper})), timeout).await?;
+        let kana = read.get("kana").and_then(Value::as_str).filter(|kana| kana.chars().count() <= accent::KANA_MAX_CHARS).ok_or_else(|| unexpected("no notation".to_string()))?.to_string();
+        let warnings = accent::warnings_of(read.get("warnings").unwrap_or(&Value::Null));
+        let mut phrases = accent::plain_phrases_of(read.get("accent_phrases").unwrap_or(&Value::Null)).map_err(unexpected)?;
+        if engine == "voicevox" && !kana.is_empty() {
+            let style = style.to_string();
+            let request = self.server.request(reqwest::Method::POST, VOICEVOX_ACCENT_PHRASES).query(&[("text", kana.as_str()), ("speaker", style.as_str()), ("is_kana", "true")]);
+            let answered = self.json_answer(request, timeout).await.map_err(|error| format!("VOICEVOX did not read the notation: {error}"))?;
+            phrases = accent::phrases_of(&answered).map_err(unexpected)?;
+        }
+        Ok(AccentReading { accent_phrases: phrases, kana, warnings })
     }
 
     /// Stop the engines that run (`POST /unload`, without `force`). A 409 says an engine is at

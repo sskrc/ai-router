@@ -145,6 +145,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/embeddings", post(crate::embeddings::embeddings).layer(DefaultBodyLimit::max(crate::embeddings::MAX_BODY_BYTES)))
         .route("/v1/audio/transcriptions", post(crate::audio_api::transcriptions).layer(DefaultBodyLimit::max(crate::audio_api::transcription_body_limit(&state))))
         .route("/v1/audio/speech", post(crate::audio_api::speech))
+        .route("/v1/audio/accent-phrases", post(crate::audio_api::accent_phrases))
         .route("/v1/images/generations", post(crate::image_api::generations))
         .route("/v1/ocr", post(crate::vision_api::ocr).layer(DefaultBodyLimit::max(crate::vision_api::IMAGE_MAX_BYTES as usize + (1 << 20))))
         .route("/v1/faces", post(crate::vision_api::faces).layer(DefaultBodyLimit::max(crate::vision_api::BATCH_MAX_BYTES as usize + (1 << 20))))

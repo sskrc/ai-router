@@ -457,3 +457,14 @@ async fn speech_streams_from_tts_wrapper_for_single_and_multi_piece() {
     assert_eq!(multi.body.windows(4).filter(|w| *w == b"RIFF").count(), 1);
     assert_eq!(multi.body.len(), 44 + single_samples_len * 3);
 }
+
+/// Only the VOICEVOX/COEIROINK wrapper reads a text's accents: another engine's row says so, and is not asked
+/// (sskrc/ai-router#23).
+#[tokio::test]
+async fn another_engine_has_no_accent_phrases() {
+    let r = rig().await;
+    let token = r.env.token("app", WIDE_FILES);
+    let answer = r.env.post_json(&token, "/v1/audio/accent-phrases", &[], json!({"model": "voice", "input": "こんにちは"})).await;
+    assert_eq!((answer.status, answer.code().as_str()), (StatusCode::BAD_REQUEST, "accent_not_supported"));
+    assert!(r.engine.last_body("speech").is_none());
+}

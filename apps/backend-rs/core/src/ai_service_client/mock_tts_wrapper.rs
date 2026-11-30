@@ -66,6 +66,9 @@ pub struct WrapperBehavior {
     /// (a style that is not there is `404 unknown_voice` with a `message` that has no word `style`); off: FastAPI's
     /// `{"detail": ...}` alone, as an older wrapper.
     pub error_bodies: bool,
+    /// The wrapper has none of the routes of a reading's accents (`POST /kana`, `/raw/*`): a wrapper
+    /// older than them (`404 Not Found`, FastAPI's).
+    pub no_accent_routes: bool,
 }
 
 impl Default for WrapperBehavior {
@@ -88,6 +91,7 @@ impl Default for WrapperBehavior {
             unwell: false,
             voicevox_starting: false,
             error_bodies: false,
+            no_accent_routes: false,
         }
     }
 }
@@ -111,6 +115,9 @@ struct Server {
     coeiroink_running: Mutex<bool>,
     voicevox_starts: Mutex<usize>,
     last_tts: Mutex<Option<Value>>,
+    /// The last JSON body a route of the accents (`/kana`, `/raw/*`) was sent, by path.
+    last_bodies: Mutex<HashMap<String, Value>>,
+    coeiroink_starts: Mutex<usize>,
 }
 
 impl Server {
@@ -304,6 +311,160 @@ async fn tts_inner(server: Arc<Server>, body: axum::body::Bytes, as_stream: bool
     wav(sound, ct)
 }
 
+// ------------------------------------------------- the accents (sskrc/ai-router#23)
+
+/// A 1x1 PNG, and after its end the words `what` (a reader of PNG stops at the end): which picture it is.
+pub fn png_of(what: &str) -> Vec<u8> {
+    let mut png = vec![
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+        0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+        0x42, 0x60, 0x82,
+    ];
+    png.extend_from_slice(what.as_bytes());
+    png
+}
+
+fn base64_of(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// The phrases of 「田中太郎」 as VOICEVOX answers them in `speaker`'s voice: the pitch says the speaker
+/// (5 and a hundredth of its number), so a test sees whose they are.
+fn tanaka_phrases(speaker: u32) -> Value {
+    let pitch = 5.0 + f64::from(speaker) / 100.0;
+    let mora = |text: &str, consonant: Option<&str>, vowel: &str| json!({"text": text, "consonant": consonant, "consonant_length": consonant.map(|_| 0.05), "vowel": vowel, "vowel_length": 0.1, "pitch": pitch});
+    json!([{"moras": [mora("タ", Some("t"), "a"), mora("ナ", Some("n"), "a"), mora("カ", Some("k"), "a"), mora("タ", Some("t"), "a"), mora("ロ", Some("r"), "o"), mora("ー", None, "o")], "accent": 3, "pause_mora": null, "is_interrogative": false}])
+}
+
+fn not_found() -> Response {
+    (StatusCode::NOT_FOUND, Json(json!({"detail": "Not Found"}))).into_response()
+}
+
+/// `POST /kana`: the reading of a text in the wrapper's own shape, whichever voice (VOICEVOX's
+/// phonemizer: it starts VOICEVOX, never COEIROINK). A voice it does not have is `404 unknown_voice`;
+/// a text with `😀` in it is a warning and no phrases.
+async fn kana(State(server): State<Arc<Server>>, Json(request): Json<Value>) -> Response {
+    let behavior = server.behavior.lock().clone();
+    if behavior.no_accent_routes {
+        return not_found();
+    }
+    server.last_bodies.lock().insert("/kana".to_string(), request.clone());
+    let voice = request.get("voice").and_then(Value::as_str).unwrap_or_default();
+    let style = voice.rsplit(':').next().and_then(|id| id.parse::<u32>().ok());
+    if !(voice.starts_with("voicevox:") || voice.starts_with("coeiroink:")) || style.is_none() {
+        return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"detail": "bad voice", "error": {"code": "invalid_request", "message": "bad voice"}}))).into_response();
+    }
+    if style == behavior.unknown_style {
+        return (StatusCode::NOT_FOUND, Json(json!({"detail": "not installed", "error": {"code": "unknown_voice", "message": "the voice is not installed"}}))).into_response();
+    }
+    let text = request.get("text").and_then(Value::as_str).unwrap_or_default();
+    if let Some(at) = text.chars().position(|ch| ch == '😀') {
+        return Json(json!({"kana": "", "accent_phrases": [], "warnings": [{"code": "unreadable_characters", "characters": ["😀"], "positions": [at]}]})).into_response();
+    }
+    server.start_voicevox();
+    let plain: Vec<Value> = tanaka_phrases(3)
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|phrase| {
+            let moras: Vec<Value> = phrase["moras"].as_array().into_iter().flatten().map(|mora| json!({"text": mora["text"], "consonant": mora["consonant"], "vowel": mora["vowel"]})).collect();
+            json!({"moras": moras, "accent": phrase["accent"], "pause": false, "is_interrogative": false})
+        })
+        .collect();
+    Json(json!({"kana": "タナカ'タロー", "accent_phrases": plain, "warnings": []})).into_response()
+}
+
+/// `/raw/voicevox/<path>` and `/raw/coeiroink/<path>`: the engines' own routes, as the wrapper passes
+/// them on (starting the engine; VOICEVOX's and COEIROINK's own answers and errors, FastAPI's `detail`).
+async fn raw(State(server): State<Arc<Server>>, axum::extract::Path((engine, path)): axum::extract::Path<(String, String)>, Query(query): Query<HashMap<String, String>>, body: axum::body::Bytes) -> Response {
+    let behavior = server.behavior.lock().clone();
+    if behavior.no_accent_routes {
+        return not_found();
+    }
+    let sent: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    server.last_bodies.lock().insert(format!("/raw/{engine}/{path}"), sent.clone());
+    let speaker = query.get("speaker").and_then(|id| id.parse::<u32>().ok());
+    let refused_style = || (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"detail": "該当するスタイルが見つかりません"}))).into_response();
+    match (engine.as_str(), path.as_str()) {
+        ("voicevox", "accent_phrases") => {
+            server.start_voicevox();
+            let Some(speaker) = speaker.filter(|speaker| Some(*speaker) != behavior.unknown_style) else {
+                return refused_style();
+            };
+            if query.get("is_kana").map(String::as_str) != Some("true") || query.get("text").map(String::as_str) != Some("タナカ'タロー") {
+                return (StatusCode::BAD_REQUEST, Json(json!({"detail": {"error_name": "ParseKanaError"}}))).into_response();
+            }
+            Json(tanaka_phrases(speaker)).into_response()
+        }
+        ("voicevox", "mora_data") => {
+            server.start_voicevox();
+            let Some(speaker) = speaker.filter(|speaker| Some(*speaker) != behavior.unknown_style) else {
+                return refused_style();
+            };
+            let pitch = 5.0 + f64::from(speaker) / 100.0;
+            let mut phrases = sent;
+            for phrase in phrases.as_array_mut().into_iter().flatten() {
+                let pause = phrase.get_mut("pause_mora").filter(|pause| !pause.is_null()).cloned();
+                for mora in phrase["moras"].as_array_mut().into_iter().flatten() {
+                    mora["pitch"] = json!(pitch);
+                    mora["vowel_length"] = json!(0.12);
+                    if mora.get("consonant").is_some_and(|consonant| !consonant.is_null()) {
+                        mora["consonant_length"] = json!(0.06);
+                    }
+                }
+                if pause.is_some() {
+                    phrase["pause_mora"]["vowel_length"] = json!(0.3);
+                    phrase["pause_mora"]["pitch"] = json!(0.0);
+                }
+            }
+            Json(phrases).into_response()
+        }
+        ("voicevox", "synthesis") => {
+            server.start_voicevox();
+            if speaker.is_none() || speaker == behavior.unknown_style {
+                return refused_style();
+            }
+            let required = ["accent_phrases", "speedScale", "pitchScale", "intonationScale", "volumeScale", "prePhonemeLength", "postPhonemeLength", "outputSamplingRate", "outputStereo"];
+            if required.iter().any(|field| sent.get(field).is_none()) {
+                return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"detail": [{"msg": "Field required"}]}))).into_response();
+            }
+            ([("content-type", "audio/wav")], wav_bytes(2_400)).into_response()
+        }
+        ("voicevox", "speaker_info") => {
+            server.start_voicevox();
+            let uuid = query.get("speaker_uuid").cloned().unwrap_or_default();
+            let Some(index) = uuid.strip_prefix("uuid-").and_then(|index| index.parse::<u64>().ok()).filter(|index| *index < behavior.voicevox_speakers as u64) else {
+                return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"detail": "該当する話者が見つかりません"}))).into_response();
+            };
+            let base = index * 10;
+            let styles: Vec<Value> = [base + 1, base + 2, base + 3000].iter().map(|id| json!({"id": id, "icon": base64_of(&png_of(&format!("icon {id}"))), "voice_samples": [base64_of(&wav_bytes(240))]})).collect();
+            Json(json!({"policy": format!("# Speaker {index} の利用規約"), "portrait": base64_of(&png_of(&format!("portrait {uuid}"))), "style_infos": styles})).into_response()
+        }
+        ("coeiroink", "v1/speakers") => {
+            *server.coeiroink_running.lock() = true;
+            *server.coeiroink_starts.lock() += 1;
+            Json(
+                (0..behavior.coeiroink_speakers)
+                    .map(|index| {
+                        let id = 140 + index as u64;
+                        let uuid = format!("cc31327e-{index}");
+                        json!({"speakerName": format!("Character {index}"), "speakerUuid": uuid, "version": "1.0.0", "base64Portrait": base64_of(&png_of(&format!("portrait {uuid}"))),
+                               "styles": [{"styleName": "のーまる", "styleId": id, "base64Icon": base64_of(&png_of(&format!("icon {id}"))), "base64Portrait": null}]})
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .into_response()
+        }
+        ("coeiroink", "v1/speaker_policy") => {
+            *server.coeiroink_running.lock() = true;
+            let uuid = query.get("speakerUuid").cloned().unwrap_or_default();
+            Json(json!({"policy": format!("{uuid} の規約"), "license": "CC BY 4.0"})).into_response()
+        }
+        _ => (StatusCode::NOT_FOUND, Json(json!({"detail": "no such route"}))).into_response(),
+    }
+}
+
 async fn unload(State(server): State<Arc<Server>>) -> Response {
     {
         let mut behavior = server.behavior.lock();
@@ -336,6 +497,8 @@ impl MockTtsWrapper {
             .route("/tts", post(tts))
             .route("/tts/stream", post(tts_stream))
             .route("/unload", post(unload))
+            .route("/kana", post(kana))
+            .route("/raw/:engine/*path", get(raw).post(raw))
             .layer(axum::middleware::from_fn_with_state(server.clone(), guard))
             .with_state(server.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port for the mock");
@@ -378,6 +541,16 @@ impl MockTtsWrapper {
     /// Start VOICEVOX as an operator or another caller would.
     pub fn start_voicevox(&self) {
         self.server.start_voicevox();
+    }
+
+    /// The last JSON body `path` (`/kana`, `/raw/voicevox/synthesis`, ...) was sent.
+    pub fn last_body(&self, path: &str) -> Option<Value> {
+        self.server.last_bodies.lock().get(path).cloned()
+    }
+
+    /// How many times COEIROINK was asked its own list (`/raw/coeiroink/v1/speakers`, which starts it).
+    pub fn coeiroink_lists(&self) -> usize {
+        *self.server.coeiroink_starts.lock()
     }
 
     /// The last body `/tts` was sent.

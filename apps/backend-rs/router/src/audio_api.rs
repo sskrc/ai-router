@@ -381,6 +381,23 @@ fn kana_refused(error: &str) -> ApiError {
     refused.detail(said.chars().take(KANA_DETAIL_MAX_CHARS).collect())
 }
 
+/// The voice a reading (or its accents) is in. The wrapper's VOICEVOX list is known only while VOICEVOX
+/// runs, and asking for it starts it: a voice of the form `voicevox.<number>` is taken as it is (the
+/// wrapper says if it does not know it), and no list is asked. Any other voice must be of the list. With
+/// none named, the first of the list is the voice.
+async fn voice_of(service: &SpeechEngine, wanted: Option<&str>, row: &ai_router_core::config::AiEndpoint) -> Result<Voice, ApiError> {
+    if let (SpeechEngine::Wrapper(_), Some(wanted)) = (service, wanted) {
+        if tts_wrapper::is_voicevox_voice(wanted) {
+            return Ok(Voice::plain(wanted, wanted, "ja"));
+        }
+    }
+    let voices = service.voices(VOICES_TIMEOUT).await.map_err(|error| upstream_failed(row, &error))?;
+    match wanted {
+        Some(wanted) => voices.into_iter().find(|voice| voice.id == wanted).ok_or_else(|| invalid("unknown_voice")),
+        None => voices.into_iter().next().ok_or_else(|| ApiError::new(StatusCode::BAD_GATEWAY, "upstream_error")),
+    }
+}
+
 /// Forward a single piece's WAV stream into `tx`, stripping its WAV header when `strip_header` is true.
 async fn forward_wav_piece(mut piece_rx: mpsc::Receiver<Result<Bytes, String>>, tx: &mpsc::Sender<Result<Bytes, Infallible>>, row: &ai_router_core::config::AiEndpoint, strip_header: bool) -> bool {
     let mut header_buf = if strip_header { Some(Vec::new()) } else { None };
@@ -431,20 +448,7 @@ pub async fn speech(State(state): State<AppState>, Extension(principal): Extensi
         true => (reading.settings, Vec::new()),
         false => (ReadingSettings::default(), reading.settings.asked()),
     };
-    // The wrapper's VOICEVOX list is known only while VOICEVOX runs, and asking for it starts it: a voice of the
-    // form `voicevox.<number>` is taken as it is (the wrapper says if it does not know it), and no list is asked.
-    // Any other voice must be of the list. With none named, the first of the list is the voice.
-    let named_voicevox = matches!((&service, &reading.voice), (SpeechEngine::Wrapper(_), Some(wanted)) if tts_wrapper::is_voicevox_voice(wanted));
-    let voice = match (&reading.voice, named_voicevox) {
-        (Some(wanted), true) => Voice::plain(wanted.clone(), wanted.clone(), "ja"),
-        (wanted, _) => {
-            let voices = service.voices(VOICES_TIMEOUT).await.map_err(|error| upstream_failed(&call.row, &error))?;
-            match wanted {
-                Some(wanted) => voices.into_iter().find(|voice| &voice.id == wanted).ok_or_else(|| invalid("unknown_voice"))?,
-                None => voices.into_iter().next().ok_or_else(|| ApiError::new(StatusCode::BAD_GATEWAY, "upstream_error"))?,
-            }
-        }
-    };
+    let voice = voice_of(&service, reading.voice.as_deref(), &call.row).await?;
     // A text in kana notation is one piece: a cut in the middle of the notation breaks its accents.
     let pieces = match settings.kana {
         true if reading.input.chars().count() > SPEECH_TEXT_MAX_CHARS => return Err(invalid("input_too_long")),
@@ -517,6 +521,40 @@ pub async fn speech(State(state): State<AppState>, Extension(principal): Extensi
     let sound = speech_text::join(&sounds).map_err(|error| upstream_failed(&call.row, &error))?;
     let response = ([(header::CONTENT_TYPE, HeaderValue::from_static("audio/wav"))], sound).into_response();
     Ok(call.answer(response, &ignored))
+}
+
+// ---------------------------------------------------------------- accents (sskrc/ai-router#23)
+
+/// `POST /v1/audio/accent-phrases`: what a text reads as in a voice — its accent phrases (VOICEVOX's
+/// shape), its AquesTalk-style notation, and what of it no engine reads — for an editor of a reading's
+/// accents to start from (and give back to `POST /v1/audio/speech` as `accent_phrases`). Only the
+/// VOICEVOX/COEIROINK wrapper reads accents: another engine's row is `400 accent_not_supported`. It
+/// starts VOICEVOX, so it takes the row's turn as a reading does, with the time of a start.
+pub async fn accent_phrases(State(state): State<AppState>, Extension(principal): Extension<Principal>, headers: HeaderMap, body: Bytes) -> Result<Response, ApiError> {
+    let token = principal.0;
+    let value: Value = serde_json::from_slice(&body).map_err(|_| invalid("invalid_json"))?;
+    drop(body);
+    let text = |field: &str| value.get(field).filter(|value| !value.is_null()).map(|value| value.as_str().map(|text| text.trim().to_string()).ok_or_else(|| invalid("invalid_request"))).transpose();
+    let input = value.get("input").and_then(Value::as_str).map(str::trim).filter(|input| !input.is_empty()).ok_or_else(|| invalid("invalid_input"))?.to_string();
+    // One reading is one piece of the wrapper's: no more than it reads at once.
+    if input.chars().count() > SPEECH_TEXT_MAX_CHARS {
+        return Err(invalid("input_too_long"));
+    }
+    let (model, priority, wanted) = (text("model")?, text("priority")?, text("voice")?.filter(|voice| !voice.is_empty()));
+    let call = Call::begin(&state, &token, &headers, Wanted { model: model.as_deref(), priority: priority.as_deref(), need: wanted.as_deref().map(Need::Voice), ..Wanted::of(ServiceKind::Tts) }).await?;
+    let service = SpeechEngine::for_row(state.serving.http.ai.clone(), &call.row).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?;
+    if !matches!(service, SpeechEngine::Wrapper(_)) {
+        return Err(invalid("accent_not_supported"));
+    }
+    let _turn = call.engage(&state, ENGINE_WAIT).await?;
+    let voice = voice_of(&service, wanted.as_deref(), &call.row).await?;
+    let SpeechEngine::Wrapper(wrapper) = &service else {
+        return Err(invalid("accent_not_supported"));
+    };
+    let read = wrapper.accent_phrases(&input, &voice.id, piece_timeout(true, 0)).await.map_err(|error| map_speech_error(&call.row, &error))?;
+    let mut answer = serde_json::to_value(&read).unwrap_or(Value::Null);
+    answer["voice"] = json!(voice.id);
+    Ok(call.answer(Json(answer).into_response(), &[]))
 }
 
 #[cfg(test)]

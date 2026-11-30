@@ -451,3 +451,57 @@ fn a_refusals_problems_are_checked() {
     assert_eq!(problems_of(&many).len(), 100);
     assert!(problems_of(&serde_json::json!({"detail": "text"})).is_empty());
 }
+
+/// A text's accent phrases (sskrc/ai-router#23 A): the wrapper's `POST /kana` reads it; a VOICEVOX
+/// voice's notation is read again by VOICEVOX in that voice for its pitch and lengths; a COEIROINK
+/// voice's are the wrapper's, with no pitch and no length, and COEIROINK is not started.
+#[tokio::test]
+async fn a_texts_accent_phrases_are_read_by_the_wrapper_and_voicevox() {
+    let mock = MockTtsWrapper::start().await;
+    let wrapper = wrapper(&mock, None);
+    let read = wrapper.accent_phrases("田中太郎", "voicevox.11", QUICK).await.unwrap();
+    assert_eq!(read.kana, "タナカ'タロー");
+    assert_eq!(mock.last_body("/kana").unwrap(), serde_json::json!({"text": "田中太郎", "voice": "voicevox:11"}));
+    let asked = mock.seen().into_iter().find(|seen| seen.path == "/raw/voicevox/accent_phrases").unwrap();
+    let query: std::collections::HashMap<String, String> = url::form_urlencoded::parse(asked.query.unwrap_or_default().as_bytes()).into_owned().collect();
+    assert_eq!((query["text"].as_str(), query["speaker"].as_str(), query["is_kana"].as_str()), ("タナカ'タロー", "11", "true"));
+    assert_eq!(read.accent_phrases[0].moras.len(), 6);
+    assert_eq!(read.accent_phrases[0].moras[0].pitch, Some(5.11), "the pitch of voice 11");
+    assert!(accent::are_whole(&read.accent_phrases));
+
+    let before = mock.requests("/raw/voicevox/accent_phrases");
+    let read = wrapper.accent_phrases("田中太郎", "coeiroink.140", QUICK).await.unwrap();
+    assert_eq!(mock.requests("/raw/voicevox/accent_phrases"), before, "COEIROINK takes no pitch: VOICEVOX is not asked for it");
+    assert_eq!(read.accent_phrases[0].moras[0].pitch, None);
+    assert_eq!(read.accent_phrases[0].moras[5], accent::Mora { text: "ー".to_string(), consonant: None, consonant_length: None, vowel: "o".to_string(), vowel_length: None, pitch: None });
+    assert_eq!(mock.coeiroink_lists(), 0);
+}
+
+/// What the wrapper cannot read is said, with no phrases and nothing asked of VOICEVOX; a voice it does not
+/// have is the voice's refusal; a voice not of the router's form is not sent; an older wrapper (no `/kana`)
+/// is the wrapper's failure, not the caller's.
+#[tokio::test]
+async fn a_reading_of_accents_says_what_it_cannot_read_and_whose_mistake_it_is() {
+    let mock = MockTtsWrapper::start().await;
+    let wrapper = wrapper(&mock, None);
+    let read = wrapper.accent_phrases("田中😀", "voicevox.1", QUICK).await.unwrap();
+    assert_eq!((read.kana.as_str(), read.accent_phrases.len()), ("", 0));
+    assert_eq!(read.warnings, vec![accent::ReadingWarning { code: "unreadable_characters".to_string(), characters: vec!["😀".to_string()], positions: vec![2] }]);
+    assert_eq!(mock.requests("/raw/voicevox/accent_phrases"), 0);
+
+    mock.set(WrapperBehavior { unknown_style: Some(99), ..Default::default() });
+    let error = wrapper.accent_phrases("田中太郎", "voicevox.99", QUICK).await.unwrap_err();
+    assert!(is_voice_refusal(&error), "{error}");
+    let before = mock.requests("/kana");
+    for voice in ["voicevox:1", "voicevox.01", "kokoro.1", "../kana"] {
+        let error = wrapper.accent_phrases("田中太郎", voice, QUICK).await.unwrap_err();
+        assert!(is_voice_refusal(&error), "{voice}: {error}");
+    }
+    assert!(wrapper.accent_phrases("", "voicevox.1", QUICK).await.is_err());
+    assert!(wrapper.accent_phrases(&"あ".repeat(1_001), "voicevox.1", QUICK).await.is_err());
+    assert_eq!(mock.requests("/kana"), before, "none of them was sent");
+
+    mock.set(WrapperBehavior { no_accent_routes: true, ..Default::default() });
+    let error = wrapper.accent_phrases("田中太郎", "voicevox.1", QUICK).await.unwrap_err();
+    assert!(!is_voice_refusal(&error) && !is_kana_refusal(&error), "{error}");
+}

@@ -321,3 +321,47 @@ async fn a_long_reading_by_the_wrapper_is_joined() {
     assert!(r.tts.requests("/tts") >= 2, "{}", r.tts.requests("/tts"));
     assert!(answer.body.len() > 44 + 2 * 4_800);
 }
+
+/// `POST /v1/audio/accent-phrases` (sskrc/ai-router#23 A): a VOICEVOX voice's phrases carry that voice's
+/// pitch and lengths; a COEIROINK voice's are the accents only; what cannot be read is said; a voice the
+/// wrapper does not have is the caller's mistake; the input is checked before anything is asked.
+#[tokio::test]
+async fn the_accent_phrases_of_a_text_are_read_in_a_voice() {
+    let r = rig().await;
+    let token = r.env.token("app", &wide());
+    let ask = |body: Value| r.env.post_json(&token, "/v1/audio/accent-phrases", &[], body);
+    let read = ask(json!({"input": "田中太郎", "voice": "voicevox.11"})).await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.text());
+    assert_eq!(read.header("x-ai-row").as_deref(), Some("voices"));
+    let body = read.json();
+    assert_eq!((body["kana"].as_str(), body["voice"].as_str(), body["warnings"].clone()), (Some("タナカ'タロー"), Some("voicevox.11"), json!([])));
+    assert_eq!(body["accent_phrases"][0]["accent"], 3);
+    assert_eq!(body["accent_phrases"][0]["moras"][0], json!({"text": "タ", "consonant": "t", "consonant_length": 0.05, "vowel": "a", "vowel_length": 0.1, "pitch": 5.11}));
+
+    let read = ask(json!({"input": "田中太郎", "voice": "coeiroink.140"})).await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.text());
+    assert_eq!(read.json()["accent_phrases"][0]["moras"][0], json!({"text": "タ", "consonant": "t", "vowel": "a"}), "COEIROINK takes no pitch and no length");
+
+    let unread = ask(json!({"input": "田中😀", "voice": "voicevox.1"})).await;
+    assert_eq!(unread.json()["warnings"], json!([{"code": "unreadable_characters", "characters": ["😀"], "positions": [2]}]));
+    assert_eq!(unread.json()["accent_phrases"], json!([]));
+
+    r.tts.set(WrapperBehavior { unknown_style: Some(99), ..Default::default() });
+    let unknown = ask(json!({"input": "田中太郎", "voice": "voicevox.99"})).await;
+    assert_eq!((unknown.status, unknown.code().as_str()), (StatusCode::BAD_REQUEST, "unknown_voice"));
+    let before = r.tts.requests("/kana");
+    for (body, code) in [
+        (json!({"voice": "voicevox.1"}), "invalid_input"),
+        (json!({"input": "  ", "voice": "voicevox.1"}), "invalid_input"),
+        (json!({"input": "あ".repeat(1_001), "voice": "voicevox.1"}), "input_too_long"),
+        (json!({"input": "あ", "voice": 3}), "invalid_request"),
+    ] {
+        assert_eq!(ask(body.clone()).await.code(), code, "{body}");
+    }
+    assert_eq!(r.tts.requests("/kana"), before, "none was asked of the wrapper");
+
+    // A wrapper older than the route is the wrapper's failure.
+    r.tts.set(WrapperBehavior { no_accent_routes: true, ..Default::default() });
+    let old = ask(json!({"input": "田中太郎", "voice": "voicevox.1"})).await;
+    assert_eq!((old.status, old.code().as_str()), (StatusCode::BAD_GATEWAY, "upstream_error"));
+}
