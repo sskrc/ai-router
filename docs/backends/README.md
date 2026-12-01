@@ -8,7 +8,7 @@ AI-Router は、自分では推論をしません。呼び手 (アプリ・チ�
 
 ## 全種類の一覧
 
-「種類」は、管理画面でバックエンドの行を足すときに選ぶ `service` の名前です。19 種類のうち、`search` だけは表の行ではなく設定ファイルの `[search]` で指します (そのほかの 18 種類は [../../deploy/ai-services.json](../../deploy/ai-services.json) の `services`)。
+「種類」は、管理画面でバックエンドの行を足すときに選ぶ `service` の名前です。21 種類のうち、`search` だけは表の行ではなく設定ファイルの `[search]` で指します (そのほかの 20 種類は [../../deploy/ai-services.json](../../deploy/ai-services.json) の `services`)。
 
 話し方は 3 つに分かれます。
 
@@ -42,7 +42,7 @@ AI-Router は、自分では推論をしません。呼び手 (アプリ・チ�
 
 表にない 1 つ: 画像の高解像度化 (`upscale`) は、この機械のプログラム (`realesrgan-ncnn-vulkan`) を AI-Router が直接動かすもので、バックエンドの API は求めません ([../ai-router.md](../ai-router.md#高解像度化-upscale))。
 
-用途ごとの数: 文章 4・画像 5・音 7・動画と 3D 2・検索 1 (計 19)。
+用途ごとの数: 文章 5・画像 5・音 7・動画と 3D 3・検索 1 (計 21)。
 
 ## AI エージェントへ: 新しいバックエンドを作るとき
 

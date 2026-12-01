@@ -46,7 +46,7 @@ AI-Router の API・設定・ログに出てくる語と、その意味の対応
 | API の語 | 意味 | 画面では | 出てくる場所 |
 | --- | --- | --- | --- |
 | エンドポイントの表 | 行の一覧全体。`router.db` に置く。管理画面と CLI が編集する | モデル (画面のツリー。見出しは「バックエンド」) | `/admin/endpoints` |
-| 種類 (`service`) | 行の種類。`ollama`・`openai`・`anthropic`・`strata`・`whisper`・`yomitoku`・`face`・`clip`・`kokoro`・`separator`・`image-gen`・`music-gen`・`yue2-turbo`・`tts-wrapper`・`triposr`・`trellis2`・`hyperflow`・`haru-server`・`embedding` の 19。**系統 (15) とは別の軸**: 種類がエンジンの名前で、系統が仕事の種類 | 種類 | 行の `service` |
+| 種類 (`service`) | 行の種類。`ollama`・`openai`・`anthropic`・`strata`・`whisper`・`yomitoku`・`face`・`clip`・`kokoro`・`separator`・`birefnet`・`image-gen`・`music-gen`・`yue2-turbo`・`tts-wrapper`・`triposr`・`trellis2`・`hyperflow`・`haru-server`・`embedding` の 20。**系統 (16) とは別の軸**: 種類がエンジンの名前で、系統が仕事の種類 | 種類 | 行の `service` |
 | ファミリー (`family`) | 種類が話す約束 (プロトコル) の名前。画面には出ない | 画面には出ない | `deploy/ai-services.json` |
 | グループ (`group`) | 同じ GPU (物理リソース) を共有する行の名札。グループの量と、載せるモデルの大きさが分かれば、予算に入るだけ同じグループに一緒に載る。分からなければ 1 つずつ載る | GPU グループ (ツリーの 1 段目) | 行の `group`・`GET /admin/arbiter` |
 | 順番待ち (アービター) | GPU の割り振りの係。どのグループにどのモデルを載せるか・下ろすか・窓を出すかを決める | 状態の「GPU」 | `GET /admin/arbiter` |

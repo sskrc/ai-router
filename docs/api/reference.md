@@ -522,7 +522,7 @@ curl -fsS $AI_ROUTER_URL/v1/images/background-removal -H "Authorization: Bearer 
 - 応答は `200`、`Content-Type: image/png`、`Content-Disposition: inline; filename="<元の名前>-cutout.png"` (`mask` は `-mask.png`)、本体は PNG です。`X-AI-Row`・`X-AI-Class` も付きます。
 - 出力の大きさは入力と同じです (EXIF の向きを直した後の向き)。元から透明な所は、出力でも透明です。アニメーションの画像は最初の 1 枚を使います。
 - エンジンが断る画像: 画素数が上限 (`GET /v1/engines` の `max_pixels`。BiRefNet の ai-worker は 36,000,000 = 6000×6000) を超える `413 image_too_large`、画像として読めない `415 unreadable_image`。
-- 1 枚は GPU で約 1.2 秒 (RTX 2060 で 1280×886 の写真)、CPU で数十秒です。モデルを読み込む最初の 1 枚と、`background_removal_model` を替えた 1 枚は、6〜11 秒かかります (エンジンが子のプロセスを起こし直す)。行の順番を最長 600 秒待ち、エンジンの処理を最長 300 秒待ちます。
+- 1 枚は GPU で約 1.2 秒 (RTX 2060 で 1280×886 の写真)、CPU (6 コア) で `general` 約 18 秒・`lite` 約 9 秒です。モデルを読み込む最初の 1 枚と、`background_removal_model` を替えた 1 枚は、6〜11 秒かかります (エンジンが子のプロセスを起こし直す)。行の順番を最長 600 秒待ち、エンジンの処理を最長 300 秒待ちます。
 - AI-Router は画像も PNG も預かりません。トークンの方針の `services` に `background-removal` が要ります (無ければ `403 service_not_allowed`。この系統を足す前に作ったトークンには無いので、管理画面で足します)。
 
 ## 4. エラー code 一覧
