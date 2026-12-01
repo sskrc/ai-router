@@ -103,6 +103,15 @@ A1 で AI-Router からチャットの機能を外した版です (記録 [docs/
 - AI-Router のサーバー: `app` の型のトークンの方針が `video-gen`・`mesh-gen` を許す (`index` は許さない。**すでに作ったトークンの方針は、`apply-config` で当て直すまで変わらない**)。`kind: "video"`・`"mesh"` のジョブは、方針が許さないトークンには `403 service_not_allowed` です。行に `router_mode` (`openai` の行だけ) が増えた。
 - **順番 (破壊的)**: v0.4.0 以前の `ai-router-client` は、`ServiceKind` の知らない値 (`video-gen`・`mesh-gen`) を含む `capabilities` を読めない (知らない値を読み飛ばさない)。新しいクライアントは古い AI-Router の答えを読める。**取り込む側 (RAG-System。当時は ai-chat も) を先に v0.5.0 に替えてから、AI-Router を入れ替える**。
 
+### v0.10.0 の変更 (v0.9.0 から)
+
+画像の背景を消す BiRefNet を足した版です (記録 [docs/AI/prs/birefnet-background-removal-2026-12-01.md](docs/AI/prs/birefnet-background-removal-2026-12-01.md)・[docs/AI/prs/release-v0-10-0-2026-12-01.md](docs/AI/prs/release-v0-10-0-2026-12-01.md))。
+
+- AI-Router のサーバー: `POST /v1/images/background-removal` (multipart の `image`・`output` (`rgba`・`mask`)・`background_removal_model`・`model`・`priority`。答えは PNG そのもの)。`GET /v1/engines` に `background-removal` (`models`・`outputs`・`max_pixels`)。ai-worker のモード `birefnet` (ユニット `ai-birefnet`、設定 `INSTALL_AI_BIREFNET`)。セットアップが作る型 `app` のトークンの方針に `background-removal` が入る (**手で作ったトークンには入らない。管理画面で足す**)。
+- `ai-contract`: `Family::BackgroundRemoval`・`ServiceKind::BackgroundRemoval` (`"background-removal"`、`ServiceKind::ALL` は 16)・`engine::{BackgroundRemovalModel, CutOutput}` が増えた。**`Family`・`ServiceKind` を `_` 無しで全部挙げる `match` は、取り込むとコンパイルが止まる。**
+- `ai-router-client`: `remove_background`・`CutOutput`、`Engines` の `background_removal` (`BackgroundRemovalEngines`。前のルーターの答えには無く `None`)。
+- **順番**: 古い `ai-router-client` は `capabilities` の知らない `kind` (`background-removal`) を読めないことがある。取り込む側 (RAG-System) を先に v0.10.0 に替えてから、AI-Router を入れ替える。
+
 ### v0.9.0 の変更 (v0.8.0 から)
 
 読み上げのアクセントを呼び手が取得・編集できるようにした版です (#23。記録 [docs/AI/prs/tts-accent-editing-2026-11-30.md](docs/AI/prs/tts-accent-editing-2026-11-30.md)・[docs/AI/prs/tts-accent-client-2026-11-30.md](docs/AI/prs/tts-accent-client-2026-11-30.md)・[docs/AI/prs/release-v0-9-0-2026-11-30.md](docs/AI/prs/release-v0-9-0-2026-11-30.md))。
