@@ -1,6 +1,6 @@
 # 切り替えで前のモデルが下りていないのに次を読み込ませない
 
-2026-12-02。調査は [model-switch-unload-refused-2026-12-02.md](../../research/open/model-switch-unload-refused-2026-12-02.md)。
+2026-12-02。調査は [model-switch-unload-refused-2026-12-02.md](../../research/open/model-switch-unload-refused-2026-12-02.md)。 Issue: sskrc/ai-router#25。
 **まだ着手していない。** 段 2 は前の決め (`strata-backend-unload-2026-11-16.md` の「`?wait=` を付けない」) を
 裁定役の道だけ変えるので、利用者が決める。
 
