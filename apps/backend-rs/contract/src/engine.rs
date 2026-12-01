@@ -98,6 +98,42 @@ pub struct SeparationModel {
     pub stems: Vec<String>,
 }
 
+/// One model of a background-removal engine (`GET /api/ai/background-removal`,
+/// birefnet-background-removal-2026-12-01.md).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackgroundRemovalModel {
+    pub id: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+/// What a background-removal engine answers with: the picture with the
+/// foreground's transparency, or the transparency alone (a grey PNG).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CutOutput {
+    #[default]
+    Rgba,
+    Mask,
+}
+
+impl CutOutput {
+    pub const ALL: [CutOutput; 2] = [CutOutput::Rgba, CutOutput::Mask];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CutOutput::Rgba => "rgba",
+            CutOutput::Mask => "mask",
+        }
+    }
+
+    pub fn of(said: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|output| output.as_str() == said)
+    }
+}
+
 /// The kind of bytes an output must be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputShape {

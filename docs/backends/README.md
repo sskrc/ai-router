@@ -8,7 +8,7 @@ AI-Router は、自分では推論をしません。呼び手 (アプリ・チ�
 
 ## 全種類の一覧
 
-「種類」は、管理画面でバックエンドの行を足すときに選ぶ `service` の名前です。18 種類のうち、`search` だけは表の行ではなく設定ファイルの `[search]` で指します (そのほかの 17 種類は [../../deploy/ai-services.json](../../deploy/ai-services.json) の `services`)。
+「種類」は、管理画面でバックエンドの行を足すときに選ぶ `service` の名前です。19 種類のうち、`search` だけは表の行ではなく設定ファイルの `[search]` で指します (そのほかの 18 種類は [../../deploy/ai-services.json](../../deploy/ai-services.json) の `services`)。
 
 話し方は 3 つに分かれます。
 
@@ -26,6 +26,7 @@ AI-Router は、自分では推論をしません。呼び手 (アプリ・チ�
 | `yomitoku` | 画像 | 共通の約束 | 画像の OCR | [yomitoku.md](yomitoku.md) |
 | `face` | 画像 | 共通の約束 | 顔の検出と特徴 | [face.md](face.md) |
 | `clip` | 画像 | 共通の約束 | 画像と文の埋め込み (CLIP) | [clip.md](clip.md) |
+| `birefnet` | 画像 | 共通の約束 + 独自の要求 (`POST /api/ai/remove-background`) | 画像の背景を消す (BiRefNet) | [birefnet.md](birefnet.md) |
 | `image-gen` | 画像 | 共通の約束 (ジョブ) | プロンプトから画像 | [image-gen.md](image-gen.md) |
 | `whisper` | 音 | 共通の約束 | 文字起こし | [whisper.md](whisper.md) |
 | `kokoro` | 音 | 共通の約束 | 読み上げ (1 回で返す) | [kokoro.md](kokoro.md) |
@@ -41,7 +42,7 @@ AI-Router は、自分では推論をしません。呼び手 (アプリ・チ�
 
 表にない 1 つ: 画像の高解像度化 (`upscale`) は、この機械のプログラム (`realesrgan-ncnn-vulkan`) を AI-Router が直接動かすもので、バックエンドの API は求めません ([../ai-router.md](../ai-router.md#高解像度化-upscale))。
 
-用途ごとの数: 文章 4・画像 4・音 7・動画と 3D 2・検索 1 (計 18)。
+用途ごとの数: 文章 4・画像 5・音 7・動画と 3D 2・検索 1 (計 19)。
 
 ## AI エージェントへ: 新しいバックエンドを作るとき
 
@@ -76,7 +77,7 @@ AI-Router は、自分では推論をしません。呼び手 (アプリ・チ�
 | `ollama` | `GET /api/version` (答えれば `up`。続けて `GET /api/ps` で載っているモデルを読む) |
 | `openai`・`anthropic`・`strata` | `GET /models` (Anthropic と Strata は `GET /v1/models`)。`401` などは `down` に理由を添える |
 | `embedding` | この機械のサービスなら `GET /api/ai/status`。公開 API の行 (公開アドレスで鍵あり) なら `GET <URL>/v1/models` (URL が `/v1` で終わるなら `<URL>/models`) |
-| `whisper`・`yomitoku`・`face`・`clip`・`kokoro`・`separator`・`image-gen`・`music-gen` | `GET /api/ai/status` (`music-gen` は続けて `GET /api/ai/music`) |
+| `whisper`・`yomitoku`・`face`・`clip`・`kokoro`・`separator`・`birefnet`・`image-gen`・`music-gen` | `GET /api/ai/status` (`music-gen` は続けて `GET /api/ai/music`、`birefnet` は `GET /api/ai/background-removal`) |
 | `yue2-turbo` | `GET /internal/load` (`ready` が `true` なら `up`) |
 | `tts-wrapper` | `GET /health` と `GET /engines` |
 | `triposr` | `GET /status` |
@@ -91,7 +92,7 @@ AI-Router は、自分では推論をしません。呼び手 (アプリ・チ�
 
 | 種類 | ヘッダ |
 | --- | --- |
-| `openai`・`ollama`・`kokoro`・`separator`・`image-gen`・`music-gen`・`yue2-turbo` | `Authorization: Bearer <キー>` |
+| `openai`・`ollama`・`kokoro`・`separator`・`birefnet`・`image-gen`・`music-gen`・`yue2-turbo` | `Authorization: Bearer <キー>` |
 | `whisper`・`yomitoku`・`face`・`clip` | `Authorization: Bearer <キー>` (行にキーがあれば。このリポジトリのサービスは確かめない) |
 | `embedding` | 公開 API の行 (公開アドレスで鍵あり) にだけ `Authorization: Bearer <キー>`。この機械のサービスの行には、行にキーがあっても送らない |
 | `anthropic`・`strata` | `x-api-key: <キー>` と `anthropic-version: 2023-06-01` (`strata` の下ろす道と `/health` は `Authorization: Bearer <キー>`) |
@@ -99,12 +100,12 @@ AI-Router は、自分では推論をしません。呼び手 (アプリ・チ�
 | `search` | 付けません (SearXNG は鍵を取らない。守りは接続元の制限) |
 
 - `openai` と `anthropic` の行にキーが無いときは、環境変数 `OPENAI_API_KEY`・`ANTHROPIC_API_KEY` を、その系統のキーのない全部の行が使います。
-- このリポジトリが動かすサービス (`whisper`・`yomitoku`・`face`・`clip`・`kokoro`・`separator`・`embedding`) は、自分ではキーを確かめず、ループバックでだけ待ち受けます (別の機械からは AI-Router を通ります)。別のエンジンに替えるときは、鍵を確かめるものでも確かめないものでもかまいません。
+- このリポジトリが動かすサービス (`whisper`・`yomitoku`・`face`・`clip`・`kokoro`・`separator`・`birefnet`・`embedding`) は、自分ではキーを確かめず、ループバックでだけ待ち受けます (別の機械からは AI-Router を通ります)。別のエンジンに替えるときは、鍵を確かめるものでも確かめないものでもかまいません。
 - `yue2-turbo` のキーは、Turbo の `YUE2_API_KEY` (16 字以上) と同じ値にします。
 
 ## AI サービスの共通の約束
 
-`whisper`・`yomitoku`・`face`・`clip`・`kokoro`・`separator`・`image-gen`・`music-gen`・`embedding` は、`/api/ai/` の下の同じ約束で話します (`embedding` は加えて標準の `POST /v1/embeddings`)。種類ごとの要求 (`/api/ai/speech` など) は、各ファイルに書きます。`yue2-turbo`・`tts-wrapper`・`triposr`・`hyperflow` と LLM は、この約束を使いません。
+`whisper`・`yomitoku`・`face`・`clip`・`kokoro`・`separator`・`birefnet`・`image-gen`・`music-gen`・`embedding` は、`/api/ai/` の下の同じ約束で話します (`embedding` は加えて標準の `POST /v1/embeddings`)。種類ごとの要求 (`/api/ai/speech` など) は、各ファイルに書きます。`yue2-turbo`・`tts-wrapper`・`triposr`・`hyperflow` と LLM は、この約束を使いません。
 
 ### 状態と読み込みと下ろす
 
@@ -126,7 +127,7 @@ AI-Router は、自分では推論をしません。呼び手 (アプリ・チ�
 
 ### about
 
-`GET /api/ai/about` → `200`。エンジンの名前・版・ライセンス・クレジットです。実装があるのは `kokoro`・`separator`・`embedding` で、AI-Router が呼ぶのは読み上げの行 (`kokoro`) だけです。`whisper`・`yomitoku`・`face`・`clip` の実装は持たず、AI-Router も呼びません (別のエンジンに替えるときも、これらの種類では無くてかまいません)。
+`GET /api/ai/about` → `200`。エンジンの名前・版・ライセンス・クレジットです。実装があるのは `kokoro`・`separator`・`birefnet`・`embedding` で、AI-Router が呼ぶのは読み上げの行 (`kokoro`) だけです。`whisper`・`yomitoku`・`face`・`clip` の実装は持たず、AI-Router も呼びません (別のエンジンに替えるときも、これらの種類では無くてかまいません)。
 
 ```json
 {

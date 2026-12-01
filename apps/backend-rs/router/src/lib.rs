@@ -21,6 +21,7 @@ pub mod admin_ui;
 pub mod anthropic_wire;
 pub mod api;
 pub mod audio_api;
+pub mod background_removal;
 pub mod benchmark;
 pub mod bundles;
 pub mod calls;

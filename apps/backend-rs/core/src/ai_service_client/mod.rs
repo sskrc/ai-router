@@ -53,7 +53,7 @@ pub mod tts_wrapper;
 pub mod yue2_turbo;
 
 pub use heavy::{
-    EngineAbout, ImageCapabilities, ImageRequest, MusicRequest, OutputShape, RemoteJob, RemoteJobState, RemoteOutput, SeparationModel,
+    BackgroundRemovalCapabilities, BackgroundRemovalModel, CutOutput, EngineAbout, ImageCapabilities, ImageRequest, MusicRequest, OutputShape, RemoteJob, RemoteJobState, RemoteOutput, SeparationModel,
     SeparationOptions, SpeechRequest, Voice,
 };
 

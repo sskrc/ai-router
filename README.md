@@ -17,7 +17,7 @@ AI の土台のサーバーです。LLM と AI サービスの振り分け・GPU
 | `apps/backend-rs/core/` | 基盤 (`ai-router-core`)。サーバーとワーカーが共有する部品 (GPU の順番待ち・AI サービスのクライアント・変換の子など) |
 | `apps/ai-router-admin/` | 管理画面 (`/ui/`) |
 | `apps/ai-types/` | AI-Router の取り決めの型 (設定・順番待ち・ジョブ。Rust の試験が書く) |
-| `apps/ai-worker/` | Python の AI ワーカー (OCR・顔・CLIP・音源分離など) |
+| `apps/ai-worker/` | Python の AI ワーカー (OCR・顔・CLIP・音源分離・背景の除去 (BiRefNet) など) |
 | `apps/e2e-kit/` | headless Chrome の道具 (管理画面の確かめの台本が使う) |
 | `deploy/` | AI サービスの一覧 (`ai-services.json`) |
 | `ai-router-setup.sh`・`setup/` | インストーラ。LXD のコンテナを作り、AI-Router と AI サービスと、Web 検索の SearXNG (Docker の compose) を入れる ([docs/setup.md](docs/setup.md)) |

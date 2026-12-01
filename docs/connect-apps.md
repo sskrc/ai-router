@@ -15,7 +15,7 @@ AI-Router は、AI の機能 (LLM (チャットサーバーも呼び手の 1 つ
 
 | 型 | 使い道 | 範囲 |
 | --- | --- | --- |
-| `app` | アプリのサーバーが、自分の仕事で AI-Router を呼ぶ | 全部の種類のサービス (llm・embedding・whisper・ocr・faces・clip・tts・separation・upscale・image-gen・video-gen・mesh-gen・dialogue・music・search)、緊急度の高い順の枠 (背景の仕事は枠を取る)、ファイルの置き場 (AI-Router の置き場全体の半分まで) |
+| `app` | アプリのサーバーが、自分の仕事で AI-Router を呼ぶ | 全部の種類のサービス (llm・embedding・whisper・ocr・faces・clip・tts・separation・background-removal・upscale・image-gen・video-gen・mesh-gen・dialogue・music・search)、緊急度の高い順の枠 (背景の仕事は枠を取る)、ファイルの置き場 (AI-Router の置き場全体の半分まで) |
 | `index` | アプリの背景のワーカー (インデックスなど) が呼ぶ。信頼の低いプロセスに渡す短い範囲 | モデル・埋め込み・OCR・顔・CLIP・文字起こしだけ。ファイルの置き場は持てない |
 
 どちらも管理者ではありません。管理 (トークンの発行・エンドポイントの表・束) は管理トークンで行います。方針は [setup/lib/ai-services.sh](../setup/lib/ai-services.sh) の `ai_router_app_policy` と `ai_router_index_policy` にあります。

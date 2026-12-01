@@ -154,6 +154,7 @@
           "clip": "Image embeddings (CLIP)",
           "tts": "Speech",
           "separation": "Source separation",
+          "background-removal": "Background removal",
           "upscale": "Image upscaling",
           "image-gen": "Image generation",
           "video-gen": "Video generation",
@@ -282,7 +283,7 @@
         },
         "image": {
           "label": "Making images",
-          "meta": "Generate images from text"
+          "meta": "Generate images from text, take a picture's background out"
         },
         "music": {
           "label": "Making music",
@@ -353,6 +354,10 @@
         "image-gen": {
           "label": "Image generation",
           "meta": "Make images from text, through a generation server on another machine"
+        },
+        "birefnet": {
+          "label": "Background removal (BiRefNet)",
+          "meta": "Take the background out of a picture, leaving the foreground as a transparent PNG"
         },
         "music-gen": {
           "label": "Music generation",

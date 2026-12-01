@@ -46,6 +46,7 @@ PUBLIC_BIND_ADDRESS = ""
 #INSTALL_AI_WHISPER = true     # 文字起こし (ai-whisper, 8604)
 #INSTALL_AI_KOKORO = true      # 読み上げ (ai-kokoro, 8605。約 1.1GB を取る)
 #INSTALL_AI_SEPARATOR = true   # 音源の分離 (ai-separator, 8606。約 70MB を取る)
+#INSTALL_AI_BIREFNET = true    # 画像の背景を消す (ai-birefnet, 8607。BiRefNet。約 2.2GB を取る)
 ## Web 検索の SearXNG (Docker の compose で入れる。docs/setup.md の「Web 検索 (SearXNG)」)。
 ## false で入れない (Web 検索なし)。自分の SearXNG があれば、入れずに AI_ROUTER_SEARXNG_URL に書く
 #INSTALL_SEARXNG = true

@@ -78,7 +78,7 @@ ai_service_units() {
 # chat's own fields of a token (the tools, the MCP servers, skipping confirmation)
 # are the chat server's token's, not this one's (chat-product-split-2026-11-07.md A1).
 ai_router_app_policy() {
-  printf '%s' '{"models": ["*"], "services": ["llm", "embedding", "whisper", "ocr", "faces", "clip", "tts", "separation", "upscale", "image-gen", "video-gen", "mesh-gen", "dialogue", "music", "search"], "max_class": "interactive", "concurrency": {"interactive": 8, "user_job": 4, "batch": 4}, "jobs": true, "memo": true, "rate_per_minute": 6000}'
+  printf '%s' '{"models": ["*"], "services": ["llm", "embedding", "whisper", "ocr", "faces", "clip", "tts", "separation", "background-removal", "upscale", "image-gen", "video-gen", "mesh-gen", "dialogue", "music", "search"], "max_class": "interactive", "concurrency": {"interactive": 8, "user_job": 4, "batch": 4}, "jobs": true, "memo": true, "rate_per_minute": 6000}'
 }
 
 # The policy of an app token of type `index`, the token an app's background workers use: only

@@ -17,8 +17,8 @@
 use crate::api::AppState;
 use crate::liveness::{Probes, Reach};
 use crate::policy::{Policy, ServiceKind};
-use ai_router_client::engines::{ClipEngines, DialogueEngines, Engines, ImageEngines, MeshEngines, MusicEngine, MusicEngines, SeparationEngines, SpeechEngines, SpeechParam, Trellis2Engines, UpscaleEngines, UpscaleModel, VideoEngines};
-use ai_router_core::ai_service_client::heavy::{EngineAbout, ImageCapabilities, SeparationModel, Voice, JOB_OUTPUTS_MAX};
+use ai_router_client::engines::{BackgroundRemovalEngines, ClipEngines, DialogueEngines, Engines, ImageEngines, MeshEngines, MusicEngine, MusicEngines, SeparationEngines, SpeechEngines, SpeechParam, Trellis2Engines, UpscaleEngines, UpscaleModel, VideoEngines};
+use ai_router_core::ai_service_client::heavy::{BackgroundRemovalModel, CutOutput, EngineAbout, ImageCapabilities, SeparationModel, Voice, JOB_OUTPUTS_MAX};
 use ai_router_core::ai_service_client::music::{MusicCapabilities, MusicEngine as MusicClient};
 use ai_router_core::ai_service_client::haru_server::{self, HaruServer};
 use ai_router_core::ai_service_client::speech::{SettingRange, SpeechEngine, INTONATION, PHONEME_LENGTH, PITCH, SPEED, VOLUME};
@@ -54,6 +54,8 @@ pub enum Known {
     Trellis2 { pipelines: Vec<String> },
     /// The model the picture-embedding engine's vectors are of (its status).
     Clip { model: String },
+    /// A background remover's models and the most pixels it takes (`GET /api/ai/background-removal`).
+    BackgroundRemoval { models: Vec<BackgroundRemovalModel>, max_pixels: Option<u64> },
     /// A dialogue engine (`haru-server`): the voices of its configuration, from its `/health`.
     Dialogue { voices: Vec<String>, default_voice: Option<String> },
 }
@@ -78,6 +80,8 @@ pub enum Need<'a> {
     Picture { side: u32, count: u32 },
     /// A song of this many seconds (an engine that makes the length it is asked).
     Song { seconds: u32 },
+    /// A background removal by this model of the engine's.
+    BackgroundRemovalModel(&'a str),
 }
 
 impl Register {
@@ -113,6 +117,7 @@ impl Register {
             // The wrapper's VOICEVOX voices are known only while VOICEVOX runs: one of the form `voicevox.<number>` is its.
             (Need::Voice(wanted), Some(Known::Speech { voices, .. })) => voices.iter().any(|voice| voice.id == wanted) || (family_of(&row.service) == Some(Family::TtsWrapper) && tts_wrapper::is_voicevox_voice(wanted)),
             (Need::Song { seconds }, Some(Known::Music { capabilities, .. })) => seconds <= capabilities.max_seconds.min(row.music_seconds_limit()),
+            (Need::BackgroundRemovalModel(wanted), Some(Known::BackgroundRemoval { models, .. })) => models.iter().any(|model| model.id == wanted),
             _ => true,
         }
     }
@@ -180,7 +185,7 @@ fn trellis2_engines(mut pipelines: Vec<String>) -> Trellis2Engines {
 
 /// Whether the engines of `kind` have anything to say.
 fn is_asked(kind: ServiceKind) -> bool {
-    matches!(kind, ServiceKind::Separation | ServiceKind::Tts | ServiceKind::Music | ServiceKind::ImageGen | ServiceKind::VideoGen | ServiceKind::MeshGen | ServiceKind::Clip | ServiceKind::Dialogue)
+    matches!(kind, ServiceKind::Separation | ServiceKind::Tts | ServiceKind::Music | ServiceKind::ImageGen | ServiceKind::VideoGen | ServiceKind::MeshGen | ServiceKind::Clip | ServiceKind::Dialogue | ServiceKind::BackgroundRemoval)
 }
 
 /// Ask the engine of `row` what it can do.
@@ -219,6 +224,10 @@ async fn ask(probes: &Probes, row: &AiEndpoint) -> Option<Known> {
         ServiceKind::Dialogue => {
             let health = HaruServer::for_row(probes.ai.clone(), row).health(ASK_TIMEOUT).await.ok()?;
             Some(Known::Dialogue { voices: health.voices, default_voice: health.default_voice })
+        }
+        ServiceKind::BackgroundRemoval => {
+            let said = AiService::for_row(probes.ai.clone(), row).background_removal(ASK_TIMEOUT).await.ok()?;
+            Some(Known::BackgroundRemoval { models: said.models, max_pixels: said.max_pixels })
         }
         ServiceKind::Clip => match AiService::for_row(probes.ai.clone(), row).probe(ASK_TIMEOUT).await.outcome {
             ai_router_core::http::ProbeOutcome::Answered(status) => {
@@ -369,6 +378,23 @@ pub fn build(policy: &Policy, rows: &[AiEndpoint], register: &Register, upscale:
             Known::Clip { model } => Some(ClipEngines { model: model.clone() }),
             _ => None,
         });
+    }
+    if policy.allows_service(ServiceKind::BackgroundRemoval) {
+        // Every answering engine's models, each once; the most pixels is the smallest any said.
+        let mut removal = BackgroundRemovalEngines { outputs: CutOutput::ALL.iter().map(|output| output.as_str().to_string()).collect(), ..Default::default() };
+        for (_, known) in known(ServiceKind::BackgroundRemoval) {
+            if let Known::BackgroundRemoval { models, max_pixels } = known {
+                for model in models {
+                    if !removal.models.iter().any(|seen| seen.id == model.id) {
+                        removal.models.push(model.clone());
+                    }
+                }
+                if let Some(pixels) = max_pixels {
+                    removal.max_pixels = Some(removal.max_pixels.map_or(*pixels, |seen| seen.min(*pixels)));
+                }
+            }
+        }
+        answer.background_removal = Some(removal);
     }
     if policy.allows_service(ServiceKind::Upscale) {
         if let Some(max_megapixels) = upscale {

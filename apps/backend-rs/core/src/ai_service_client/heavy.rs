@@ -232,6 +232,21 @@ struct Models {
     models: Vec<SeparationModel>,
 }
 
+/// What a background-removal engine takes (`GET /api/ai/background-removal`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct BackgroundRemovalCapabilities {
+    #[serde(default)]
+    pub models: Vec<BackgroundRemovalModel>,
+    /// The most pixels a picture may have; none: not said.
+    #[serde(default)]
+    pub max_pixels: Option<u64>,
+}
+
+/// The largest PNG a background-removal engine may answer with: the RGBA of
+/// the largest picture BiRefNet's worker takes (36 megapixels, 144 MB raw),
+/// with room for PNG's own bytes.
+pub const BACKGROUND_REMOVAL_MAX_BYTES: usize = 160 << 20;
+
 #[derive(Deserialize)]
 struct ErrorBody {
     error: RemoteError,
@@ -359,6 +374,67 @@ impl AiService {
             .filter(|model| is_token(&model.id, 128, &['_', '-', '.']) && model.stems.iter().all(|stem| is_token(stem, 32, &['_', '-'])))
             .map(|model| SeparationModel { label: model.label.map(|label| clip(&label, 128)), ..model })
             .collect())
+    }
+
+    /// `GET /api/ai/background-removal` (`background-removal`): the models
+    /// (those outside the protocol left out) and the most pixels a picture may
+    /// have, when the engine says it.
+    pub async fn background_removal(&self, timeout: Duration) -> Result<BackgroundRemovalCapabilities, String> {
+        let response = self.request(reqwest::Method::GET, "api/ai/background-removal").timeout(timeout).send().await.map_err(send_error)?;
+        let said: BackgroundRemovalCapabilities = json(response).await?;
+        Ok(BackgroundRemovalCapabilities {
+            models: said
+                .models
+                .into_iter()
+                .filter(|model| is_token(&model.id, 64, &['_', '-', '.']))
+                .map(|model| BackgroundRemovalModel {
+                    label: model.label.map(|label| clip(&label, 128)),
+                    description: model.description.map(|text| clip(&text, 300)),
+                    ..model
+                })
+                .collect(),
+            max_pixels: said.max_pixels.filter(|pixels| *pixels > 0),
+        })
+    }
+
+    /// `POST /api/ai/remove-background` (`background-removal`): the PNG of
+    /// `image` with its background taken away (`output`), by the engine's
+    /// `model` (its first when none). A refusal is the engine's line
+    /// (`HTTP 413 too_large: …`, `HTTP 415 unsupported_media: …`), which the
+    /// caller tells apart by its status.
+    pub async fn remove_background(
+        &self,
+        image: &[u8],
+        filename: &str,
+        mime: &str,
+        model: Option<&str>,
+        output: CutOutput,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, String> {
+        let part = reqwest::multipart::Part::bytes(image.to_vec()).file_name(filename.to_string());
+        let part = part.mime_str(mime).unwrap_or_else(|_| reqwest::multipart::Part::bytes(image.to_vec()).file_name(filename.to_string()));
+        let mut options = serde_json::json!({"output": output.as_str()});
+        if let Some(model) = model {
+            options["model"] = serde_json::Value::from(model);
+        }
+        let form = reqwest::multipart::Form::new().part("image", part).text("options", options.to_string());
+        let response =
+            self.request(reqwest::Method::POST, "api/ai/remove-background").multipart(form).timeout(timeout).send().await.map_err(send_error)?;
+        if !response.status().is_success() {
+            return Err(failure(response).await);
+        }
+        if response.content_length().is_some_and(|length| length > BACKGROUND_REMOVAL_MAX_BYTES as u64) {
+            return Err("the picture the engine made is larger than its limit".to_string());
+        }
+        let content_type = content_type(&response);
+        let body = crate::http::read_capped(response, BACKGROUND_REMOVAL_MAX_BYTES).await?;
+        if body.truncated {
+            return Err("the picture the engine made is larger than its limit".to_string());
+        }
+        if !OutputShape::Png.accepts(&content_type, &body.bytes) {
+            return Err("the engine's picture is not a PNG".to_string());
+        }
+        Ok(body.bytes)
     }
 
     /// `POST /api/ai/separate` (`separation`): a job on the WAV at `wav`

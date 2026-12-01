@@ -269,6 +269,7 @@ async fn work(state: &AppState, row: &AiEndpoint, family: Family, cancel: &Cance
         },
         Family::Tts | Family::TtsWrapper => speech(state, row, cancel).await,
         Family::Separation => separation(state, row, cancel).await,
+        Family::BackgroundRemoval => background_removal(state, row, cancel).await,
         Family::ImageGen => image_gen(state, row, cancel).await,
         Family::MusicGen | Family::Yue2Turbo => music(state, row, cancel).await,
         Family::Hyperflow => video(state, row, cancel).await,
@@ -493,6 +494,25 @@ async fn faces(state: &AppState, row: &AiEndpoint, cancel: &CancellationToken) -
 }
 
 /// A measurement of one picture: its time, graded, and the pictures a second that is.
+/// One picture's background taken away (the mesh's 512x512 sphere, by the engine's first model), as
+/// `POST /v1/images/background-removal` asks: twice, the first dropped (it loads the model). Not
+/// graded: there is no old screen's step for it, and its time is mostly the model's side (1024).
+async fn background_removal(state: &AppState, row: &AiEndpoint, cancel: &CancellationToken) -> Result<Measured, Fail> {
+    let service = AiService::for_row(state.serving.http.ai.clone(), row);
+    let picture = super::samples::mesh_png();
+    load(&service, row, cancel).await?;
+    let mut elapsed = Duration::ZERO;
+    for _ in 0..2 {
+        let started = Instant::now();
+        let output = ai_router_core::ai_service_client::CutOutput::Rgba;
+        within(cancel, CALL_TIMEOUT, service.remove_background(&picture, "benchmark.png", "image/png", None, output, CALL_TIMEOUT)).await?.map_err(|error| upstream(row, &error))?;
+        elapsed = started.elapsed();
+    }
+    let ms = ms_of(elapsed);
+    let per_second = round1(1000.0 / ms.max(1.0));
+    Ok(ungraded(format!("512x512 の絵 1 枚の背景を消す {ms} ms ({per_second} 枚/秒)"), vec![metric("latency_ms", ms, "ms"), metric("images_per_second", per_second, "images/s")]))
+}
+
 fn per_picture(scale: Scale, elapsed: Duration, what: &str) -> Measured {
     let ms = ms_of(elapsed);
     let per_second = round1(1000.0 / ms.max(1.0));

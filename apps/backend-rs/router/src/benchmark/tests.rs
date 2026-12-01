@@ -587,6 +587,22 @@ async fn the_worker_kinds_are_timed_and_graded() {
     assert!(std::fs::read_dir(env.state.files.root().join("tmp")).map(|dir| dir.count()).unwrap_or(0) == 0, "no sample is left behind");
 }
 
+/// The background remover: the model is loaded, the sphere is sent twice and the second is timed, with no grade
+/// (no old screen's step).
+#[tokio::test]
+async fn the_background_remover_is_timed_and_not_graded() {
+    let worker = Worker::start().await;
+    let env = Env::new(json!([{"service": "birefnet", "url": worker.url, "id": "cutter", "group": "g1"}]));
+    let token = admin(&env).await;
+    let report = run(&env, &token, None).await;
+    let one = result(&report, "cutter");
+    assert_eq!((one["status"].as_str(), one["kind"].as_str()), (Some("ok"), Some("background-removal")), "{one}");
+    assert!(one["grade"].is_null(), "{one}");
+    assert!(metric(one, "latency_ms") >= 0.0 && metric(one, "images_per_second") > 0.0);
+    assert_eq!((worker.count("remove-background"), worker.count("load")), (2, 1));
+    assert_eq!(worker.seen.options.lock().clone(), [json!({"output": "rgba"}), json!({"output": "rgba"})]);
+}
+
 /// An engine that answers a faces request with an error for the picture is a failure.
 #[tokio::test]
 async fn an_error_for_the_picture_is_a_failure() {

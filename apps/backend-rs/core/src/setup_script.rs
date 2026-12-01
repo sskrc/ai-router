@@ -522,7 +522,7 @@ log() {{ :; }}"#
     fn the_setup_lists_what_it_installed_for_the_routers_table() {
         let (ok, out, error) = run_setup_functions(&LIST_FUNCTIONS, &format!("{}\nINSTALL_AI_CLIP=false", list_prelude()), "installed_ai_services");
         assert!(ok, "{error}");
-        assert_eq!(out, "ollama whisper yomitoku face kokoro separator");
+        assert_eq!(out, "ollama whisper yomitoku face kokoro separator birefnet");
     }
 
     /// The app's own units, one list the installer starts and a dev setup's
@@ -709,7 +709,7 @@ log() {{ :; }}"#
     /// each is alone in its namespace too.
     #[test]
     fn units_that_share_a_user_do_not_see_each_other_in_proc() {
-        let units = ["ai-embedding", "ai-whisper", "ai-yomitoku", "ai-face", "ai-clip", "ai-kokoro", "ai-separator"];
+        let units = ["ai-embedding", "ai-whisper", "ai-yomitoku", "ai-face", "ai-clip", "ai-kokoro", "ai-separator", "ai-birefnet"];
         for unit in units {
             let text = rendered_file("", &format!("/etc/systemd/system/{unit}.service"));
             assert!(text.contains("\nPrivatePIDs=yes\n"), "{unit}:\n{text}");
@@ -756,7 +756,7 @@ log() {{ :; }}"#
     fn the_ai_units_sandbox_takes_what_a_parser_has_no_use_for() {
         let lines = ["\nLimitCORE=0\n", "\nCapabilityBoundingSet=\n", "\nLockPersonality=yes\n", "\nRestrictSUIDSGID=yes\n", "\nProtectKernelLogs=yes\n",
             "\nProtectKernelTunables=yes\n", "\nProtectKernelModules=yes\n", "\nProtectControlGroups=yes\n", "\nUMask=0077\n"];
-        for unit in ["ai-embedding", "ai-whisper", "ai-yomitoku", "ai-face", "ai-clip", "ai-kokoro", "ai-separator"] {
+        for unit in ["ai-embedding", "ai-whisper", "ai-yomitoku", "ai-face", "ai-clip", "ai-kokoro", "ai-separator", "ai-birefnet"] {
             let text = rendered_file("", &format!("/etc/systemd/system/{unit}.service"));
             assert!(text.contains("\nUser=ai-service\n"), "{unit}:\n{text}");
             for line in lines {

@@ -7,7 +7,7 @@
 #
 # 全設定を 1 行 1 設定で定義する: NAME|書き込み先|デフォルト|説明
 #   書き込み先: h=ホストのみ / c=コンテナへ伝搬 (/root/ai-router-settings.env)
-#               a=ai-worker.env にも書く (ai-yomitoku / ai-face / ai-clip / ai-kokoro / ai-separator)
+#               a=ai-worker.env にも書く (ai-yomitoku / ai-face / ai-clip / ai-kokoro / ai-separator / ai-birefnet)
 #               w=whisper.env にも書く (ai-whisper)
 #               l=embedding.env にも書く (ai-embedding)
 #               x=特殊 (専用ロジックで生成される。文書化のための行)
@@ -48,6 +48,7 @@ INSTALL_AI_FACE|c|$INSTALL_AI_WORKER|顔認識サービス ai-face を有効化 
 INSTALL_AI_CLIP|c|$INSTALL_AI_WORKER|CLIP 埋め込みサービス ai-clip を有効化 (ポートは deploy/ai-services.json)
 INSTALL_AI_KOKORO|c|$INSTALL_AI_WORKER|読み上げサービス ai-kokoro (Kokoro TTS。ポートは deploy/ai-services.json。重み・声・UniDic の約 1.1GB を sha256 を確かめて取る)
 INSTALL_AI_SEPARATOR|c|$INSTALL_AI_WORKER|音源の分離サービス ai-separator (UVR-MDX-NET / Demucs v4。ポートは deploy/ai-services.json。重みは上流から取って sha256 を確かめる)
+INSTALL_AI_BIREFNET|c|$INSTALL_AI_WORKER|画像の背景を消すサービス ai-birefnet (BiRefNet の ONNX。ポートは deploy/ai-services.json。general・matting・lite の重みの約 2.2GB を上流から取って sha256 を確かめる。装置は PHOTO_AI_DEVICE_POLICY)
 INSTALL_AI_WHISPER|c|$INSTALL_AI_WORKER|文字起こしサービス ai-whisper (ポートは deploy/ai-services.json。whisper_service と変換の仲介 ai_convert_run を単体ビルドする)
 INSTALL_OLLAMA|c|true|Ollama (チャット/キャプション LLM) をインストールするか
 INSTALL_SEARXNG|c|!code|Web 検索の SearXNG を、この機械に Docker (公式の apt のリポジトリ) の compose で入れ、AI-Router の Web 検索 (search) に使うか (既定は、AI_ROUTER_SEARXNG_URL が空なら true)。false なら Web 検索なし (capabilities の search は unavailable)。POST /v1/search とサーバー側の web_search を使えるのは、方針の services に search があるトークン (型 app のトークンにはある)。docs/setup.md の「Web 検索 (SearXNG)」

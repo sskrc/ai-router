@@ -188,7 +188,7 @@ Ollama の行でモデルがサーバーに無いときは、AI-Router の中の
 
 ## ai-worker (Python)
 
-[apps/ai-worker/](../apps/ai-worker/) は FastAPI のサービスで、`AI_WORKER_MODE` ごとに別のプロセス (ai-yomitoku / ai-face / ai-clip / ai-kokoro / ai-separator) として動きます。kokoro (読み上げ) と separator (音源の分離) は、重い AI サービスの約束 ([ai-service-protocols.md](ai-service-protocols.md)) で話すエンジンで、後ろのほうで述べます。モードとポートは [deploy/ai-services.json](../deploy/ai-services.json) の `runtime` が `ai-worker` の行で、プロセスは自分の系統のポートで待ち受けます。1 つのプロセスは 1 つのモデル群のアプリ (`main.create_app(family)`) で、そのモデル群のエンドポイントだけを持ちます。モデルは `ocr_worker.py`・`face_worker.py`・`clip_worker.py` に 1 つずつです。プロセスは鍵を確かめず、127.0.0.1 でだけ待ち受けます。ループバックで繋げる利用者は nftables が絞ります ([setup.md](setup.md))。別の機械から使うときは、AI-Router がトークンを確かめます ([ai-router.md](ai-router.md))。要求の本文だけを読み、パスを受け取ってファイルを読むことはしません。画像は multipart/form-data だけで受けます (base64 の JSON は受けません)。AI-Router の側のクライアントは `ai_router_core::ai_service_client` の 1 つです。
+[apps/ai-worker/](../apps/ai-worker/) は FastAPI のサービスで、`AI_WORKER_MODE` ごとに別のプロセス (ai-yomitoku / ai-face / ai-clip / ai-kokoro / ai-separator / ai-birefnet) として動きます。birefnet (画像の背景を消す) は独自の約束 ([backends/birefnet.md](backends/birefnet.md)) で話し、kokoro (読み上げ) と separator (音源の分離) は、重い AI サービスの約束 ([ai-service-protocols.md](ai-service-protocols.md)) で話すエンジンで、後ろのほうで述べます。モードとポートは [deploy/ai-services.json](../deploy/ai-services.json) の `runtime` が `ai-worker` の行で、プロセスは自分の系統のポートで待ち受けます。1 つのプロセスは 1 つのモデル群のアプリ (`main.create_app(family)`) で、そのモデル群のエンドポイントだけを持ちます。モデルは `ocr_worker.py`・`face_worker.py`・`clip_worker.py` に 1 つずつです。プロセスは鍵を確かめず、127.0.0.1 でだけ待ち受けます。ループバックで繋げる利用者は nftables が絞ります ([setup.md](setup.md))。別の機械から使うときは、AI-Router がトークンを確かめます ([ai-router.md](ai-router.md))。要求の本文だけを読み、パスを受け取ってファイルを読むことはしません。画像は multipart/form-data だけで受けます (base64 の JSON は受けません)。AI-Router の側のクライアントは `ai_router_core::ai_service_client` の 1 つです。
 
 OCR・顔検出・類似判定・意味検索の有効/無効はバックエンドだけが持ち、off の機能は呼びません (管理画面で変えると再起動なしで効きます)。OCR のデバイスは呼ぶたびに送ります。モデルなどそのほかの設定は `ai-worker.env` から読むので、変えたらサービスの再起動が要ります。
 
@@ -198,6 +198,7 @@ OCR・顔検出・類似判定・意味検索の有効/無効はバックエン�
 | `POST /api/ai/faces` | face | 顔検出と顔の埋め込み。`images` パートを入力順に並べ、`options` パートの JSON に `frame_ms` (1 枚に 1 つ)。応答は `{"results": [{"faces": [...]}]}` で入力順、失敗した要素だけ `error` を持つ |
 | `POST /api/ai/embed` | clip | 画像埋め込みと 64bit 知覚ハッシュ (`options.include_perceptual_hash`、既定は true)。入力と応答の形は `faces` と同じで、画像は 1 回の forward にまとめる |
 | `POST /api/ai/encode-text` | clip | 検索の言葉を画像と同じベクトル空間に埋め込む (`{"texts": [...]}`) |
+| `POST /api/ai/remove-background` | birefnet | BiRefNet (ONNX) で画像の背景を消し、PNG を返す (`image` パート 1 つと `options` の JSON: `output` は `rgba`・`mask`、`model` は `general`・`matting`・`lite`)。onnxruntime のセッションは子のプロセスが持ち、下ろすときは子ごと止める。`GET /api/ai/background-removal` がモデルと画素数の上限 |
 | `GET /api/ai/status` | 全部 | そのモデル群の状態。`?ensure_loaded=true` でモデルの強制ロード |
 | `POST /api/ai/load` / `POST /api/ai/unload` | 全部 | そのモデル群のロード / アンロード |
 

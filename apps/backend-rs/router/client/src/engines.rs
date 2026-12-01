@@ -13,7 +13,7 @@
 //! empty: a caller offers nothing then, and the router refuses a job it is asked
 //! for. It never carries a URL, a group or a key.
 
-use ai_contract::engine::{EngineAbout, SeparationModel, Voice};
+use ai_contract::engine::{BackgroundRemovalModel, EngineAbout, SeparationModel, Voice};
 use ai_contract::music::MusicCapabilities;
 use ai_contract::ai_services::Family;
 use crate::client::{RouterClient, CONTROL_TIMEOUT};
@@ -52,6 +52,22 @@ pub struct Engines {
     /// The picture-embedding (CLIP) engine: the model its vectors are of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clip: Option<ClipEngines>,
+    /// What `POST /v1/images/background-removal` takes (a `birefnet` engine). Absent from an
+    /// answer of a router from before it.
+    #[serde(default, rename = "background-removal", skip_serializing_if = "Option::is_none")]
+    pub background_removal: Option<BackgroundRemovalEngines>,
+}
+
+/// The models a person may choose from to take a picture's background away (every answering
+/// engine's, each once; the first is the default of the first row), the outputs, and the most
+/// pixels a picture may have (the smallest any engine said; none: not said).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct BackgroundRemovalEngines {
+    pub models: Vec<BackgroundRemovalModel>,
+    #[serde(default)]
+    pub outputs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_pixels: Option<u64>,
 }
 
 /// The model the picture-embedding engine answers with: the vectors it makes

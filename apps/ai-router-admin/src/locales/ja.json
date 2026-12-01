@@ -154,6 +154,7 @@
           "clip": "画像埋め込み (CLIP)",
           "tts": "音声合成 (TTS)",
           "separation": "音源分離",
+          "background-removal": "画像の背景除去",
           "upscale": "アップスケール",
           "image-gen": "画像生成",
           "video-gen": "動画生成",
@@ -281,8 +282,8 @@
           "meta": "文字起こし・音声合成・音源分離"
         },
         "image": {
-          "label": "画像生成",
-          "meta": "テキストから画像を生成"
+          "label": "画像生成・加工",
+          "meta": "テキストから画像を生成・画像の背景を除去"
         },
         "music": {
           "label": "音楽生成",
@@ -353,6 +354,10 @@
         "image-gen": {
           "label": "画像生成",
           "meta": "テキストから画像を生成。別マシンの生成サーバーに接続"
+        },
+        "birefnet": {
+          "label": "背景除去 (BiRefNet)",
+          "meta": "画像の背景を消し、前景だけを透明な PNG で残す"
         },
         "music-gen": {
           "label": "音楽生成",

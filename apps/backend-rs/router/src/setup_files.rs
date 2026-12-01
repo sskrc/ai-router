@@ -170,7 +170,7 @@ fn the_policy_of_the_app_token_is_one_the_router_takes() {
     // It asks for jobs and has results remembered (the index token has neither).
     assert!(policy.jobs && policy.memo);
     let kinds: Vec<&str> = policy.services.iter().map(|kind| kind.as_str()).collect();
-    for kind in ["llm", "embedding", "whisper", "ocr", "faces", "clip", "tts", "separation", "upscale", "image-gen", "video-gen", "mesh-gen", "dialogue", "music", "search"] {
+    for kind in ["llm", "embedding", "whisper", "ocr", "faces", "clip", "tts", "separation", "background-removal", "upscale", "image-gen", "video-gen", "mesh-gen", "dialogue", "music", "search"] {
         assert!(kinds.contains(&kind), "{kind} in {kinds:?}");
     }
     assert!(policy.concurrency.batch > 0, "it asks for windows for its background work");

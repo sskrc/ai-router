@@ -24,6 +24,7 @@ AI-Router は、LLM と AI サービスの振り分け・GPU の割り振り・�
 | 文字起こし・読み上げ | `POST /v1/audio/transcriptions`・`POST /v1/audio/speech` | `whisper`・`tts` |
 | 画像の生成 | `POST /v1/images/generations` | `image-gen` |
 | 画像の読み取り (OCR・顔・画像のベクトル) | `POST /v1/ocr`・`/v1/faces`・`/v1/clip/image`・`/v1/clip/text` | `ocr`・`faces`・`clip` |
+| 画像の背景を消す (BiRefNet) | `POST /v1/images/background-removal` (答えは PNG) | `background-removal` |
 | Web 検索 | `POST /v1/search` (と、Anthropic の形のサーバー側の `web_search`) | `search` |
 | 長い仕事 (音源の分離・音楽とカバー・高解像度化・動画・3D メッシュ) | `POST /v1/jobs` (入力は本文、進み具合と出力は同じ接続の応答) | `separation`・`music`・`upscale`・`video-gen`・`mesh-gen` と、方針の `jobs` |
 | 裏の処理の許可 (窓) | `/v1/windows` | (`concurrency.batch`) |

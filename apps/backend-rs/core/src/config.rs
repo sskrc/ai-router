@@ -910,7 +910,7 @@ mod ai_endpoint_tests {
     #[test]
     fn the_default_table_is_what_the_setup_installed() {
         let services = |installed: Option<&str>| installed_ai_endpoints(installed).into_iter().map(|row| row.service).collect::<Vec<_>>();
-        assert_eq!(services(None), ["ollama", "whisper", "yomitoku", "face", "clip", "kokoro", "separator"]);
+        assert_eq!(services(None), ["ollama", "whisper", "yomitoku", "face", "clip", "kokoro", "separator", "birefnet"]);
         assert_eq!(services(Some("whisper yomitoku clip")), ["whisper", "yomitoku", "clip"]);
         assert!(services(Some("")).is_empty());
         assert_eq!(installed_ai_endpoints(Some("whisper"))[0].url, "http://127.0.0.1:8604");

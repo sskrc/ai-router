@@ -10,7 +10,7 @@ AI-Router が呼び手 (アプリ・チャットサーバー・RAG-System・AI �
 
 - ベースの URL は運用者が決めます (セットアップの既定は `http://<ホスト>:28090`。TLS の前置きがあれば `https://…`)。この文書では `$AI_ROUTER_URL` と書きます。
 - 道はすべて `$AI_ROUTER_URL/<道>`。`/v1/...` が呼び手の API、`/admin/...` が管理の API です。
-- 本文は JSON (`Content-Type: application/json`)。ファイルを運ぶ道 (`POST /v1/jobs`・`/v1/audio/transcriptions`・`/v1/ocr`・`/v1/faces`・`/v1/clip/image`) だけ `multipart/form-data` です。AI-Router は呼び手のファイルを預かりません (要求の間だけ作業ディレクトリに置き、終われば消します)。
+- 本文は JSON (`Content-Type: application/json`)。ファイルを運ぶ道 (`POST /v1/jobs`・`/v1/audio/transcriptions`・`/v1/ocr`・`/v1/faces`・`/v1/clip/image`・`/v1/images/background-removal`) だけ `multipart/form-data` です。AI-Router は呼び手のファイルを預かりません (要求の間だけ作業ディレクトリに置き、終われば消します)。
 - 認証済みの道の応答には `Cache-Control: no-store` が付きます。
 
 ### 1.2 認証
@@ -34,7 +34,7 @@ x-api-key: air_…                    (Anthropic の SDK 向け。Authorization 
 | 欄 | 中身 | 既定 |
 | --- | --- | --- |
 | `models` | 使える行の id と束の名前。`"*"` で全部 | なし |
-| `services` | 使える系統: `llm`・`embedding`・`whisper`・`ocr`・`faces`・`clip`・`tts`・`separation`・`upscale`・`image-gen`・`video-gen`・`mesh-gen`・`dialogue`・`music`・`search` | なし |
+| `services` | 使える系統: `llm`・`embedding`・`whisper`・`ocr`・`faces`・`clip`・`tts`・`separation`・`background-removal`・`upscale`・`image-gen`・`video-gen`・`mesh-gen`・`dialogue`・`music`・`search` | なし |
 | `external_providers` | 公開 API (OpenAI・Anthropic・公開ホスト) の行を使ってよいか。使うと送った内容が運用者のネットワークの外へ出る | `false` |
 | `default_class` | 要求がクラスを言わないときのクラス | `max_class` (書かなければ `interactive`) |
 | `max_class` | 指定できる一番急なクラス (それより急なものは下げて受ける) | `interactive` |
@@ -124,6 +124,7 @@ GPU と行の枠は、要求のクラスの順に割り当てます。
 | `POST /v1/faces` | トークン | `faces` | 顔の検出と顔のベクトル (multipart) | [3.11](#311-画像の読み取り-ocr顔clip) |
 | `POST /v1/clip/image` | トークン | `clip` | 画像のベクトル (multipart) | [3.11](#311-画像の読み取り-ocr顔clip) |
 | `POST /v1/clip/text` | トークン | `clip` | 文のベクトル (画像と同じ空間) | [3.11](#311-画像の読み取り-ocr顔clip) |
+| `POST /v1/images/background-removal` | トークン | `background-removal` | 画像の背景を消す (multipart)。答えは PNG そのもの | [3.17](#317-画像の背景を消す-post-v1imagesbackground-removal) |
 | `POST /v1/search` | トークン | `search` | Web 検索 | [3.13](#313-web-検索-post-v1search) |
 | `POST /v1/jobs` | トークン | 種類ごと (`separation`・`upscale`・`music`・`video-gen`・`mesh-gen`) + `jobs` | 長い仕事を頼む。入力を本文で送り、進み具合と出力を同じ接続で受ける | [3.15](#315-ジョブ-v1jobs) |
 | `GET /v1/dialogue` | トークン | `dialogue` | 全二重の音声対話 (WebSocket) | [3.16](#316-音声対話-get-v1dialogue) |
@@ -172,6 +173,7 @@ curl -fsS -H "Authorization: Bearer $AI_ROUTER_TOKEN" $AI_ROUTER_URL/v1/capabili
 | `music` | `engines`: 系統 (`family`: `music-gen`・`yue2-turbo`) ごとに `capabilities` (`length`・`max_seconds`・`score`・`plans`・`instrumental`)・`limit_seconds` |
 | `image-gen` | `max_side` (長辺。16 の倍数)・`max_count`。エンジンが `GET /api/ai/image` で答えたときだけ、省略できる欄 `steps` (受ける steps の一覧)・`negative` (ネガティブプロンプトが効くか)・`min_side` (最小の辺)。答えない行が 1 つでもあれば、この 3 つは出ません。行の `max_image_side`・`max_images` はエンジン自身の上限以下にしてください (越えるとエンジンが断り `422 engine_rejected` になります) |
 | `clip` | `model` (画像のベクトルのモデル名) |
+| `background-removal` | `models` (`id`・`label`・`description`。答えている行のエンジンのものを 1 つずつ。先頭が既定)・`outputs` (`rgba`・`mask`)・`max_pixels` (受ける画素数の上限。言った行の中の最小。どの行も言わなければ無い) |
 | `upscale` | `models` (`id`・`scale`・`label`・`description`)・`max_megapixels` |
 | `video-gen` | `modes` (`t2v`・`i2v`)・`steps`・`frames`・`resolutions`・`fps`・`max_seconds`・`max_prompt_chars` |
 | `mesh-gen` | `formats`・`min_mc_resolution`・`max_mc_resolution` (TripoSR。答える行が無ければ空と 0)・`trellis2` (TRELLIS.2 の行が答えるときだけ: `formats`・`pipelines`・`min_steps`/`max_steps`・`min_guidance`/`max_guidance`・`min_decimation_target`/`max_decimation_target`・`texture_sizes`・`texture_formats`・`min_foreground_ratio`/`max_foreground_ratio`) |
@@ -496,6 +498,33 @@ curl -sS -N $AI_ROUTER_URL/v1/jobs -H "Authorization: Bearer $AI_ROUTER_TOKEN" \
 - `busy`: 待ちの上限 (`model_wait`) を過ぎた・トークンの同時の数を超えた。`model_down`: 行が無い・止まっている・繋げない。`engine_failed`: バックエンドが落ちた・断った。`timeout`: バックエンドが `ready` を言わない (5 分)。
 - 呼び手の型は Rust の `ai-router-client` (`RouterClient::dialogue`)。呼び手の `reqwest::Client` の upgrade で張ります。
 
+### 3.17 画像の背景を消す POST /v1/images/background-removal
+
+画像 1 枚の背景を消し、前景だけを残した PNG を同じ応答で返します (行の系統 `background-removal`、エンジンは BiRefNet。バックエンドの仕様は [../backends/birefnet.md](../backends/birefnet.md))。独自の API です。
+
+```bash
+curl -fsS $AI_ROUTER_URL/v1/images/background-removal -H "Authorization: Bearer $AI_ROUTER_TOKEN" \
+  -F image=@photo.jpg -o cutout.png
+curl -fsS $AI_ROUTER_URL/v1/images/background-removal -H "Authorization: Bearer $AI_ROUTER_TOKEN" \
+  -F image=@photo.jpg -F output=mask -F background_removal_model=matting -o mask.png
+```
+
+要求は `multipart/form-data` です。
+
+| 欄 | 中身 | 断るとき |
+| --- | --- | --- |
+| `image` (必須) | 画像 1 枚。PNG・JPEG・GIF・WebP・BMP・TIFF で、中身を見て確かめる。64 MiB まで | `file_missing`・`file_twice`・`415 unsupported_media`・`413 file_too_large` |
+| `output` | `rgba` (既定): 元の色に、前景の確からしさを透明 (alpha) として付けた RGBA の PNG。`mask`: 透明だけの 8 bit の灰色の PNG (白が前景) | `invalid_output` |
+| `background_removal_model` | エンジンのモデル (`GET /v1/engines` の `background-removal.models[].id`。BiRefNet は `general`・`matting` (髪や半透明の縁)・`lite` (速く軽い))。書かなければエンジンの先頭 (`general`) | `invalid_background_removal_model` (形)・`422 engine_rejected` (エンジンに無い) |
+| `model` | 行の id か `model` の名前。書かなければ AI-Router が選ぶ (`background_removal_model` を持つ行を先に) | `404 model_not_found` |
+| `priority` | クラス | `invalid_priority` |
+
+- 応答は `200`、`Content-Type: image/png`、`Content-Disposition: inline; filename="<元の名前>-cutout.png"` (`mask` は `-mask.png`)、本体は PNG です。`X-AI-Row`・`X-AI-Class` も付きます。
+- 出力の大きさは入力と同じです (EXIF の向きを直した後の向き)。元から透明な所は、出力でも透明です。アニメーションの画像は最初の 1 枚を使います。
+- エンジンが断る画像: 画素数が上限 (`GET /v1/engines` の `max_pixels`。BiRefNet の ai-worker は 36,000,000 = 6000×6000) を超える `413 image_too_large`、画像として読めない `415 unreadable_image`。
+- 1 枚は GPU で約 1.2 秒 (RTX 2060 で 1280×886 の写真)、CPU で数十秒です。モデルを読み込む最初の 1 枚と、`background_removal_model` を替えた 1 枚は、6〜11 秒かかります (エンジンが子のプロセスを起こし直す)。行の順番を最長 600 秒待ち、エンジンの処理を最長 300 秒待ちます。
+- AI-Router は画像も PNG も預かりません。トークンの方針の `services` に `background-removal` が要ります (無ければ `403 service_not_allowed`。この系統を足す前に作ったトークンには無いので、管理画面で足します)。
+
 ## 4. エラー code 一覧
 
 `状態 / code` で判断します。**再試行してよいか**の列: ○ は待てば通る (`Retry-After` があればその秒数。なければ数秒から指数的に増やす)、× は要求を直さないと通らない。
@@ -538,6 +567,7 @@ curl -sS -N $AI_ROUTER_URL/v1/jobs -H "Authorization: Bearer $AI_ROUTER_TOKEN" \
 | `invalid_frames`・`invalid_res` (`invalid_prompt`・`invalid_steps`・`invalid_seed` も) | `video` の `params` がエンジンの取れない値 |
 | `unsupported_image` | `video` の先頭の画像が PNG・JPEG でない (画像を読む子が入っていない機械だけ) |
 | `unknown_upscale_model`・`unreadable_image`・`image_too_large`・`batch_not_supported`・`window_not_supported` | 高解像度化の要求が合わない |
+| `invalid_output`・`invalid_background_removal_model` | 背景を消す要求の `output` が `rgba`・`mask` でない・`background_removal_model` の形が違う (`[A-Za-z0-9_.-]` の 64 字まで) |
 | `invalid_query`・`query_too_long`・`invalid_count`・`invalid_language`・`invalid_categories`・`invalid_time_range`・`invalid_domains`・`conflicting_domains`・`window_not_supported` | Web 検索の要求が使えない |
 | `invalid_tags`・`invalid_lyrics`・`lyrics_required`・`invalid_plan`・`plan_not_supported`・`invalid_score`・`score_not_supported`・`only_score_not_supported`・`invalid_candidates`・`candidates_not_supported`・`duration_required`・`duration_not_accepted`・`invalid_duration`・`audio_input_not_supported` | 音楽・カバーの欄が、行のエンジンの取れないもの |
 | `window_is_batch`・`window_model_mismatch`・`invalid_work` | 窓: `batch` でないクラスを言った・窓の行と違うモデルを呼んだ・`work` に `model` と `row` の両方か、どちらも無い |
@@ -571,6 +601,8 @@ curl -sS -N $AI_ROUTER_URL/v1/jobs -H "Authorization: Bearer $AI_ROUTER_TOKEN" \
 | 408 | `upload_idle` | ファイルを受ける要求が `upload_idle_seconds` (既定 60 秒) なにも送らない | ○ |
 | 413 | `file_too_large` | 1 ファイルが 1 回に預けられる大きさ (既定 1024 MiB) を超えた | × |
 | 415 | `unsupported_media` | 中身が、ルーターが扱う音声・動画・画像ではない | × |
+| 413 | `image_too_large` | 背景を消す画像の画素数が、エンジンの上限を超えた (3.17) | × (縮めて送る) |
+| 415 | `unreadable_image` | 背景を消す画像を、エンジンが画像として読めなかった (3.17) | × |
 | 409 | `own_token` | 管理の API: 呼んでいるトークン自身を取り消す・自身から `admin` を外す | × |
 | 422 | `invalid_kana` | `kana: true` の読み上げの記法を、ラッパーが読めない。誤りの位置は `error.problems` (3.9) | × (直して送る) |
 | 422 | `engine_rejected` | エンジンが、頼んだ値を `400`・`422` で断った (範囲外の `steps`・効かない `negative_prompt`・最小より小さい辺・声の誤りでない読み上げの値など)。エンジンの言葉は `error.detail` に `<エンジンの code>: <message>` で入る (300 字まで、URL・パスは `<removed>`)。画像の生成・読み上げ・OCR などの同期の呼び出しで、エンジンの code が付いた断りのとき | × (値を直してから) |
@@ -588,6 +620,7 @@ curl -sS -N $AI_ROUTER_URL/v1/jobs -H "Authorization: Bearer $AI_ROUTER_TOKEN" \
 | 読み上げの `input` | 4,096 字 | 実装の定数 |
 | 画像の生成 | `prompt` 4,000 字・`n` 1〜8・辺 64〜4096 (16 の倍数)・行の上限でさらに切る | 実装・行の `max_images`・`max_image_side` |
 | 画像 1 枚 (OCR・顔・CLIP) | 64 MiB・顔と CLIP は 32 枚・合計 128 MiB・CLIP の文は 256 件・各 1,000 字 | 実装の定数 |
+| 画像の背景を消す | 画像 64 MiB・画素 36,000,000 (BiRefNet の ai-worker)・出力の PNG 160 MiB・エンジンの処理 300 秒 | 実装の定数 |
 | 検索 | 語 512 字・`count` 20・ドメイン 64・本文 64 KiB | 実装の定数 |
 | ファイル | 1 回 1024 MiB・受け取り席はトークンごと 4・結果の記憶 64 MiB・3,600 秒 | 設定 `[files]` の既定 |
 | 窓 | `wait_seconds` 20・更新 20 秒ごと・lease 60 秒・最低 3 分・最長 20 分 | 実装・設定 `[arbiter]` の既定 |

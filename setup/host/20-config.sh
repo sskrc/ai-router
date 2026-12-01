@@ -158,7 +158,7 @@ source_config() {
   validate_app_tokens
   local install
   for install in INSTALL_OLLAMA INSTALL_AI_WORKER INSTALL_AI_YOMITOKU INSTALL_AI_FACE INSTALL_AI_CLIP \
-    INSTALL_AI_KOKORO INSTALL_AI_SEPARATOR INSTALL_AI_WHISPER INSTALL_SEARXNG; do
+    INSTALL_AI_KOKORO INSTALL_AI_SEPARATOR INSTALL_AI_BIREFNET INSTALL_AI_WHISPER INSTALL_SEARXNG; do
     validate_bool "$install"
   done
   # Ollama のポートは、コンテナの中のループバックの番が読む (読めないとコンテナの中で止まる)。

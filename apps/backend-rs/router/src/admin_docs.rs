@@ -67,6 +67,7 @@ const SOURCES: &[Source] = &[
     source!("router-api", "api/admin-api.md"),
     source!("router-api", "api/glossary.md"),
     source!("backend-spec", "backends/anthropic.md"),
+    source!("backend-spec", "backends/birefnet.md"),
     source!("backend-spec", "backends/clip.md"),
     source!("backend-spec", "backends/embedding.md"),
     source!("backend-spec", "backends/face.md"),

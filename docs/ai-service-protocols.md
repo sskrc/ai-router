@@ -13,6 +13,7 @@
 | --- | --- | --- | --- |
 | `tts` | 文から音声 | 1 回の要求で返す | 最初のエンジンは Kokoro (ai-worker のモード) |
 | `separation` | 録音を声・伴奏などに分ける | ジョブ | 最初のエンジンは python-audio-separator (ai-worker のモード) |
+| `background-removal` | 画像の背景を消す | 1 回の要求で PNG を返す ([backends/birefnet.md](backends/birefnet.md)。状態・下ろす・誤りの形はこの文書の「共通」) | 最初のエンジンは BiRefNet (ai-worker のモード `birefnet`) |
 | `image-gen` | プロンプトから画像 | ジョブ | 無い。別の機械に用意する |
 | `music-gen` | タグと歌詞から音楽・楽譜 | ジョブ | 無い。別の機械に用意する |
 | `yue2-turbo` | 同じく音楽・楽譜、音からのカバー | YuE2-Turbo の API そのもの | 無い。別の機械に用意する |

@@ -161,7 +161,7 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|window| window == needle)
 }
 
-pub const WIDE_FILES: &str = r#"{"models": ["*"], "services": ["llm", "whisper", "tts", "image-gen", "video-gen", "mesh-gen", "ocr", "faces", "clip", "separation", "music", "upscale"], "max_class": "interactive", "concurrency": {"interactive": 50, "user_job": 50, "batch": 50}, "rate_per_minute": 100000, "jobs": true, "memo": true}"#;
+pub const WIDE_FILES: &str = r#"{"models": ["*"], "services": ["llm", "whisper", "tts", "image-gen", "video-gen", "mesh-gen", "ocr", "faces", "clip", "separation", "music", "upscale", "background-removal"], "max_class": "interactive", "concurrency": {"interactive": 50, "user_job": 50, "batch": 50}, "rate_per_minute": 100000, "jobs": true, "memo": true}"#;
 
 impl Env {
     /// A router over the endpoint table `rows` (a JSON array).
@@ -435,6 +435,8 @@ impl Worker {
             .route("/api/ai/faces", post(faces))
             .route("/api/ai/embed", post(embed))
             .route("/api/ai/encode-text", post(encode_text))
+            .route("/api/ai/background-removal", get(background_removal))
+            .route("/api/ai/remove-background", post(remove_background))
             .layer(axum::extract::DefaultBodyLimit::disable())
             .with_state(seen.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -554,6 +556,31 @@ async fn embed(AxumState(seen): AxumState<Arc<Seen>>, form: Multipart) -> axum::
     }
     let count = batch_of(&seen, form).await;
     Json(json!({"results": (0..count).map(|index| json!({"embedding": [index as f32, 0.5]})).collect::<Vec<_>>()})).into_response()
+}
+
+/// What the background remover takes: two models, at most 36 megapixels.
+async fn background_removal() -> Json<Value> {
+    Json(json!({"models": [{"id": "general", "label": "BiRefNet general", "description": "objects"}, {"id": "matting", "label": "BiRefNet matting"}, {"id": "bad id!"}], "max_pixels": 36_000_000}))
+}
+
+/// A picture's background taken away: a PNG of 2x2, and the picture's size and the options noted
+/// (`batches` and `options`, as a batch's are).
+async fn remove_background(AxumState(seen): AxumState<Arc<Seen>>, form: Multipart) -> axum::response::Response {
+    if let Some(refused) = note(&seen, "remove-background") {
+        return refused;
+    }
+    let mut form = form;
+    let (mut sizes, mut options) = (Vec::new(), Value::Null);
+    while let Ok(Some(field)) = form.next_field().await {
+        match field.name() {
+            Some("image") => sizes.push(field.bytes().await.unwrap().len()),
+            Some("options") => options = serde_json::from_str(&field.text().await.unwrap()).unwrap(),
+            _ => {}
+        }
+    }
+    seen.batches.lock().push(sizes);
+    seen.options.lock().push(options);
+    ([(axum::http::header::CONTENT_TYPE, "image/png")], ai_router_core::ai_service_client::mock::png_bytes(2, 2)).into_response()
 }
 
 async fn encode_text(AxumState(seen): AxumState<Arc<Seen>>, Json(body): Json<Value>) -> axum::response::Response {

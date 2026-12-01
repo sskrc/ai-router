@@ -233,7 +233,7 @@ DELETE /admin/benchmarks
  "error"?: {"code": "…", "message": "…"}}
 ```
 
-- `kind` は呼び出しの種類の名前 (トークンの方針の `services` と同じ): `llm`・`embedding`・`whisper`・`ocr`・`faces`・`clip`・`tts`・`separation`・`image-gen`・`music`・`video-gen`・`mesh-gen`・`dialogue`。
+- `kind` は呼び出しの種類の名前 (トークンの方針の `services` と同じ): `llm`・`embedding`・`whisper`・`ocr`・`faces`・`clip`・`tts`・`separation`・`background-removal`・`image-gen`・`music`・`video-gen`・`mesh-gen`・`dialogue`。
 - `took_ms` は、その行にかかった全体 (順番待ち・モデルの読み込み・先打ち・測定) で、測った値そのものではありません。測った値は `metrics` です。`measured_at` は測り終えた時刻 (unix 秒)。
 - `status: "ok"` は測れた。`"failed"` は測れず、`error` に理由 (`code` と、エンジンの言葉・こちらの説明の `message`。200 字まで、行の鍵は書かない)。`"skipped"` は測らなかった (`summary` に理由。モデルが空の LLM の行など)。
 - `metrics` の**最初**が段を付けた数です。キーと単位は種類ごとに決まっています:
@@ -269,7 +269,7 @@ DELETE /admin/benchmarks
 | CLIP | `latency_ms` (8 つの検索語) | 150 以下 | 400 以下 | 1000 以下 | 1000 超 |
 | whisper | `real_time_ratio` (高いほど良い) | 2.19 以上 | 1.10 以上 | 0.365 以上 | 0.365 未満 |
 
-whisper の値は、旧の画面の 15・30・90 秒 (サンプルは 32.879 秒) を比に直したもの (32.879 ÷ 15・30・90) です。読み上げ・音源の分離・生成系 (画像・音楽・動画・3D) は、段を付けません (`grade` なし)。
+whisper の値は、旧の画面の 15・30・90 秒 (サンプルは 32.879 秒) を比に直したもの (32.879 ÷ 15・30・90) です。読み上げ・音源の分離・画像の背景を消す・生成系 (画像・音楽・動画・3D) は、段を付けません (`grade` なし)。
 
 ### 6.4 `GET /admin/docs` (R3、実装済み)
 

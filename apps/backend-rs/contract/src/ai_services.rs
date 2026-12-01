@@ -38,6 +38,10 @@ pub enum Family {
     Tts,
     /// The stems of a recording (`/api/ai/separate`, a job).
     Separation,
+    /// A picture with its background taken away (`/api/ai/remove-background`,
+    /// one PNG per request; the first engine is BiRefNet, a mode of the AI
+    /// worker: birefnet-background-removal-2026-12-01.md).
+    BackgroundRemoval,
     /// Images from a prompt (`/api/ai/generate`, a job).
     ImageGen,
     /// Music from tags and lyrics, and its score (`/api/ai/generate`, a job).
@@ -105,6 +109,9 @@ pub enum ServiceKind {
     Clip,
     Tts,
     Separation,
+    /// A picture's background taken away: one PNG per request
+    /// (`POST /v1/images/background-removal`, `birefnet`).
+    BackgroundRemoval,
     Upscale,
     ImageGen,
     /// A video with its sound from a prompt (and a first picture): a job
@@ -123,7 +130,7 @@ pub enum ServiceKind {
 }
 
 impl ServiceKind {
-    pub const ALL: [ServiceKind; 15] = [
+    pub const ALL: [ServiceKind; 16] = [
         ServiceKind::Llm,
         ServiceKind::Embedding,
         ServiceKind::Whisper,
@@ -132,6 +139,7 @@ impl ServiceKind {
         ServiceKind::Clip,
         ServiceKind::Tts,
         ServiceKind::Separation,
+        ServiceKind::BackgroundRemoval,
         ServiceKind::Upscale,
         ServiceKind::ImageGen,
         ServiceKind::VideoGen,
@@ -156,6 +164,7 @@ impl ServiceKind {
             Family::Hyperflow => ServiceKind::VideoGen,
             Family::HaruServer => ServiceKind::Dialogue,
             Family::Separation => ServiceKind::Separation,
+            Family::BackgroundRemoval => ServiceKind::BackgroundRemoval,
             Family::ImageGen => ServiceKind::ImageGen,
             Family::MusicGen | Family::Yue2Turbo => ServiceKind::Music,
             // One protocol, three engines: the OCR, the faces and the image vectors.
@@ -179,6 +188,7 @@ impl ServiceKind {
             ServiceKind::Clip => "clip",
             ServiceKind::Tts => "tts",
             ServiceKind::Separation => "separation",
+            ServiceKind::BackgroundRemoval => "background-removal",
             ServiceKind::Upscale => "upscale",
             ServiceKind::ImageGen => "image-gen",
             ServiceKind::VideoGen => "video-gen",
@@ -324,7 +334,7 @@ mod tests {
     /// speak an API of their own, and nothing else does.
     #[test]
     fn the_new_backends_are_services_of_their_own_family() {
-        assert_eq!(ServiceKind::ALL.len(), 15);
+        assert_eq!(ServiceKind::ALL.len(), 16);
         for (service, family, kind, spelled) in [
             ("tts-wrapper", Family::TtsWrapper, ServiceKind::Tts, "tts"),
             ("triposr", Family::Triposr, ServiceKind::MeshGen, "mesh-gen"),
@@ -352,6 +362,20 @@ mod tests {
         assert_eq!(some.kinds().collect::<Vec<_>>(), [ServiceKind::Ocr, ServiceKind::Clip]);
         assert!(!Offered::default().has(ServiceKind::Llm));
         assert!(ServiceKind::ALL.into_iter().all(|kind| Offered::all().has(kind)));
+    }
+
+    /// BiRefNet is a mode of the AI worker with a protocol of its own (one PNG
+    /// per picture), so a family and a kind of its own, run here
+    /// (birefnet-background-removal-2026-12-01.md).
+    #[test]
+    fn the_background_remover_is_a_mode_of_the_worker_with_a_family_of_its_own() {
+        assert_eq!(family_of("birefnet"), Some(Family::BackgroundRemoval));
+        assert_eq!(ServiceKind::of_service("birefnet"), Some(ServiceKind::BackgroundRemoval));
+        assert_eq!(serde_json::to_value(Family::BackgroundRemoval).unwrap(), "background-removal");
+        assert_eq!(ServiceKind::BackgroundRemoval.as_str(), "background-removal");
+        assert!(!Family::BackgroundRemoval.is_own_api_engine());
+        let spec = get("birefnet").unwrap();
+        assert_eq!((spec.runtime, spec.unit.as_deref(), spec.install.as_deref(), spec.port), (Some(Runtime::AiWorker), Some("ai-birefnet"), Some("INSTALL_AI_BIREFNET"), Some(8607)));
     }
 
     /// A service this repository runs has a unit and a port, and a setting

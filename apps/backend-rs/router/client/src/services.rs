@@ -7,6 +7,11 @@
 //! of a caller's, so there is no id to name one by.
 
 use crate::client::{CallOptions, RouterClient, JSON_MAX_BYTES, WORK_TIMEOUT};
+pub use ai_contract::engine::CutOutput;
+
+/// The largest cut-out the router answers with (its engine's limit,
+/// `BACKGROUND_REMOVAL_MAX_BYTES`): the RGBA of a picture of 36 megapixels.
+const CUT_OUT_MAX_BYTES: usize = 160 << 20;
 use crate::error::{Error, Result};
 use base64::Engine;
 use bytes::Bytes;
@@ -272,6 +277,37 @@ impl RouterClient {
     /// [`RouterClient::faces`].
     pub async fn clip_images<T: serde::de::DeserializeOwned>(&self, images: Vec<Upload>, frame_ms: &[Option<i64>], include_perceptual_hash: bool, options: &CallOptions) -> Result<Vec<T>> {
         self.batch("/v1/clip/image", images, frame_ms, Some(include_perceptual_hash), options).await
+    }
+
+    /// The picture `image` with its background taken away (`POST /v1/images/background-removal`): a PNG
+    /// the size of the picture as it is shown, its colours with the foreground's transparency
+    /// ([`CutOutput::Rgba`]) or the transparency alone, a grey PNG ([`CutOutput::Mask`]).
+    /// `background_removal_model` is one of `GET /v1/engines`' `background-removal.models` (none:
+    /// the engine's first), `model` a row (none: any the token may use).
+    pub async fn remove_background(
+        &self,
+        image: Upload,
+        background_removal_model: Option<&str>,
+        output: CutOutput,
+        model: Option<&str>,
+        options: &CallOptions,
+    ) -> Result<Vec<u8>> {
+        let mut form = with_upload(Form::new(), "image", image).text("output", output.as_str());
+        if let Some(engine_model) = background_removal_model {
+            form = form.text("background_removal_model", engine_model.to_string());
+        }
+        if let Some(model) = model {
+            form = form.text("model", model.to_string());
+        }
+        let response = self.send(options.apply(self.request(Method::POST, "/v1/images/background-removal").multipart(form)), WORK_TIMEOUT).await?;
+        let body = crate::body::read_capped(response, CUT_OUT_MAX_BYTES).await.map_err(Error::Unreachable)?;
+        if body.truncated {
+            return Err(Error::Unreadable(crate::body::body_too_large(CUT_OUT_MAX_BYTES)));
+        }
+        if !body.bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Err(Error::Unreadable("the cut-out is not a PNG".to_string()));
+        }
+        Ok(body.bytes)
     }
 
     async fn batch<T: serde::de::DeserializeOwned>(&self, path: &str, images: Vec<Upload>, frame_ms: &[Option<i64>], perceptual_hash: Option<bool>, options: &CallOptions) -> Result<Vec<T>> {

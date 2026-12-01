@@ -23,6 +23,7 @@ import ai_worker_common as _common
 # Before any model loads or child starts (SC-47).
 _common.forbid_inspection()
 
+import birefnet_worker  # noqa: E402
 import clip_worker  # noqa: E402
 import face_worker  # noqa: E402
 import ocr_worker  # noqa: E402
@@ -412,6 +413,59 @@ def _separator_routes(app: FastAPI, lock: asyncio.Lock) -> None:
         return FileResponse(output["path"], media_type=output["content_type"])
 
 
+def _birefnet_routes(app: FastAPI, lock: asyncio.Lock) -> None:
+    """The ``background-removal`` protocol (docs/backends/birefnet.md): what
+    the engine takes (its models, the most pixels), and one picture per
+    request, answered with its PNG. Its own path for what it takes, as
+    `image-gen`'s `/api/ai/image` and `music-gen`'s `/api/ai/music`: the
+    separation's `/api/ai/models` is a list of another shape."""
+
+    @app.get("/api/ai/background-removal")
+    async def get_capabilities():
+        return {"models": birefnet_worker.models(), "max_pixels": birefnet_worker.MAX_PIXELS}
+
+    @app.get("/api/ai/about")
+    async def get_about():
+        return birefnet_worker.ABOUT
+
+    @app.post("/api/ai/remove-background")
+    async def post_remove_background(request: Request):
+        limit = birefnet_worker.INPUT_MAX_BYTES
+        declared = (request.headers.get("content-length") or "").strip()
+        if declared.isdigit() and int(declared) > limit + 64 * 1024:
+            raise ProtocolError("too_large", f"the picture is at most {limit} bytes")
+        form = await _read_form(request)
+        work_dir = None
+        try:
+            try:
+                options = json.loads(form.get("options") or "{}")
+            except (TypeError, ValueError) as exc:
+                raise ProtocolError("invalid_request", f"options is not JSON: {exc}") from exc
+            model, output = birefnet_worker.check_options(options)
+            upload = form.get("image")
+            if upload is None or not hasattr(upload, "read"):
+                raise ProtocolError("invalid_request", "the image part is required")
+            work_dir = birefnet_worker.new_work_dir()
+            picture = work_dir / "input"
+            received = 0
+            with picture.open("wb") as out:
+                while chunk := await upload.read(1024 * 1024):
+                    received += len(chunk)
+                    if received > limit:
+                        raise ProtocolError("too_large", f"the picture is at most {limit} bytes")
+                    out.write(chunk)
+            if not received:
+                raise ProtocolError("unsupported_media", "the picture is empty")
+            await form.close()
+            async with lock:
+                png = await asyncio.to_thread(birefnet_worker.birefnet_runtime.cut, model, picture, output)
+            return Response(content=png, media_type="image/png")
+        finally:
+            await form.close()
+            if work_dir is not None:
+                shutil.rmtree(work_dir, ignore_errors=True)
+
+
 # The family's runtime, read at call time (a test swaps it out), and its routes.
 _RUNTIMES = {
     "yomitoku": lambda: ocr_worker.runtime,
@@ -419,8 +473,16 @@ _RUNTIMES = {
     "clip": lambda: clip_worker.clip_runtime,
     "kokoro": lambda: tts_worker.tts_runtime,
     "separator": lambda: separator_worker.separator_runtime,
+    "birefnet": lambda: birefnet_worker.birefnet_runtime,
 }
-_ROUTES = {"yomitoku": _ocr_routes, "face": _face_routes, "clip": _clip_routes, "kokoro": _tts_routes, "separator": _separator_routes}
+_ROUTES = {
+    "yomitoku": _ocr_routes,
+    "face": _face_routes,
+    "clip": _clip_routes,
+    "kokoro": _tts_routes,
+    "separator": _separator_routes,
+    "birefnet": _birefnet_routes,
+}
 
 
 # --- Memory: idle unload and restart ----------------------------------------

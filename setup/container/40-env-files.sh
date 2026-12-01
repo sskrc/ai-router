@@ -41,7 +41,7 @@ env_setting_lines() {
 # /proc/<pid>/environ (the file's 0600 does not help: systemd reads it as
 # root).
 
-# The Python AI services (ai-yomitoku / ai-face / ai-clip / ...): their own
+# The Python AI services (ai-yomitoku / ai-face / ai-clip / ai-birefnet / ...): their own
 # settings. They hold no key: on this node the loopback guard decides who may
 # connect (ai-backend-api-keys-2026-10-28.md).
 write_ai_env() {

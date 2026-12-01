@@ -83,7 +83,7 @@ DEV_PUBLIC_BIND_ADDRESS=127.0.0.1 ./ai-router-setup.sh --dev   # 設定は ai-ro
 | `ai-embedding` | 埋め込みのサービス (`embedding_service`。bge-m3 を読む llama.cpp の `llama-server` を、最初の要求で子として起こし、`/api/ai/unload` か `AI_EMBEDDING_MODEL_IDLE_TIMEOUT` 秒 (既定 600) 使われないときに下ろす。AI-Router の表の 1 行として出る。鍵は持たず、守りはループバックの番だけ) |
 | `ollama` | LLM (`INSTALL_OLLAMA`) |
 | `ai-whisper` | 文字起こし (`INSTALL_AI_WHISPER`) |
-| `ai-yomitoku`・`ai-face`・`ai-clip`・`ai-kokoro`・`ai-separator` | OCR・顔・画像埋め込み・読み上げ・音源の分離 (ai-worker の各モード。`INSTALL_AI_*`) |
+| `ai-yomitoku`・`ai-face`・`ai-clip`・`ai-kokoro`・`ai-separator`・`ai-birefnet` | OCR・顔・画像埋め込み・読み上げ・音源の分離・画像の背景を消す (ai-worker の各モード。`INSTALL_AI_*`。`ai-birefnet` は BiRefNet の重み約 2.2 GB を取る) |
 | `ai-convert.socket` / `ai-convert@.service` | 変換の仲介 (Whisper の ffmpeg が使う。接続ごとに空の環境で動く) |
 | `ai-loopback-guard` | ループバックで、どの利用者がどのポートに入れるかの規則 (nftables) |
 | `ai-searxng` (と `docker`) | Web 検索の SearXNG (`INSTALL_SEARXNG`)。Docker の compose のプロジェクト `ai-searxng` を起こし・止める ([Web 検索 (SearXNG)](#web-検索-searxng)) |

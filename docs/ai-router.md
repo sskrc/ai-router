@@ -21,7 +21,7 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 - `GET /admin/arbiter`: 順番待ちの様子 (管理のトークンだけ)
 - 埋め込み: `POST /v1/embeddings` (OpenAI 互換)。クラスの順の待ち列を埋め込みのサービス (`ai-embedding`) の手前に置き、16 件ずつ送る。モデルはほかのモデルと同じ規則 (使うときに載せ、アイドルか別のモデルが部屋を要るときに下ろす。呼び手への影響は [埋め込みを常駐から外したこと](#埋め込みを常駐から外したこと-呼び手への影響))
 - **ファイルは預からない** ([作業ディレクトリと結果の記憶](#作業ディレクトリと結果の記憶)): 録音・画像・ジョブの入力は要求の本文で受け、要求が終われば消す。残すのは、結果の文字の記憶 (`memo`) だけ
-- AI サービスの API (R5): 文字起こし `POST /v1/audio/transcriptions`・読み上げ `POST /v1/audio/speech`・画像の生成 `POST /v1/images/generations` (OpenAI 互換)・`POST /v1/ocr`・`/v1/faces`・`/v1/clip/image`・`/v1/clip/text` (独自)。どれもトークンの方針・クラス・窓・同時実行数・行の順番を通る
+- AI サービスの API (R5): 文字起こし `POST /v1/audio/transcriptions`・読み上げ `POST /v1/audio/speech`・画像の生成 `POST /v1/images/generations` (OpenAI 互換)・`POST /v1/ocr`・`/v1/faces`・`/v1/clip/image`・`/v1/clip/text`・画像の背景を消す `POST /v1/images/background-removal` (独自)。どれもトークンの方針・クラス・窓・同時実行数・行の順番を通る
 - ジョブ: `POST /v1/jobs` の 1 本 (`separation`・`music`・`cover`・`upscale`・`image`・`video`・`mesh`)。入力は本文の multipart、進み具合と出力は同じ接続の `multipart/mixed` の流れで受ける。`upscale` (高解像度化) は、表の行ではなく、この機械の realesrgan-ncnn-vulkan を AI-Router が動かす。呼び手が切れれば取り消す
 - 別の機械のエンジン 3 つ (段 P0a〜V1・L1): VOICEVOX・COEIROINK のラッパー `tts-wrapper` (既存の `POST /v1/audio/speech` と声の一覧)・TripoSR `triposr` (ジョブ `mesh`)・HyperFlow `hyperflow` (ジョブ `video`)。エンジンの API をそのまま話し、この機械には何も入れない。ほかに、llama-server の router mode の行 (`router_mode`) を下ろす ([別の機械のエンジン](#別の機械のエンジン-tts-wrappertriposrtrellis2hyperflow))
 - Web 検索 (W1): `POST /v1/search` (独自)。この機械の SearXNG に語を渡し、結果を返す。SearXNG が言えば、その答え・情報の箱・候補も返す (W9)。結果の URL には取りに行かない。語と結果はログに残さない ([Web 検索](#web-検索-post-v1search))
@@ -188,7 +188,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 | 欄 | 中身 | 既定 |
 | --- | --- | --- |
 | `models` | 使える行の id と束の名前。`"*"` で全部 | なし |
-| `services` | 使えるサービスの系統: `llm`・`embedding`・`whisper`・`ocr`・`faces`・`clip`・`tts`・`separation`・`upscale`・`image-gen`・`video-gen`・`mesh-gen`・`dialogue`・`music`・`search` | なし |
+| `services` | 使えるサービスの系統: `llm`・`embedding`・`whisper`・`ocr`・`faces`・`clip`・`tts`・`separation`・`background-removal`・`upscale`・`image-gen`・`video-gen`・`mesh-gen`・`dialogue`・`music`・`search` | なし |
 | `external_providers` | 公開 API の行 (OpenAI・Anthropic・公開のホスト) を使ってよいか。利用者のデータが外へ出る | `false` |
 | `default_class` | 要求が指定しないときのクラス: `interactive`・`user_job`・`batch` | `max_class` (書かなければ `interactive`) |
 | `max_class` | 指定してよい一番急なクラス。`default_class` は、これより急にはできない | `interactive` |
@@ -703,6 +703,10 @@ AI ワーカーの API (`/api/ai/ocr`・`faces`・`embed`・`encode-text`) を�
 - 画像は PNG・JPEG・GIF・WebP・BMP・TIFF で、中身を見て確かめます (ほかは `415`)。1 枚 64 MiB まで。multipart の読み方と一時の領域の上限は、文字起こしと同じです ([作業ディレクトリと結果の記憶](#作業ディレクトリと結果の記憶))。
 - OCR は、同じ画像・行・`device` を同じトークンが頼むと、前の結果で答えます。
 
+#### POST /v1/images/background-removal
+
+画像 1 枚の背景を消し、PNG を同じ応答で返します (系統 `background-removal`、エンジンは ai-worker の `birefnet` のモードの BiRefNet。方針は [birefnet-background-removal-2026-12-01.md](AI/plan/open/birefnet-background-removal-2026-12-01.md))。要求は multipart の `image` (1 枚、64 MiB まで、中身で画像と確かめる) と、`output` (`rgba` 既定・`mask`)・`background_removal_model` (`general` 既定・`matting`・`lite`)・`model`・`priority`。答えは `image/png` そのもので、大きさは EXIF の向きを直した後の入力と同じです。画像はそのままエンジンへ送り、デコード・向き・画素数の上限 (36 メガピクセル) はエンジンがします (超えると `413 image_too_large`、読めないと `415 unreadable_image`)。ジョブではなく、OCR と同じ同期の呼び出しです (1 枚は GPU で約 1.2 秒。モデルを読み込む最初の 1 枚と、モデルを替えた 1 枚は 6〜11 秒)。表がもうある AI-Router では、`birefnet` の行を管理画面で足します (既定の表は表が空のときだけ)。欄と誤りの一覧は [api/reference.md の 3.17](api/reference.md#317-画像の背景を消す-post-v1imagesbackground-removal)、エンジンの側は [backends/birefnet.md](backends/birefnet.md)。
+
 ### Web 検索 (POST /v1/search)
 
 この機械の SearXNG (`[search] searxng_url`) で Web を検索します (段 W1。方針は [ai-router-web-search-2026-11-07.md](AI/plan/done/ai-router-web-search-2026-11-07.md) の §1)。独自の API です。SearXNG は表の行ではなく、GPU も使わないので、順番待ちを通りません。トークンの方針の `services` に `search` があるトークンだけが使えます。
@@ -911,6 +915,7 @@ AI-Router は、死活の巡回 (15 秒ごと) で、**答えた行の実エン�
 | `tts` | `voices` (`id`・`name`・`lang`。`tts-wrapper` の行の声は `speaker`・`style`・`speaker_uuid` も。全部の行の和。`tts-wrapper` の行の声は `voicevox.<数>`・`coeiroink.<数>`。COEIROINK が先で、VOICEVOX の声は動いているときに聞いた写し) と、答えた最初のエンジンが自分を言う `about` (`engine`・`version`・`model`・`license`・`credits`) |
 | `music` | `engines`: 系統 (`family`: `music-gen`・`yue2-turbo`) ごとに 1 つ。`capabilities` (エンジンが言う: `length`・`max_seconds`・`score`・`plans`・`instrumental`) と `limit_seconds` (行の上限で切った一番長い曲。系統の行の最大) |
 | `image-gen` | `max_side` (長い辺。16 の倍数)・`max_count` (1 回の枚数)。答えた行の、それぞれの最大。エンジンが `GET /api/ai/image` に答えるとき (答える行だけのとき) は、省略できる欄 `steps`・`negative`・`min_side` も |
+| `background-removal` | `models` (`id`・`label`・`description`。答えた行のエンジンのものの和で、同じ id は 1 つ)・`outputs` (`rgba`・`mask`)・`max_pixels` (言った行の最小。どれも言わなければ無い) |
 | `clip` | `model` (画像の埋め込み (CLIP) が作るベクトルのモデル名。clip のサービスの状態の `image_embedding.model`)。答えた最初の行のもの。写真のベクトルを持つアプリが、これと記録を突き合わせる (変わると写真を索引し直し、まだ聞けていない間は写真のベクトルを古いとは見ない・検索は字句だけで答える、といった作りにできる) |
 | `upscale` | `models` (`id`・`scale`・`label`・`description`)・`max_megapixels`。この機械にプログラムが無いと、`models` は空 |
 | `video-gen` | `video` ジョブが取る値: `modes` (`t2v`・`i2v`)・`steps`・`frames`・`resolutions`・`fps`・`max_seconds`・`max_prompt_chars`。エンジンは自分の値を答えないので、AI-Router が文書の値を言う (`frames` は行の `max_duration` で切った、行の最大)。行が 1 つも答えていなければ中は空 |
@@ -919,7 +924,7 @@ AI-Router は、死活の巡回 (15 秒ごと) で、**答えた行の実エン�
 
 方針が系統を挙げていなければ、その系統の項目はありません (行の id を `models` で絞ると、見える行も絞られます)。
 
-**行の選び方**: ジョブや呼び出しが行を名指ししないとき、AI-Router は「頼みに応えられる行」を選びます。分離は、頼んだ `separation_model` を持つ行。読み上げは、`voice` を持つ行。画像は、`size` と `n` が行の上限に収まる行。曲は、`duration` が行の上限に収まる行。尋ねた結果が無い行 (まだ尋ねていない) は外しません。落ちていて答えない行は、それしか無くても選びません。どの行も応えられなければ、いつもの選び方になり、その行のエンジンが断ります (`unknown_separation_model`・`unknown_voice`・`size_over_limit` ほか)。行の id か `model` を書けば、その行です。
+**行の選び方**: ジョブや呼び出しが行を名指ししないとき、AI-Router は「頼みに応えられる行」を選びます。分離は、頼んだ `separation_model` を持つ行。読み上げは、`voice` を持つ行。画像は、`size` と `n` が行の上限に収まる行。曲は、`duration` が行の上限に収まる行。背景を消すのは、頼んだ `background_removal_model` を持つ行。尋ねた結果が無い行 (まだ尋ねていない) は外しません。落ちていて答えない行は、それしか無くても選びません。どの行も応えられなければ、いつもの選び方になり、その行のエンジンが断ります (`unknown_separation_model`・`unknown_voice`・`size_over_limit` ほか)。行の id か `model` を書けば、その行です。
 
 ## アプリからつなぐ (ai-router-client)
 
@@ -937,7 +942,7 @@ let answer = router.capabilities().await?;                                     /
 | 呼び出し | 道 |
 | --- | --- |
 | `capabilities()` | `GET /v1/capabilities` |
-| `engines()` | `GET /v1/engines` (`Engines`: `separation`・`tts`・`music`・`image-gen`・`video-gen`・`mesh-gen`・`dialogue`・`upscale`・`clip`) |
+| `engines()` | `GET /v1/engines` (`Engines`: `separation`・`tts`・`music`・`image-gen`・`video-gen`・`mesh-gen`・`dialogue`・`upscale`・`clip`・`background-removal`) |
 | `embed(model, inputs, &CallOptions)` | `POST /v1/embeddings` (base64 で受け、`Embedded {model, vectors, prompt_tokens}`) |
 | `open_window`・`renew_window`・`close_window` | 窓 (`Demand {pending, oldest_age_seconds}`。更新で窓が無いのは `None`) |
 | `job(&JobRequest, Vec<JobInput>)` | ジョブ。入力を本文で送り、`JobEvent` の流れ (`Progress {state, stage, progress, ahead}`・`Heartbeat`・`Output {name, filename, content_type, meta, body}`・`Warning`・`Done`・`Failed {code, message}`) を返す。流れが `Done`・`Failed` なしで終わると `Failed { code: "router_restarted" }` |
@@ -946,6 +951,7 @@ let answer = router.capabilities().await?;                                     /
 | `voice_icon`・`voice_portrait`・`voice_policy` | `GET /v1/audio/voices/{id}/icon`・`/portrait` (PNG の bytes)・`/policy` (`VoicePolicy {voice, policy, license}`)。id が `[A-Za-z0-9_.-]` の 64 字でなければ送らない |
 | `transcribe_stream`・`speech_stream` | 文字起こしの部分結果 (`TranscriptEvent::{Delta, Done}`)・読み上げの音を作りながら (`(content_type, Stream<Bytes>)`) |
 | `ocr`・`faces`・`clip_images`・`clip_text` | `/v1/ocr`・`/v1/faces`・`/v1/clip/image`・`/v1/clip/text` |
+| `remove_background(image, background_removal_model, CutOutput, model, &CallOptions)` | `POST /v1/images/background-removal` (PNG の bytes。`CutOutput::Rgba`・`Mask`) |
 
 - 呼び出しごとの指定は `CallOptions`: `class` (`X-AI-Priority`) と `window` (`X-AI-Window`)。裏の処理は `CallOptions::in_window(id)`。
 - 失敗は `Error`: `Unreachable` (届かない)・`Status {status, code, retry_after_seconds}` (AI-Router が断った。`code` は上の表のコード)・`Unreadable` (答えが読めない)。`is_temporary()` は待てば通るもの (届かない・429・502・503)、`is_invalid_token()` はトークンを AI-Router が知らないとき。接続の失敗の文に、AI-Router の URL は入りません。
