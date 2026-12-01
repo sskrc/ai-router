@@ -31,6 +31,6 @@
 | B4 | セットアップ: `INSTALL_AI_BIREFNET`、重みの組、全部の系統の方針、試験の一覧 | ✅ 2026-12-01 |
 | B5 | 管理画面: 種類の一覧・ロケール・型 (ベンチマークは段を付けない測定で、画面の表は変えない) | ✅ 2026-12-01 |
 | B6 | 文書: `docs/backends/birefnet.md` (新)・`backends/README.md`・`api/reference.md`・`ai-router.md`・`ai-service-protocols.md`・`ai-features.md`・`setup.md`・用語集 | ✅ 2026-12-01 |
-| B7 | dev のコンテナに入れる (`./ai-router-setup.sh --dev`)、ルーターを通して本物の画像で切り抜く | 途中。ユニット `ai-birefnet` と重みは入り、エンジンに直に本物の写真を送って GPU で切り抜けた (2026-12-01)。**ルーターの表に `birefnet` の行が無い** (dev の `router.db` に表があり、既定の表は使われない)。行を管理画面で足し、`POST /v1/images/background-removal` を通すのが残り (管理のトークンを作るのはこちらでは止められた) |
+| B7 | dev のコンテナに入れる (`./ai-router-setup.sh --dev`)、ルーターを通して本物の画像で切り抜く | ✅ 2026-12-02。ユニット `ai-birefnet` と重みは入り、エンジンに直に本物の写真を送って GPU で切り抜けた (12-01)。行 `birefnet` は利用者が管理画面で足した。RAG-System の dev のコンテナから、型 `app` のトークンで `POST /v1/images/background-removal` に ffmpeg で作った 640×480 の PNG (青地に赤い四角) を送り、`output=rgba` は 200・`image/png`・RGBA (色の型 6)・640×480 (8.0 秒、冷えた状態)、`mask` は 200・灰色 (色の型 0)・640×480 (1.2 秒)。alpha の中身 (どこが抜けたか) は見ていない。`GET /v1/capabilities` の `background-removal` は `up`。取り込み側の記録は RAG-System の `chat-background-removal-2026-12-01.md` |
 
 実装の記録: [birefnet-background-removal-2026-12-01.md](../../prs/birefnet-background-removal-2026-12-01.md)。

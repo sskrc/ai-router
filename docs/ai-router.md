@@ -705,7 +705,7 @@ AI ワーカーの API (`/api/ai/ocr`・`faces`・`embed`・`encode-text`) を�
 
 #### POST /v1/images/background-removal
 
-画像 1 枚の背景を消し、PNG を同じ応答で返します (系統 `background-removal`、エンジンは ai-worker の `birefnet` のモードの BiRefNet。方針は [birefnet-background-removal-2026-12-01.md](AI/plan/open/birefnet-background-removal-2026-12-01.md))。要求は multipart の `image` (1 枚、64 MiB まで、中身で画像と確かめる) と、`output` (`rgba` 既定・`mask`)・`background_removal_model` (`general` 既定・`matting`・`lite`)・`model`・`priority`。答えは `image/png` そのもので、大きさは EXIF の向きを直した後の入力と同じです。画像はそのままエンジンへ送り、デコード・向き・画素数の上限 (36 メガピクセル) はエンジンがします (超えると `413 image_too_large`、読めないと `415 unreadable_image`)。ジョブではなく、OCR と同じ同期の呼び出しです (1 枚は GPU で約 1.2 秒。モデルを読み込む最初の 1 枚と、モデルを替えた 1 枚は 6〜11 秒)。表がもうある AI-Router では、`birefnet` の行を管理画面で足します (既定の表は表が空のときだけ)。欄と誤りの一覧は [api/reference.md の 3.17](api/reference.md#317-画像の背景を消す-post-v1imagesbackground-removal)、エンジンの側は [backends/birefnet.md](backends/birefnet.md)。
+画像 1 枚の背景を消し、PNG を同じ応答で返します (系統 `background-removal`、エンジンは ai-worker の `birefnet` のモードの BiRefNet。方針は [birefnet-background-removal-2026-12-01.md](AI/plan/done/birefnet-background-removal-2026-12-01.md))。要求は multipart の `image` (1 枚、64 MiB まで、中身で画像と確かめる) と、`output` (`rgba` 既定・`mask`)・`background_removal_model` (`general` 既定・`matting`・`lite`)・`model`・`priority`。答えは `image/png` そのもので、大きさは EXIF の向きを直した後の入力と同じです。画像はそのままエンジンへ送り、デコード・向き・画素数の上限 (36 メガピクセル) はエンジンがします (超えると `413 image_too_large`、読めないと `415 unreadable_image`)。ジョブではなく、OCR と同じ同期の呼び出しです (1 枚は GPU で約 1.2 秒。モデルを読み込む最初の 1 枚と、モデルを替えた 1 枚は 6〜11 秒)。表がもうある AI-Router では、`birefnet` の行を管理画面で足します (既定の表は表が空のときだけ)。欄と誤りの一覧は [api/reference.md の 3.17](api/reference.md#317-画像の背景を消す-post-v1imagesbackground-removal)、エンジンの側は [backends/birefnet.md](backends/birefnet.md)。
 
 ### Web 検索 (POST /v1/search)
 

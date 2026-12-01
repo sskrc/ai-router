@@ -2,7 +2,7 @@
 
 画像の背景を消すエンジンとして BiRefNet (ZhengPeng7/BiRefNet、MIT) を ai-worker に足す前に、
 `ai-router-dev` の ai-worker の venv (onnxruntime-gpu 1.30.0、Python 3.14) で ONNX の重みを動かして確かめた事実。
-直し方 (足し方) は [birefnet-background-removal-2026-12-01.md](../../plan/open/birefnet-background-removal-2026-12-01.md)。
+直し方 (足し方) は [birefnet-background-removal-2026-12-01.md](../../plan/done/birefnet-background-removal-2026-12-01.md)。
 
 ## 機械
 

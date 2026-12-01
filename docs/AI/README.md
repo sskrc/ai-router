@@ -22,7 +22,6 @@ AI エージェントとの作業記録。運用規約はリポジトリ直下�
 
 | 文書 | 中身 |
 | --- | --- |
-| [plan/open/birefnet-background-removal-2026-12-01.md](plan/open/birefnet-background-removal-2026-12-01.md) | BiRefNet (画像の背景を消す) の ai-worker のモード `birefnet` と `POST /v1/images/background-removal`。B1〜B6 は入った。B7 は、dev のルーターの表に `birefnet` の行を足して通しを確かめるのが残り |
 | [plan/open/trellis2-mesh-2026-11-30.md](plan/open/trellis2-mesh-2026-11-30.md) | TRELLIS.2 の系統 `trellis2` (sskrc/ai-router#22)。T1〜T6 は入った。T7 (本物のエンジンで確かめる) が残り |
 | [research/open/lxd-cdi-fresh-start-2026-11-30.md](research/open/lxd-cdi-fresh-start-2026-11-30.md) | この機械で、NVIDIA の CDI の GPU を付けたコンテナが起きない (LXC が `/var/run/nvidia-container-devices` を作れない)。セットアップの GPU 無しへの戻りも、この失敗を見分けない |
 

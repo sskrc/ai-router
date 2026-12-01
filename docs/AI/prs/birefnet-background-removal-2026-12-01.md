@@ -1,7 +1,7 @@
 # BiRefNet (画像の背景を消す) を ai-worker のモード `birefnet` と `POST /v1/images/background-removal` として足した (2026-12-01)
 
 利用者の依頼: 「AI-Router のコンテナの中にある AI 郡に BiRefNet を追加して、画像の背景を削除できるように。AI-Router にも新しいバックエンド/API/ドキュメントを追加する」。
-方針: [birefnet-background-removal-2026-12-01.md](../plan/open/birefnet-background-removal-2026-12-01.md)。実測: [birefnet-onnx-probe-2026-12-01.md](../research/done/birefnet-onnx-probe-2026-12-01.md)。
+方針: [birefnet-background-removal-2026-12-01.md](../plan/done/birefnet-background-removal-2026-12-01.md)。実測: [birefnet-onnx-probe-2026-12-01.md](../research/done/birefnet-onnx-probe-2026-12-01.md)。
 
 ## 変えたこと
 
