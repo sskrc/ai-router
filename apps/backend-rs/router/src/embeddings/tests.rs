@@ -165,8 +165,9 @@ struct Recorder(Mutex<Vec<String>>);
 
 #[async_trait::async_trait]
 impl Evictor for Recorder {
-    async fn evict(&self, key: &ModelKey) {
+    async fn evict(&self, key: &ModelKey) -> bool {
         self.0.lock().push(format!("{}/{}", key.service, key.model));
+        true
     }
 }
 

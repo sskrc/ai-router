@@ -1,8 +1,8 @@
 # モデルを切り替えると upstream_error になる (V100 のグループ)
 
-2026-12-02。利用者の報告: 「モデルの切り替え時に AI-Router が upstream error を起こすことが多い」。
+2026-12-02。**済み** (`model-switch-unload-refused-2026-12-02.md` の prs)。利用者の報告: 「モデルの切り替え時に AI-Router が upstream error を起こすことが多い」。
 `ai-router-dev` の `ai-router.service` のログ (2026-11-29 〜 12-02)、コード、行の設定を読んだ。
-方針は [model-switch-unload-refused-2026-12-02.md](../../plan/open/model-switch-unload-refused-2026-12-02.md)。
+方針は [model-switch-unload-refused-2026-12-02.md](../../plan/done/model-switch-unload-refused-2026-12-02.md)。
 
 ## 何が起きているか
 
@@ -51,7 +51,7 @@
   ログでは `made way` から `Refused(409)` まで 25 ms。
 - Strata の側では、閉じられたストリームの要求がまだ終わっていない。だから `409`。
 - `batch-preemption-2026-11-29.md` の PR は「実機でサーバーが生成をやめることは確かめていない」と書いている。
-  ストリームを閉じてから Strata が処理中でなくなるまでの時間は、まだ量っていない。
+  2026-12-02 に量った: 生成中に切ると、Strata は 1 秒足らずでやめる (`done: … (disconnect, cancel=True)`)。起動中に切ると、起動が終わるまで (約 30 秒) 処理中のまま (下の型 B)。
 
 ### 4. 読み込みに失敗したモデルも表に「載っている」として残る (型 C)
 
@@ -61,20 +61,32 @@
   bonsai の行は、巡回が「載っていない」と読んでも、そのあとに使われていれば消えない (`forget_unloaded` は
   `last_used < read_at` の行だけ)。呼び直しが続く間は、表が実際と食い違ったままになる。
 
-## 確かめていないこと (型 B)
+## 型 B: 起動中の Strata は `loaded: false` と言う (2026-12-02 に V100 で確かめた)
 
-型 B の 11 回は、外す要求が `Gone` で終わった (警告が出ない) のに bonsai が読み込めなかった。考えられる筋は 2 つあり、
-どちらも V100 の機械のログが無いと決められない。
+型 B の 11 回は、外す要求が `Gone` で終わった (警告が出ない) のに bonsai が読み込めなかった。V100 の機械
+(`NekkoPVE-Ubuntu-Volta`、Tesla V100-PCIE-16GB) のログとコードで、原因は Strata の起動中の答えと決まった。
 
-- Strata の `/health` が、エンジンを止めている途中や立ち上げている途中に `loaded: false` と言う。
-  その場合、`strata::unload` は何も送らずに `Gone` を返す。10:4x の組は、1 回目の失敗の約 1 秒後に
-  `batch` が走り直している (`stops=2`)。Strata が読み込み直している最中に bonsai が来た筋と合う。
-- Strata が `loaded: false` と言った時点では、VRAM がまだ空いていない (文書の「約 0.3 秒」は RTX 5060 Ti での値で、V100 では量っていない)。
+- bonsai のルーター (`~/AI/Bonsai2/router.log`、時刻は 11-28 22:10:01 の起動からの経過) では、型 B の失敗の 6〜20 秒前に、
+  毎回 bonsai が下ろされていた (`unload: stopping model instance`)。下ろしたのは、`batch` の qwen の呼び出しに場所を作る裁定役。
+  そのあと Strata が冷えた状態から起動し、その最中に bonsai の呼び出しが来た。
+  - 12-01 10:43 の回: 10:43:11 に bonsai を下ろす → 10:43:14 に bonsai の読み込み → KV キャッシュの 5440 MiB で
+    `cudaMalloc failed: out of memory` → `exited with status 1` (V100 の時計は AI-Router の約 2 秒遅れ)。
+  - 11-30 11:05・23:05、12-01 17:12 も同じ形 (下ろしてから 6 秒・7 秒・20 秒後に失敗)。
+- Strata (`~/.local/share/SyncStrata/app/engine/serve/serve/server.py`) の `/health` の `loaded` は `engine.alive()` で、
+  エンジンは READY になるまで alive でない (Strata の #344)。`/v1/status` の `loaded` も同じで、`activity.in_flight` は起動中 0。
+  外からは、起動中と空の区別が付かない。
+- 起動中は、要求が `fifo` を握ったまま `ensure_loaded` を走らせるので、`POST /v1/unload` は `busy` (`409`) を返す。
+  `?wait=<秒>` (Strata の #1997、「GPU が要る別のサーバーのため」) を付けると、走っている要求が終わるまで待って下ろす。
+- AI-Router の `strata::unload` は、`loaded: false` を読むと何も送らずに `Gone` を返していた。
 
-V100 の機械には、このセッションから入れなかった (ssh のホスト鍵が未登録)。要るログは次の 2 つ。
+実機で量った値 (2026-12-02、V100 が空のとき、`:8088` に直接):
 
-- Strata: `~/.config/SyncStrata/run/strata-auto.log` の 12-01 10:43:10〜10:50:00 と 19:07:30〜19:08:20 (JST)。
-- bonsai のルーター (`:8110`) の、同じ時刻のログ (子の llama-server が読み込みでどう落ちたか。CUDA の確保の失敗か)。
+| 場合 | `/health` の `loaded` | `in_flight` | VRAM | 待たない `POST /v1/unload` | `?wait=` 付き |
+| --- | --- | --- | --- | --- | --- |
+| 冷えた状態から起動中に接続を切った | `false` | 0 | 730 → 1272 MiB (増えている) | `409` | `?wait=240` で 31.2 秒待って `unloaded`。そのあと 4 MiB |
+| 生成中に接続を切った直後 | `true` (切る前) | 1 (切る前) | 15996 MiB | `200` | `not loaded` (もう下りていた)。そのあと 4 MiB |
+
+Strata は接続が切れると生成をやめる (`server.out` の `done: … (disconnect, cancel=True)`)。載ると V100 をほぼ使い切る (15996 / 16384 MiB)。
 
 ## 切り替えと関係ない upstream_error
 

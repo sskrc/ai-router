@@ -444,20 +444,42 @@ impl LlmServer {
         }
     }
 
-    /// Unload one model of the server and wait until it has gone (Ollama,
-    /// `keep_alive: 0`; a llama-server in router mode, `POST /models/unload`
-    /// and `GET /models`); any other OpenAI-compatible server keeps its model,
-    /// and is sent nothing. A failure is told in the log and let go: the caller
-    /// has asked, and goes on. What a caller that makes room on a device asks.
-    pub async fn release_model(&self, model: &str) {
-        match self.release(model).await {
-            Release::Gone => {}
-            Release::NoWay => {}
+    /// Unload one model of the server for another model of its GPU, and wait
+    /// until it has gone (Ollama, `keep_alive: 0`; a llama-server in router
+    /// mode, `POST /models/unload` and `GET /models`; a Strata,
+    /// `POST /v1/unload?wait=`, sent whatever its `/health` says,
+    /// [`crate::strata::unload_for_room`]); any other OpenAI-compatible server
+    /// keeps its model, and is sent nothing. What the arbiter asks.
+    ///
+    /// Whether the device may be taken: `false` when the server said it holds
+    /// the model and will let go later (a refusal for being busy: `408`, `409`,
+    /// `429`, a `5xx`), or still held it after every check. The arbiter then
+    /// loads nothing else beside it (model-switch-unload-refused-2026-12-02.md).
+    /// What waiting does not change (no way to unload, a wrong key or a model
+    /// the server does not know, a server that does not answer) is told in the
+    /// log and taken as room, as before: it would hold the whole group.
+    pub async fn release_model(&self, model: &str) -> bool {
+        let outcome = match &self.wire {
+            Wire::Anthropic { http, endpoint } if self.strata => crate::strata::unload_for_room(http, endpoint, model, STRATA_ROOM_WAIT, crate::strata::Checks::STRATA, crate::strata::Checks::SWAP).await,
+            _ => self.release(model).await,
+        };
+        match outcome {
+            Release::Gone | Release::NoWay => true,
             Release::NotARouter => {
                 tracing::warn!(base_url = self.base_url(), model, "the row says router mode but the server lists no model status; nothing was sent");
+                true
             }
-            outcome @ (Release::Unlisted | Release::Refused(_) | Release::StillLoaded) => {
-                tracing::warn!(base_url = self.base_url(), model, ?outcome, "the server did not let go of the model; continuing");
+            Release::Refused(status) if !held_for_now(status) => {
+                tracing::warn!(base_url = self.base_url(), model, %status, "the server refused to let go of the model, and waiting will not change it; continuing");
+                true
+            }
+            Release::Unlisted => {
+                tracing::warn!(base_url = self.base_url(), model, "the server did not answer the unload; continuing");
+                true
+            }
+            outcome @ (Release::Refused(_) | Release::StillLoaded) => {
+                tracing::warn!(base_url = self.base_url(), model, ?outcome, "the server did not let go of the model yet; nothing else is loaded beside it");
+                false
             }
         }
     }
@@ -487,6 +509,19 @@ impl LlmServer {
             Wire::OpenAi { .. } | Wire::Anthropic { .. } => Release::NoWay,
         }
     }
+}
+
+/// How long a Strata is asked to wait for its turn in hand before it lets go
+/// for another model ([`LlmServer::release_model`]). A stopped call's turn ends
+/// at once; an engine that is starting takes about half a minute on the V100
+/// (model-switch-unload-refused-2026-12-02.md). The arbiter asks again after
+/// it, within the caller's wait for the model.
+pub const STRATA_ROOM_WAIT: Duration = Duration::from_secs(60);
+
+/// A refusal of an unload that says the model is held for now: the server is
+/// busy (`408`, `409`, `429`) or failing (`5xx`), which may pass.
+fn held_for_now(status: StatusCode) -> bool {
+    status.is_server_error() || matches!(status.as_u16(), 408 | 409 | 429)
 }
 
 /// What a server says is in its memory ([`LlmServer::resident`]).
@@ -3179,18 +3214,34 @@ mod tests {
             loaded: Arc<AtomicBool>,
             busy: Arc<AtomicBool>,
             never_goes: Arc<AtomicBool>,
+            /// `?wait=` is heard: the turn in hand ends, and the unload goes through.
+            waits: Arc<AtomicBool>,
             unloads: Arc<AtomicU32>,
             seen: Arc<std::sync::Mutex<Vec<Unload>>>,
+            queries: Arc<std::sync::Mutex<Vec<Option<String>>>>,
         }
-        let state = Strata { loaded: Arc::new(AtomicBool::new(true)), busy: Arc::new(AtomicBool::new(false)), never_goes: Arc::new(AtomicBool::new(false)), unloads: Arc::new(AtomicU32::new(0)), seen: Arc::default() };
+        let state = Strata {
+            loaded: Arc::new(AtomicBool::new(true)),
+            busy: Arc::new(AtomicBool::new(false)),
+            never_goes: Arc::new(AtomicBool::new(false)),
+            waits: Arc::new(AtomicBool::new(false)),
+            unloads: Arc::new(AtomicU32::new(0)),
+            seen: Arc::default(),
+            queries: Arc::default(),
+        };
         let app = axum::Router::new()
             .route("/health", get(|axum::extract::State(strata): axum::extract::State<Strata>| async move { axum::Json(json!({"status": "ok", "service": "strata", "loaded": strata.loaded.load(Ordering::SeqCst)})) }))
             .route(
                 "/v1/unload",
-                post(|axum::extract::State(strata): axum::extract::State<Strata>, headers: axum::http::HeaderMap, body: axum::body::Bytes| async move {
+                post(|axum::extract::State(strata): axum::extract::State<Strata>, axum::extract::RawQuery(query): axum::extract::RawQuery, headers: axum::http::HeaderMap, body: axum::body::Bytes| async move {
                     let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
                     strata.seen.lock().unwrap().push((header("authorization"), header("content-type"), serde_json::from_slice(&body).unwrap_or(Value::Null)));
                     strata.unloads.fetch_add(1, Ordering::SeqCst);
+                    let waited = query.as_deref().is_some_and(|query| query.starts_with("wait=")) && strata.waits.load(Ordering::SeqCst);
+                    strata.queries.lock().unwrap().push(query);
+                    if waited {
+                        strata.busy.store(false, Ordering::SeqCst);
+                    }
                     if strata.busy.load(Ordering::SeqCst) {
                         return (axum::http::StatusCode::CONFLICT, axum::Json(json!({"error": {"message": "busy"}})));
                     }
@@ -3242,6 +3293,34 @@ mod tests {
         let address = closed.local_addr().unwrap();
         drop(closed);
         assert_eq!(strata(&format!("http://{address}")).release("m").await, Release::Unlisted);
+
+        // The arbiter's unload (model-switch-unload-refused-2026-12-02.md). A Strata whose engine
+        // starts says `loaded: false` and is busy: the admin's unload takes the `/health` and sends
+        // nothing; the arbiter's is sent, with `?wait=`, whatever `/health` says.
+        state.loaded.store(false, Ordering::SeqCst);
+        state.busy.store(true, Ordering::SeqCst);
+        state.unloads.store(0, Ordering::SeqCst);
+        assert_eq!(strata(&url).release("m").await, Release::Gone);
+        assert_eq!(state.unloads.load(Ordering::SeqCst), 0);
+        // A Strata that does not wait (it answers `409` at once): no room yet.
+        assert!(!strata(&url).release_model("m").await);
+        assert_eq!(state.unloads.load(Ordering::SeqCst), 1);
+        assert_eq!(*state.queries.lock().unwrap().last().unwrap(), Some(format!("wait={}", STRATA_ROOM_WAIT.as_secs())));
+        // One that waits for the turn in hand lets go: room.
+        state.waits.store(true, Ordering::SeqCst);
+        assert!(strata(&url).release_model("m").await);
+        assert!(!state.busy.load(Ordering::SeqCst));
+        // Nothing loaded nor starting: sent all the same, and room.
+        state.waits.store(false, Ordering::SeqCst);
+        assert!(strata(&url).release_model("m").await);
+        assert_eq!(state.unloads.load(Ordering::SeqCst), 3);
+        // A server that does not answer holds nothing the arbiter can wait for: room, as before.
+        assert!(strata(&format!("http://{address}")).release_model("m").await);
+        // Accepted, and still loaded after every check: no room.
+        state.loaded.store(true, Ordering::SeqCst);
+        state.never_goes.store(true, Ordering::SeqCst);
+        let (client, endpoint) = wire_of(&strata(&url));
+        assert_eq!(crate::strata::unload_for_room(&client, &endpoint, "m", Duration::from_secs(1), quick, quick).await, Release::StillLoaded);
     }
 
     /// A `strata` row whose URL is a llama-swap (strata-llama-swap-2026-11-28.md,

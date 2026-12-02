@@ -9,8 +9,14 @@
 //! row's key (`Authorization: Bearer`, which Strata takes as it takes
 //! `x-api-key`), to the row's URL only. `/unload` asks for
 //! `Content-Type: application/json` (its CSRF guard; the body is `{}`), and
-//! answers `409` while a request is running. It is not sent `?wait=`: a caller
-//! that is told "busy" tells it, and does not hang on another client's turn.
+//! answers `409` while a request is running or the engine is starting. The
+//! admin's unload ([`unload`]) is not sent `?wait=`: it is told "busy", and
+//! does not hang on another client's turn. The arbiter's, which makes room on
+//! the GPU for another model ([`unload_for_room`]), is sent `?wait=<s>`: Strata
+//! lets go as soon as the turn in hand ends, which a stopped `batch` call's does
+//! at once (model-switch-unload-refused-2026-12-02.md). It is sent whatever
+//! `/health` says: Strata says `loaded: false` while its engine starts, and the
+//! engine takes the VRAM all the same.
 //!
 //! A row's URL may be a llama-swap in front of several Strata servers, which it
 //! starts and stops by the request's `model` (strata-llama-swap-2026-11-28.md,
@@ -146,20 +152,48 @@ pub async fn unload(client: &reqwest::Client, endpoint: &Endpoint, model: &str, 
         Err(()) => Release::Unlisted,
         Ok(Holds::Strata(health)) => match health.loaded {
             Some(false) => Release::Gone,
-            _ => unload_strata(client, &root, strata).await,
+            _ => unload_strata(client, &root, None, strata).await,
         },
         Ok(Holds::Swap(running)) if !running.iter().any(|name| name == model) => Release::Gone,
         Ok(Holds::Swap(_)) => unload_swap(client, &root, model, swap).await,
     }
 }
 
-async fn unload_strata(client: &reqwest::Client, root: &Endpoint, checks: Checks) -> Release {
-    let sent = request(client, reqwest::Method::POST, root, "v1/unload").timeout(Duration::from_secs(60)).json(&json!({})).send().await;
+/// [`unload`] for the arbiter, which needs the GPU for another model: a Strata
+/// is sent `POST /v1/unload?wait=<wait>` whatever its `/health` says (it says
+/// `loaded: false` while its engine starts and takes the VRAM), and lets go when
+/// the turn in hand ends. An answer that does not come within the wait (and some
+/// slack) is [`Release::StillLoaded`]: the request was taken, and the model is
+/// held for all that is known. A llama-swap is asked as [`unload`] asks it.
+pub async fn unload_for_room(client: &reqwest::Client, endpoint: &Endpoint, model: &str, wait: Duration, strata: Checks, swap: Checks) -> Release {
+    let root = Endpoint { base_url: endpoint.server_root(), api_key: endpoint.api_key.clone() };
+    match holds(client, &root, Duration::from_secs(10)).await {
+        Err(()) => Release::Unlisted,
+        Ok(Holds::Strata(_)) => unload_strata(client, &root, Some(wait), strata).await,
+        Ok(Holds::Swap(running)) if !running.iter().any(|name| name == model) => Release::Gone,
+        Ok(Holds::Swap(_)) => unload_swap(client, &root, model, swap).await,
+    }
+}
+
+/// How much longer than the asked wait an unload is given to answer.
+const WAIT_SLACK: Duration = Duration::from_secs(15);
+
+async fn unload_strata(client: &reqwest::Client, root: &Endpoint, wait: Option<Duration>, checks: Checks) -> Release {
+    let (path, timeout) = match wait {
+        Some(wait) => (format!("v1/unload?wait={}", wait.as_secs().max(1)), wait + WAIT_SLACK),
+        None => ("v1/unload".to_string(), Duration::from_secs(60)),
+    };
+    let sent = request(client, reqwest::Method::POST, root, &path).timeout(timeout).json(&json!({})).send().await;
     match sent {
         Ok(response) if response.status().is_success() => {}
         Ok(response) => {
             tracing::debug!(base_url = root.base_url.as_str(), status = %response.status(), "Strata's unload was refused");
             return Release::Refused(response.status());
+        }
+        // Taken, and not answered within the wait: the turn in hand still runs.
+        Err(error) if wait.is_some() && error.is_timeout() => {
+            tracing::debug!(base_url = root.base_url.as_str(), %error, "Strata did not let go within the wait");
+            return Release::StillLoaded;
         }
         Err(error) => {
             tracing::debug!(base_url = root.base_url.as_str(), %error, "Strata's unload was not sent");

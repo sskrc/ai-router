@@ -68,10 +68,13 @@ impl ModelKey {
 
 /// Unloads a model from its group. The owner of the arbiter gives it once;
 /// `common::gpu_group::EndpointEvictor` is the backend's. Returns when the
-/// model has let go of the device (or the owner has given up on it).
+/// model has let go of the device, or the owner has given up on it: whether
+/// the device may be taken. `false`: the model is still held (its server is
+/// busy with a turn, or still starting), and nothing else is loaded beside it
+/// (model-switch-unload-refused-2026-12-02.md).
 #[async_trait::async_trait]
 pub trait Evictor: Send + Sync {
-    async fn evict(&self, key: &ModelKey);
+    async fn evict(&self, key: &ModelKey) -> bool;
 }
 
 /// How a renewal of a model use ended.
@@ -189,6 +192,12 @@ struct ModelGroup {
     waiting: Vec<Waiter>,
     /// The models being unloaded now; nobody loads another meanwhile.
     evicting: Vec<ModelKey>,
+    /// The models whose unload their server did not grant (busy, or still
+    /// starting): they stay in the table, and a status that says they are not
+    /// loaded does not take them out ([`ModelTable::forget_unloaded`]): Strata
+    /// says `loaded: false` while its engine starts. An unload that goes
+    /// through takes them out (model-switch-unload-refused-2026-12-02.md).
+    held: HashSet<ModelKey>,
     /// When each model was last taken out of the table (unloaded for another,
     /// or forgotten): a status read before that says it is loaded when it no
     /// longer is ([`ModelTable::observe_loaded`]).
@@ -390,6 +399,10 @@ impl Default for ModelTable {
 /// not signalled.
 const RECHECK: Duration = Duration::from_secs(5);
 
+/// How long a request whose eviction was not granted waits before it asks
+/// again (the server's own wait, `?wait=` of Strata, has passed by then).
+const EVICT_AGAIN: Duration = Duration::from_secs(2);
+
 /// A request's place in its group's queue, left when it ends however it
 /// ends (granted, timed out, or dropped with the connection that asked).
 struct Waiting<'a> {
@@ -419,21 +432,29 @@ struct Evicting<'a> {
 }
 
 impl Evicting<'_> {
-    fn finish(mut self) {
+    /// The eviction ran: the models in `kept` are still held by their servers
+    /// and stay in the table ([`ModelGroup::held`]); the others leave it.
+    fn finish(mut self, kept: &[ModelKey]) {
         self.finished = true;
-        self.end(true);
+        self.end(Some(kept));
     }
 
-    fn end(&self, unloaded: bool) {
+    /// `None`: the request was dropped halfway, and every model stays.
+    fn end(&self, kept: Option<&[ModelKey]>) {
         {
             let mut groups = self.table.groups.lock();
             if let Some(group) = groups.get_mut(&self.group) {
                 group.evicting.retain(|key| !self.keys.contains(key));
-                if unloaded {
+                if let Some(kept) = kept {
                     let now = Instant::now();
                     for key in &self.keys {
-                        group.rows.remove(key);
-                        group.left.insert(key.clone(), now);
+                        if kept.contains(key) {
+                            group.held.insert(key.clone());
+                        } else {
+                            group.rows.remove(key);
+                            group.held.remove(key);
+                            group.left.insert(key.clone(), now);
+                        }
                     }
                 }
             }
@@ -445,7 +466,7 @@ impl Evicting<'_> {
 impl Drop for Evicting<'_> {
     fn drop(&mut self) {
         if !self.finished {
-            self.end(false);
+            self.end(None);
         }
     }
 }
@@ -516,7 +537,15 @@ impl ModelTable {
             match step {
                 Step::Granted { fresh } => return Some((id, fresh)),
                 Step::Evict(keys) => {
-                    self.evict(&key.group, keys).await;
+                    // A model its server still holds stays: this request looks again a little
+                    // later, and gives up at its deadline (model-switch-unload-refused-2026-12-02.md).
+                    if !self.evict(&key.group, keys).await {
+                        let now = Instant::now();
+                        if now >= deadline {
+                            return None;
+                        }
+                        tokio::time::sleep_until((now + EVICT_AGAIN).min(deadline)).await;
+                    }
                 }
                 Step::Wait if last => return None,
                 Step::Wait => {
@@ -529,14 +558,19 @@ impl ModelTable {
         }
     }
 
-    async fn evict(&self, group: &str, keys: Vec<ModelKey>) {
+    /// Unloads `keys`; whether they all let go of the device.
+    async fn evict(&self, group: &str, keys: Vec<ModelKey>) -> bool {
         let eviction = Evicting { table: self, group: group.to_string(), keys, finished: false };
+        let mut kept = Vec::new();
         if let Some(evictor) = self.evictor.get() {
             for key in &eviction.keys {
-                evictor.evict(key).await;
+                if !evictor.evict(key).await {
+                    kept.push(key.clone());
+                }
             }
         }
-        eviction.finish();
+        eviction.finish(&kept);
+        kept.is_empty()
     }
 
     /// Gives back the use `id` (of `holder`, when it names one); whether
@@ -617,7 +651,7 @@ impl ModelTable {
         let forgotten = {
             let mut groups = self.groups.lock();
             groups.get_mut(&key.group).is_some_and(|group| {
-                let stale = !group.evicting.contains(key) && group.rows.get(key).is_some_and(|row| row.uses.is_empty() && row.last_used < read_at);
+                let stale = !group.evicting.contains(key) && !group.held.contains(key) && group.rows.get(key).is_some_and(|row| row.uses.is_empty() && row.last_used < read_at);
                 let removed = stale && group.rows.remove(key).is_some();
                 if removed {
                     group.left.insert(key.clone(), Instant::now());
@@ -1012,20 +1046,23 @@ mod tests {
     }
 
     /// Records what it was asked to unload; one model's unloading can be
-    /// made to take long.
+    /// made to take long, and the next `refusals` unloads not to be granted
+    /// (the server still holds the model).
     #[derive(Default)]
     struct Recorder {
         evicted: Mutex<Vec<String>>,
         slow: std::sync::atomic::AtomicBool,
+        refusals: std::sync::atomic::AtomicU32,
     }
 
     #[async_trait::async_trait]
     impl Evictor for Recorder {
-        async fn evict(&self, key: &ModelKey) {
+        async fn evict(&self, key: &ModelKey) -> bool {
             if self.slow.load(Ordering::Relaxed) {
                 tokio::time::sleep(Duration::from_secs(3600)).await;
             }
             self.evicted.lock().push(key.model.clone());
+            self.refusals.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(1)).is_err()
         }
     }
 
@@ -1110,6 +1147,52 @@ mod tests {
         assert_eq!(*recorder.evicted.lock(), ["gemma4"]);
         let models: Vec<String> = gpu.snapshot().into_iter().flat_map(|group| group.models).map(|snapshot| snapshot.model).collect();
         assert_eq!(models, ["qwen"], "gemma4 is gone from the table");
+    }
+
+    /// A model whose server did not let go (Strata busy with the turn it was
+    /// stopped in, or still starting) stays in the table, and nothing else is
+    /// loaded beside it: the waiter asks again until the server lets go
+    /// (model-switch-unload-refused-2026-12-02.md).
+    #[tokio::test(start_paused = true)]
+    async fn a_model_its_server_still_holds_keeps_the_room_until_it_lets_go() {
+        let (gpu, recorder) = table();
+        drop(gpu.use_model(&key("gemma4"), LeaseClass::Batch, Duration::ZERO).await.unwrap());
+        recorder.refusals.store(2, Ordering::Relaxed);
+        let waiter = {
+            let gpu = gpu.clone();
+            tokio::spawn(async move { gpu.use_model(&key("qwen"), LeaseClass::Interactive, WAIT).await.map(|used| used.key().model.clone()) })
+        };
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!waiter.is_finished(), "not granted while gemma4 is held");
+        let models: Vec<String> = gpu.snapshot().into_iter().flat_map(|group| group.models).map(|snapshot| snapshot.model).collect();
+        assert_eq!(models, ["gemma4"], "gemma4 stays in the table");
+        // The status round reads `loaded: false` (a Strata that starts says so): the model stays.
+        assert!(!gpu.forget_unloaded(&key("gemma4"), Instant::now()), "a model whose unload was refused is not forgotten on a status");
+        assert_eq!(waiter.await.unwrap().as_deref(), Some("qwen"), "granted once the server let go");
+        assert_eq!(*recorder.evicted.lock(), ["gemma4", "gemma4", "gemma4"], "asked again until it let go");
+        let models: Vec<String> = gpu.snapshot().into_iter().flat_map(|group| group.models).map(|snapshot| snapshot.model).collect();
+        assert_eq!(models, ["qwen"]);
+    }
+
+    /// A server that never lets go: the waiter gives up at its deadline (the
+    /// caller hears `model_busy`), and the model is still in the table for the
+    /// next one to unload.
+    #[tokio::test(start_paused = true)]
+    async fn a_model_that_is_never_let_go_ends_the_wait_at_its_deadline() {
+        let (gpu, recorder) = table();
+        drop(gpu.use_model(&key("gemma4"), LeaseClass::Batch, Duration::ZERO).await.unwrap());
+        recorder.refusals.store(u32::MAX, Ordering::Relaxed);
+        let started = Instant::now();
+        assert!(gpu.use_model(&key("qwen"), LeaseClass::Interactive, Duration::from_secs(10)).await.is_none());
+        let waited = started.elapsed();
+        assert!(waited >= Duration::from_secs(10) && waited < Duration::from_secs(13), "{waited:?}");
+        assert!(recorder.evicted.lock().len() >= 3, "asked again while it waited: {:?}", recorder.evicted.lock());
+        let models: Vec<String> = gpu.snapshot().into_iter().flat_map(|group| group.models).map(|snapshot| snapshot.model).collect();
+        assert_eq!(models, ["gemma4"]);
+        // Let go: the model leaves, and the round may forget what it says is gone again.
+        recorder.refusals.store(0, Ordering::Relaxed);
+        assert!(gpu.use_model(&key("qwen"), LeaseClass::Interactive, WAIT).await.is_some());
+        assert!(gpu.is_loaded(&key("qwen")) && !gpu.is_loaded(&key("gemma4")));
     }
 
     /// Rule 3: the waiters of other models are served by class, not by

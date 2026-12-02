@@ -16,8 +16,9 @@ struct Recorder {
 
 #[async_trait::async_trait]
 impl Evictor for Recorder {
-    async fn evict(&self, key: &ModelKey) {
+    async fn evict(&self, key: &ModelKey) -> bool {
         self.evicted.lock().push(key.model.clone());
+        true
     }
 }
 

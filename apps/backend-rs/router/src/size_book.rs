@@ -303,7 +303,9 @@ mod tests {
 
     #[async_trait::async_trait]
     impl Evictor for NoEvictions {
-        async fn evict(&self, _key: &ModelKey) {}
+        async fn evict(&self, _key: &ModelKey) -> bool {
+            true
+        }
     }
 
     /// A new arbiter, as a restart makes: a 12 GB device with 512 MB kept.

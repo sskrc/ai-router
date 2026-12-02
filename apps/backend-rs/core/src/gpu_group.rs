@@ -154,14 +154,20 @@ pub async fn unload_service_reporting(client: &reqwest::Client, row: &AiEndpoint
 /// Unload one model of the arbiter's table from the endpoints of its group
 /// (ai-router-2026-11-01.md section 3): an LLM server lets go of that model
 /// (Ollama, `keep_alive: 0`, the others of its server stay); a service
-/// process drops its own through its unload API.
-pub async fn evict_model(http: &LlmHttp, endpoints: &[AiEndpoint], key: &ModelKey) {
+/// process drops its own through its unload API. Whether the device may be
+/// taken: `false` when an LLM server still holds the model
+/// (`LlmServer::release_model`, model-switch-unload-refused-2026-12-02.md).
+/// A service's refusal is in the log and taken as room, as before
+/// (unload-every-model-2026-11-30.md): its answer does not tell "busy" from
+/// "not there".
+pub async fn evict_model(http: &LlmHttp, endpoints: &[AiEndpoint], key: &ModelKey) -> bool {
     let mut seen: HashSet<String> = HashSet::new();
+    let mut room = true;
     for endpoint in endpoints.iter().filter(|endpoint| endpoint.group == key.group && endpoint.service.trim() == key.service) {
         match endpoint.llm_server(http) {
             Some(server) => {
                 if endpoint.model.as_deref().map(str::trim) == Some(key.model.as_str()) && seen.insert(endpoint.url.clone()) {
-                    server.release_model(&key.model).await;
+                    room &= server.release_model(&key.model).await;
                 }
             }
             None => {
@@ -171,6 +177,7 @@ pub async fn evict_model(http: &LlmHttp, endpoints: &[AiEndpoint], key: &ModelKe
             }
         }
     }
+    room
 }
 
 /// The arbiter's [`Evictor`], over the endpoint table as it is now (read
@@ -188,8 +195,8 @@ impl EndpointEvictor {
 
 #[async_trait::async_trait]
 impl Evictor for EndpointEvictor {
-    async fn evict(&self, key: &ModelKey) {
-        evict_model(&self.http, &(self.endpoints)(), key).await;
+    async fn evict(&self, key: &ModelKey) -> bool {
+        evict_model(&self.http, &(self.endpoints)(), key).await
     }
 }
 
