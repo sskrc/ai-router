@@ -34,3 +34,6 @@
 | 6 | 裁定役: `held` のモデルは、VRAM の巡回が `loaded: false` と読んでも表から消さない (起動中の Strata)。下ろせたら `held` から外す | ✅ 2026-12-02。同じ試験の中で `forget_unloaded` が `false` |
 | 7 | 文書: `docs/backends/strata.md`・`strata.rs` の頭・`docs/api` の待ちの説明 | ✅ 2026-12-02。`strata.md`・`ai-features.md`・`strata.rs` の頭 |
 | 8 | `ai-router-dev` に入れ、実機で切り替える: Strata が冷えた状態から起動中の `batch` と、生成中の `batch` のそれぞれに bonsai を割り込ませ、bonsai が答えること、Strata の `model unloaded` が bonsai の読み込みより前にあること | ✅ 2026-12-02。冷えた起動中: bonsai は 30.1 秒で `200` (Strata の起動を待って下ろした)。生成中: 6.8 秒で `200` (Strata は 927 トークンで `cancel`、`model unloaded` のあと bonsai が読み込み)。どちらも bonsai の `exited with status 1` は無く、止めた `batch` は走り直して `200` |
+| 9 | 冷えた Strata の起動中に呼び手が取り消すと、qwen の行は使われていないまま残り、巡回が `loaded: false` で消していた (助言で見つけ、dev で `502` を再現)。Strata の `loaded: false` を巡回では「何も言っていない」(`Resident::NoSay`) として扱い、Strata の行を表から外すのは下ろす要求の答えだけにする | ✅ 2026-12-02。同じ場面で bonsai は 22 秒待って `200`。試験 `strata_and_a_router_say_what_they_hold_and_the_table_follows` を新しい約束に直した |
+
+残りの調べ (切り替えと関係があるか分からないもの) は [model-switch-unload-refused-remaining-2026-12-02.md](../../research/open/model-switch-unload-refused-remaining-2026-12-02.md)。

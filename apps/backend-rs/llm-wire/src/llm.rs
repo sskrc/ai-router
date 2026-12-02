@@ -405,14 +405,18 @@ impl LlmServer {
     /// The models the server holds in memory, for the arbiter's table to follow
     /// (`GET /health` of Strata, `GET /running` of a llama-swap in front of it;
     /// `GET /models` of a llama-server in router mode, the
-    /// `status` of each model). The servers that do not say, say [`Resident::NoSay`].
+    /// `status` of each model). The servers that do not say, say [`Resident::NoSay`];
+    /// so does a Strata that says it holds no model, which it says while it starts.
     pub async fn resident(&self, timeout: Duration) -> Resident {
         match &self.wire {
             Wire::Anthropic { http, endpoint } if self.strata => match crate::strata::holds(http, endpoint, timeout).await {
                 Err(()) => Resident::Unreachable,
+                // `loaded: false` is no word on it: Strata says so while its engine starts, and
+                // the engine takes the VRAM all the same. Only an unload's answer takes its model
+                // out of the table (model-switch-unload-refused-2026-12-02.md).
                 Ok(crate::strata::Holds::Strata(health)) => match health.loaded {
-                    None => Resident::NoSay,
-                    Some(loaded) => Resident::Models { loaded: if loaded { health.model.into_iter().collect() } else { Vec::new() }, single: true },
+                    Some(true) => Resident::Models { loaded: health.model.into_iter().collect(), single: true },
+                    Some(false) | None => Resident::NoSay,
                 },
                 // A llama-swap names its models as the rows do (strata-llama-swap-2026-11-28.md).
                 Ok(crate::strata::Holds::Swap(running)) => Resident::Models { loaded: running, single: false },

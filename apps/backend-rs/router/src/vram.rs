@@ -33,8 +33,10 @@
 //!   `GET /health` (`loaded`, and the one model it serves) and a llama-server in
 //!   router mode's `GET /models` (each model's `status`) say which of their rows'
 //!   models are loaded ([`follow_resident`]). A model said loaded is added to the
-//!   table, so that another model of the group unloads it; one said not loaded
-//!   leaves it; a server that does not say or does not answer changes nothing. They
+//!   table, so that another model of the group unloads it; one a router says is not
+//!   loaded leaves it; a Strata's `loaded: false` (it says so while its engine starts,
+//!   model-switch-unload-refused-2026-12-02.md), a server that does not say or does
+//!   not answer change nothing. They
 //!   say no size, so their group loads one model at a time unless a size is known
 //!   (strata-and-router-resident-2026-11-16.md).
 //!
@@ -572,8 +574,9 @@ mod tests {
     /// A Strata and a llama-server in router mode say what they hold (`GET /health`,
     /// each model's `status` of `GET /models`), and the table follows: a model said
     /// loaded is added (the router restarted, or nobody here asked for the load), so
-    /// that another model of the group unloads it; one said not loaded leaves; a
-    /// server that does not say, or does not answer, changes nothing.
+    /// that another model of the group unloads it; one a router says is not loaded
+    /// leaves; a Strata's `loaded: false` (said while it starts), a server that does
+    /// not say, or does not answer, change nothing.
     #[tokio::test]
     async fn strata_and_a_router_say_what_they_hold_and_the_table_follows() {
         let new_gpu = gpu;
@@ -586,10 +589,11 @@ mod tests {
         measure(gpu, &table, &http).await;
         assert!(gpu.is_loaded(&endpoint_key(&table[0])), "Strata says it holds a model, and it is the row's alone");
         assert_eq!(gpu.snapshot()[0].models[0].users, 0, "idle");
-        // Not loaded: it leaves.
+        // `loaded: false` is no word: Strata says so while its engine starts and fills the GPU
+        // (model-switch-unload-refused-2026-12-02.md). The model stays until an unload's answer takes it out.
         let table = rows(&json!([{"service": "strata", "url": health_says(false, "qwen-x").await, "id": "s", "group": "V100", "model": "Qwen (mine)"}]).to_string());
         measure(gpu, &table, &http).await;
-        assert!(!gpu.is_loaded(&endpoint_key(&table[0])), "it said it holds none");
+        assert!(gpu.is_loaded(&endpoint_key(&table[0])), "a Strata that says it holds none may be starting: the row stays");
 
         // Two rows at one Strata: the one named as the server names it is loaded, the other is not;
         // a name that is neither's says nothing of either.

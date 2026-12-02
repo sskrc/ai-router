@@ -3,6 +3,7 @@
 2026-12-02。**済み** (`model-switch-unload-refused-2026-12-02.md` の prs)。利用者の報告: 「モデルの切り替え時に AI-Router が upstream error を起こすことが多い」。
 `ai-router-dev` の `ai-router.service` のログ (2026-11-29 〜 12-02)、コード、行の設定を読んだ。
 方針は [model-switch-unload-refused-2026-12-02.md](../../plan/done/model-switch-unload-refused-2026-12-02.md)。
+分類できずに残したものは [model-switch-unload-refused-remaining-2026-12-02.md](../open/model-switch-unload-refused-remaining-2026-12-02.md)。
 
 ## 何が起きているか
 
