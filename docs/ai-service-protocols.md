@@ -191,7 +191,8 @@
   | `steps` | 1〜200、または `null` (エンジンの既定) |
 
   エンジンが受けない値 (使えない寸法・効かない `negative`・受けない `steps` など) は `400 invalid_request` で断ります。黙って変えないでください。`message` に理由を書くと、呼び手に `422 engine_rejected` で届きます (誤りの節)。行の `max_image_side`・`max_images` は、エンジン自身の上限以下にします。
-- 任意の `GET /api/ai/image` → `200 {"steps": [2, 3, 4], "negative": false, "min_side": 64}`: エンジンが受けるもの (どの欄も省いてよい。省けば「言わない」)。`steps` は受ける値の一覧 (蒸留したモデルは少数)、`negative` は効くか、`min_side` は最小の辺 (64〜4,096 の 16 の倍数)。無ければ `404` でよい。AI-Router は巡回で聞き、`GET /v1/engines` の `image-gen` (`steps`・`negative`・`min_side`) に出します。
+- 任意の `GET /api/ai/image` → `200 {"steps": [2, 3, 4], "negative": false, "min_side": 64, "image_input": true}`: エンジンが受けるもの (どの欄も省いてよい。省けば「言わない」)。`steps` は受ける値の一覧 (蒸留したモデルは少数)、`negative` は効くか、`min_side` は最小の辺 (64〜4,096 の 16 の倍数)、`image_input` は入力画像からも作れるか (省けば作れない)。無ければ `404` でよい。AI-Router は巡回で聞き、`GET /v1/engines` の `image-gen` (`steps`・`negative`・`min_side`・`image_input`) に出します。
+- 入力画像付きの要求 (`image_input: true` のエンジンだけ): `POST /api/ai/generate` を `multipart/form-data` でも送ります。欄は `options` (上の JSON を文字列で。`strength`: 0 より大きく 1 以下、省けばエンジンの既定) と `image` (入力画像 1 つ)。画像は AI-Router の画像の子 (`ai_router_image`) が向きを直し、長辺を要求の長辺までにし、透明な所を白に合成した **PNG** です (子が無い機械では、呼び手の PNG・JPEG が 8 MiB までそのまま)。受けないエンジンは `400`・`422` で断ります。黙ってプロンプトだけで作らないでください。
 - 出力: 画像ごとに 1 つ。`name` は `image-1` から順に、形は PNG。
 
 ### `music-gen`: 音楽の生成

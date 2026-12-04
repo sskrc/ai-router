@@ -593,7 +593,7 @@ async fn image_gen(state: &AppState, row: &AiEndpoint, cancel: &CancellationToke
     let service = AiService::for_row(state.serving.http.ai.clone(), row);
     // 512, or the row's own longest side when that is less (a multiple of 16: `image_side_limit`).
     let side = 512.min(row.image_side_limit());
-    let request = ImageRequest { prompt: "a red circle on a white background".to_string(), negative: None, width: side, height: side, count: 1, seed: Some(1), steps: None };
+    let request = ImageRequest { prompt: "a red circle on a white background".to_string(), negative: None, width: side, height: side, count: 1, seed: Some(1), steps: None, strength: None };
     load(&service, row, cancel).await?;
     let started = Instant::now();
     let job = service.generate_image(&request, START_TIMEOUT).await.map_err(|error| upstream(row, &error))?;

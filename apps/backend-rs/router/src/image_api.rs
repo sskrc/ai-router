@@ -14,15 +14,26 @@
 //! (`quality`, `style`, ...) is read and left out, and said in `X-AI-Ignored`;
 //! `negative_prompt`, `seed` and `steps` are the engine's own, as fields of the
 //! request.
+//!
+//! `POST /v1/images/edits` is the same with an input picture (OpenAI's route, multipart: the
+//! picture in `image`, the other fields as text parts, and `strength`, the engine's own: how far
+//! the pictures may go from it). It goes only to a row whose engine says it takes one
+//! (`GET /api/ai/image`'s `image_input`); a row known not to is refused with
+//! `400 image_input_not_supported`, never asked from the prompt alone. The picture is not sent
+//! as the caller's bytes: the picture child (`ai_router_image`) makes an upright PNG of it no
+//! longer than the asked side, on white where it is transparent; where the child is not installed,
+//! a PNG or JPEG within the video's first picture's limit goes as it is (img2img-2026-12-04.md).
 
 use crate::api::{ApiError, AppState, Principal};
 use crate::calls::{upstream_failed, Call, Wanted};
 use crate::chat_request::invalid;
 use crate::engine_info::Need;
 use crate::engine_jobs;
+use crate::inputs::{read_form, FormLimits, Input};
 use crate::policy::ServiceKind;
+use crate::sniff::Kind;
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
@@ -48,6 +59,8 @@ pub(crate) struct ImageAsk {
     pub size: Option<(u32, u32)>,
     pub seed: Option<u32>,
     pub steps: Option<u32>,
+    /// With an input picture only (`/v1/images/edits`): more than 0, at most 1.
+    pub strength: Option<f32>,
 }
 
 struct Asked {
@@ -125,6 +138,7 @@ pub(crate) fn request_for_limits(limit_count: u32, limit_side: u32, ask: &ImageA
         count,
         seed: ask.seed,
         steps: ask.steps,
+        strength: ask.strength,
     })
 }
 
@@ -147,8 +161,66 @@ fn parse(body: &Bytes) -> Result<Asked, ApiError> {
             size,
             seed: whole(&value, "seed", "invalid_seed", 0..=u32::MAX as u64)?,
             steps: whole(&value, "steps", "invalid_steps", 1..=200)?,
+            strength: None,
         },
     })
+}
+
+/// The largest input picture taken (the OCR's).
+pub const PICTURE_MAX_BYTES: u64 = crate::vision_api::IMAGE_MAX_BYTES;
+/// The longest text part: a prompt of 4,000 characters of up to 4 bytes.
+const TEXT_PART_MAX_BYTES: usize = 16_000;
+
+/// A whole number of a text part, in `range`.
+fn whole_text(text: Option<&str>, code: &'static str, range: std::ops::RangeInclusive<u32>) -> Result<Option<u32>, ApiError> {
+    text.map(|text| text.parse::<u32>().ok().filter(|number| range.contains(number)).ok_or_else(|| invalid(code))).transpose()
+}
+
+/// `strength`: more than 0, at most 1.
+pub(crate) fn check_strength(text: Option<&str>) -> Result<Option<f32>, ApiError> {
+    text.map(|text| text.parse::<f32>().ok().filter(|strength| *strength > 0.0 && *strength <= 1.0).ok_or_else(|| invalid("invalid_strength"))).transpose()
+}
+
+/// The fields of `/v1/images/edits`, the picture's aside.
+fn parse_form(form: &crate::inputs::Form) -> Result<Asked, ApiError> {
+    let prompt = check_prompt(form.text("prompt").unwrap_or_default())?;
+    match form.text("response_format") {
+        None | Some("b64_json") => {}
+        Some(_) => return Err(invalid("unsupported_response_format")),
+    }
+    Ok(Asked {
+        model: form.text("model").map(str::to_string),
+        priority: form.text("priority").map(str::to_string),
+        ask: ImageAsk {
+            prompt,
+            negative: check_negative(form.text("negative_prompt"))?,
+            count: whole_text(form.text("n"), "invalid_n", 1..=8)?,
+            size: parse_size(form.text("size"))?,
+            seed: whole_text(form.text("seed"), "invalid_seed", 0..=u32::MAX)?,
+            steps: whole_text(form.text("steps"), "invalid_steps", 1..=200)?,
+            strength: check_strength(form.text("strength"))?,
+        },
+    })
+}
+
+/// The input picture as the engine is sent it, and its type: a PNG the picture child made (upright,
+/// no longer than `edge`, on white), or where the child is not installed, a PNG or JPEG as it is.
+async fn picture_for_engine(state: &AppState, input: &Input, edge: u32) -> Result<(crate::job_runner::Temp, &'static str), ApiError> {
+    use crate::upscale::ImageError;
+    let internal = || ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal");
+    crate::video_job::check_picture(state, input).await?;
+    let copy = crate::job_runner::Temp::new(state).map_err(|_| internal())?;
+    if state.serving.upscale.pictures_offered() {
+        state.serving.upscale.copy_png(&input.path, edge, Some(255), copy.path(), PICTURE_MAX_BYTES).await.map_err(|error| match error {
+            ImageError::Unreadable => invalid("unreadable_image"),
+            ImageError::TooLarge => invalid("image_too_large"),
+            ImageError::Failed => ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_down"),
+        })?;
+        return Ok((copy, "image/png"));
+    }
+    // `check_picture` let only a PNG or JPEG within the limit through.
+    tokio::fs::copy(&input.path, copy.path()).await.map_err(|_| internal())?;
+    Ok((copy, if input.mime == "image/png" { "image/png" } else { "image/jpeg" }))
 }
 
 pub async fn generations(State(state): State<AppState>, Extension(principal): Extension<Principal>, headers: HeaderMap, body: Bytes) -> Result<Response, ApiError> {
@@ -156,15 +228,48 @@ pub async fn generations(State(state): State<AppState>, Extension(principal): Ex
     let asked = parse(&body)?;
     let ignored: Vec<&str> = serde_json::from_slice::<Value>(&body).map(|value| LEFT_OUT.into_iter().filter(|field| value.get(field).is_some_and(|value| !value.is_null())).collect()).unwrap_or_default();
     drop(body);
-    let call = Call::begin(&state, &token, &headers, Wanted { model: asked.model.as_deref(), priority: asked.priority.as_deref(), need: Some(Need::Picture { side: asked.ask.size.map_or(0, |(width, height)| width.max(height)), count: asked.ask.count.unwrap_or(1) }), ..Wanted::of(ServiceKind::ImageGen) }).await?;
+    make(&state, &token, &headers, asked, None, &ignored).await
+}
+
+pub async fn edits(State(state): State<AppState>, Extension(principal): Extension<Principal>, headers: HeaderMap, request: Request) -> Result<Response, ApiError> {
+    let token = principal.0;
+    if !token.policy.allows_service(ServiceKind::ImageGen) {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "service_not_allowed"));
+    }
+    let long_texts = &[("prompt", TEXT_PART_MAX_BYTES), ("negative_prompt", TEXT_PART_MAX_BYTES)];
+    let mut form = read_form(&state, &token.id, request, FormLimits { file_fields: &["image"], max_files: 1, max_total: PICTURE_MAX_BYTES, long_texts }).await?;
+    let asked = parse_form(&form)?;
+    let ignored: Vec<&str> = LEFT_OUT.into_iter().filter(|field| form.text(field).is_some()).collect();
+    let input = Input::of_form(&mut form, "image")?;
+    input.must_be(&[Kind::Image])?;
+    make(&state, &token, &headers, asked, Some(&input), &ignored).await
+}
+
+/// The pictures of `asked`, from `input` when there is one.
+async fn make(state: &AppState, token: &crate::tokens::TokenRecord, headers: &HeaderMap, asked: Asked, input: Option<&Input>, ignored: &[&str]) -> Result<Response, ApiError> {
+    let (side, count) = (asked.ask.size.map_or(0, |(width, height)| width.max(height)), asked.ask.count.unwrap_or(1));
+    let need = if input.is_some() { Need::PictureFrom { side, count } } else { Need::Picture { side, count } };
+    let call = Call::begin(state, token, headers, Wanted { model: asked.model.as_deref(), priority: asked.priority.as_deref(), need: Some(need), ..Wanted::of(ServiceKind::ImageGen) }).await?;
+    // A row named, or the only one there is, whose engine is known not to take a picture: never asked from the prompt alone.
+    if input.is_some() && !state.liveness.engines().takes(&call.row, need) {
+        return Err(invalid("image_input_not_supported"));
+    }
     let request = request_for_limits(call.row.image_count_limit(), call.row.image_side_limit(), &asked.ask)?;
     let count = request.count;
-    let _turn = call.engage(&state, ENGINE_WAIT).await?;
+    let picture = match input {
+        Some(input) => Some(picture_for_engine(state, input, request.width.max(request.height)).await?),
+        None => None,
+    };
+    let _turn = call.engage(state, ENGINE_WAIT).await?;
     let service = AiService::for_row(state.serving.http.ai.clone(), &call.row);
     // The engine's job ends when the caller goes away.
     let cancel = CancellationToken::new();
     let _ends_with_the_call = cancel.clone().drop_guard();
-    let started = service.generate_image(&request, START_TIMEOUT).await.map_err(|error| upstream_failed(&call.row, &error))?;
+    let started = match &picture {
+        Some((copy, mime)) => service.generate_image_from(&request, copy.path(), mime, START_TIMEOUT).await,
+        None => service.generate_image(&request, START_TIMEOUT).await,
+    }
+    .map_err(|error| upstream_failed(&call.row, &error))?;
     let shape = |output: &ai_router_core::ai_service_client::RemoteOutput| output.name.starts_with("image-").then_some((OutputShape::Png, IMAGE_OUTPUT_MAX_BYTES));
     let mut finished = engine_jobs::finish(&service, &started, &cancel, &state.files, shape, |_| {}).await.map_err(|error| upstream_failed(&call.row, &error))?;
     if finished.made.len() != count as usize {
@@ -176,7 +281,7 @@ pub async fn generations(State(state): State<AppState>, Extension(principal): Ex
         data.push(json!({"b64_json": base64::engine::general_purpose::STANDARD.encode(bytes)}));
     }
     let created = crate::util::now_ms() / 1000;
-    Ok(call.answer(Json(json!({"created": created, "data": data})).into_response(), &ignored))
+    Ok(call.answer(Json(json!({"created": created, "data": data})).into_response(), ignored))
 }
 
 #[cfg(test)]

@@ -165,6 +165,11 @@ pub struct ImageEngines {
     /// The smallest side, a multiple of 16; left out: not said (the protocol's 64).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_side: Option<u32>,
+    /// `true` when some row's engine makes pictures from an input picture as well
+    /// (`ImageRequest::picture`, `POST /v1/images/edits`); left out: none does, and a request with a picture
+    /// is refused (`image_input_not_supported`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_input: Option<bool>,
 }
 
 /// What a `video` job may ask for, as the engines that answer take it: the
@@ -292,7 +297,7 @@ mod tests {
         let turbo = answer.music.as_ref().unwrap().of(Family::Yue2Turbo).unwrap();
         assert!(turbo.is_turbo() && turbo.limit_seconds == 240);
         assert!(answer.music.as_ref().unwrap().of(Family::MusicGen).is_none());
-        assert_eq!(answer.image_gen, Some(ImageEngines { max_side: 1024, max_count: 4, steps: None, negative: None, min_side: None }));
+        assert_eq!(answer.image_gen, Some(ImageEngines { max_side: 1024, max_count: 4, steps: None, negative: None, min_side: None, image_input: None }));
         let video = answer.video_gen.as_ref().unwrap();
         assert_eq!((video.modes.as_slice(), video.frames.as_slice(), video.fps, video.max_seconds), (&["t2v".to_string(), "i2v".to_string()][..], &[56, 73][..], 24, 4));
         assert_eq!(answer.mesh_gen.as_ref().unwrap().max_mc_resolution, 320);
@@ -302,7 +307,7 @@ mod tests {
         // What the picture engines add is left out when not said (an app that reads two fields sees the same), and read when it is.
         assert!(written["image-gen"].get("steps").is_none() && written["image-gen"].get("negative").is_none() && written["image-gen"].get("min_side").is_none());
         let said: Engines = serde_json::from_str(r#"{"image-gen": {"max_side": 1024, "max_count": 4, "steps": [2, 3, 4], "negative": false, "min_side": 64}}"#).unwrap();
-        assert_eq!(said.image_gen, Some(ImageEngines { max_side: 1024, max_count: 4, steps: Some(vec![2, 3, 4]), negative: Some(false), min_side: Some(64) }));
+        assert_eq!(said.image_gen, Some(ImageEngines { max_side: 1024, max_count: 4, steps: Some(vec![2, 3, 4]), negative: Some(false), min_side: Some(64), image_input: None }));
         let bare: Engines = serde_json::from_str("{}").unwrap();
         assert!(bare.video_gen.is_none() && bare.mesh_gen.is_none(), "an answer from before them reads");
     }

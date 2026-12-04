@@ -150,6 +150,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/audio/voices/:id/portrait", get(crate::audio_api::voice_portrait))
         .route("/v1/audio/voices/:id/policy", get(crate::audio_api::voice_policy))
         .route("/v1/images/generations", post(crate::image_api::generations))
+        .route("/v1/images/edits", post(crate::image_api::edits).layer(DefaultBodyLimit::max(crate::image_api::PICTURE_MAX_BYTES as usize + (1 << 20))))
         .route("/v1/images/background-removal", post(crate::background_removal::remove).layer(DefaultBodyLimit::max(crate::background_removal::IMAGE_MAX_BYTES as usize + (1 << 20))))
         .route("/v1/ocr", post(crate::vision_api::ocr).layer(DefaultBodyLimit::max(crate::vision_api::IMAGE_MAX_BYTES as usize + (1 << 20))))
         .route("/v1/faces", post(crate::vision_api::faces).layer(DefaultBodyLimit::max(crate::vision_api::BATCH_MAX_BYTES as usize + (1 << 20))))

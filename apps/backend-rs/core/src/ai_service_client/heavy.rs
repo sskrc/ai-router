@@ -44,6 +44,10 @@ pub struct ImageCapabilities {
     /// The smallest side it makes (a multiple of 16, 64 to 4096).
     #[serde(default)]
     pub min_side: Option<u32>,
+    /// Whether it makes pictures from an input picture as well as a prompt (the form of
+    /// `POST /api/ai/generate` with an `image` part); not said: it does not.
+    #[serde(default)]
+    pub image_input: Option<bool>,
 }
 
 impl ImageCapabilities {
@@ -88,6 +92,10 @@ pub struct ImageRequest {
     pub count: u32,
     pub seed: Option<u32>,
     pub steps: Option<u32>,
+    /// How far the pictures may go from the input picture (0 exclusive to 1: 1 is a new picture), with
+    /// one ([`AiService::generate_image_from`]); `None`: the engine's own. Never sent without a picture.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub strength: Option<f32>,
 }
 
 /// A music generation job (`music-gen`'s `POST /api/ai/generate`).
@@ -464,6 +472,17 @@ impl AiService {
     /// `POST /api/ai/generate` (`image-gen`): a job making `request.count`
     /// images, which this checks against the protocol's ranges first.
     pub async fn generate_image(&self, request: &ImageRequest, timeout: Duration) -> Result<RemoteJob, String> {
+        Self::check_image(request)?;
+        if request.strength.is_some() {
+            return Err("a strength goes only with an input picture".to_string());
+        }
+        let response =
+            self.request(reqwest::Method::POST, "api/ai/generate").json(request).timeout(timeout).send().await.map_err(send_error)?;
+        Self::started(response).await
+    }
+
+    /// The ranges of an image request, checked before either form is sent.
+    fn check_image(request: &ImageRequest) -> Result<(), String> {
         let size_ok = |side: u32| (64..=4096).contains(&side) && side.is_multiple_of(16);
         if request.prompt.trim().is_empty() || request.prompt.chars().count() > 4_000 {
             return Err("the prompt is 1 to 4000 characters".to_string());
@@ -477,8 +496,31 @@ impl AiService {
         if !(1..=8).contains(&request.count) || request.steps.is_some_and(|steps| !(1..=200).contains(&steps)) {
             return Err("an image job makes 1 to 8 images in 1 to 200 steps".to_string());
         }
+        Ok(())
+    }
+
+    /// `POST /api/ai/generate` (`image-gen`) from an input picture, for an engine that says it takes one
+    /// (`image_input`): the request of [`Self::generate_image`] as the form's `options` and the picture at
+    /// `picture` (a PNG or JPEG the router's picture child made, `mime`) as its `image` part.
+    pub async fn generate_image_from(&self, request: &ImageRequest, picture: &Path, mime: &str, timeout: Duration) -> Result<RemoteJob, String> {
+        Self::check_image(request)?;
+        if request.strength.is_some_and(|strength| !(strength > 0.0 && strength <= 1.0)) {
+            return Err("the strength is more than 0 and at most 1".to_string());
+        }
+        let name = match mime {
+            "image/png" => "image.png",
+            "image/jpeg" => "image.jpg",
+            _ => return Err("the input picture is a PNG or a JPEG".to_string()),
+        };
+        let file = tokio::fs::File::open(picture).await.map_err(|error| format!("failed to open the picture: {error}"))?;
+        let part = reqwest::multipart::Part::stream(reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(file)))
+            .file_name(name)
+            .mime_str(mime)
+            .map_err(|error| error.to_string())?;
+        let options = serde_json::to_string(request).map_err(|error| error.to_string())?;
+        let form = reqwest::multipart::Form::new().text("options", options).part("image", part);
         let response =
-            self.request(reqwest::Method::POST, "api/ai/generate").json(request).timeout(timeout).send().await.map_err(send_error)?;
+            self.request(reqwest::Method::POST, "api/ai/generate").multipart(form).timeout(timeout).send().await.map_err(send_error)?;
         Self::started(response).await
     }
 
@@ -815,7 +857,7 @@ mod tests {
         engine.set(Behavior { polls_to_finish: 100_000, ..Behavior::default() });
         let service = service(&engine);
         let job = service
-            .generate_image(&ImageRequest { prompt: "x".to_string(), negative: None, width: 64, height: 64, count: 1, seed: None, steps: None }, QUICK)
+            .generate_image(&ImageRequest { prompt: "x".to_string(), negative: None, width: 64, height: 64, count: 1, seed: None, steps: None, strength: None }, QUICK)
             .await
             .unwrap();
         let error = service.await_job(&job.id, &CancellationToken::new(), Duration::from_secs(2), |_| {}).await.unwrap_err();
@@ -871,6 +913,7 @@ mod tests {
             count: 2,
             seed: None,
             steps: None,
+            strength: None,
         };
         assert!(service.generate_image(&request, QUICK).await.unwrap_err().contains("steps of 16"));
         let job = service.generate_image(&ImageRequest { height: 64, ..request }, QUICK).await.unwrap();

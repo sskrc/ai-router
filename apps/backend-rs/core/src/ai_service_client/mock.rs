@@ -176,7 +176,7 @@ impl MockEngine {
         self.engine.bodies.lock().get(name).cloned()
     }
 
-    /// The audio the route `name` was last sent.
+    /// The audio the route `name` was last sent (`image`: the input picture of the last image job).
     pub fn last_audio(&self, name: &str) -> Option<Vec<u8>> {
         self.engine.audios.lock().get(name).cloned()
     }
@@ -441,15 +441,25 @@ async fn generate(State(engine): State<Arc<Engine>>, headers: HeaderMap, request
             Ok(form) => form,
             Err(_) => return refuse(StatusCode::BAD_REQUEST, "invalid_request", "a form that does not read"),
         };
-        let (mut options, mut recording) = (Value::Null, Vec::new());
+        let (mut options, mut recording, mut picture) = (Value::Null, Vec::new(), None);
         while let Ok(Some(field)) = form.next_field().await {
             match field.name() {
                 Some("options") => options = serde_json::from_str(&field.text().await.unwrap_or_default()).unwrap_or(Value::Null),
                 Some("audio") => recording = field.bytes().await.map(|bytes| bytes.to_vec()).unwrap_or_default(),
+                Some("image") => picture = Some(field.bytes().await.map(|bytes| bytes.to_vec()).unwrap_or_default()),
                 _ => return refuse(StatusCode::BAD_REQUEST, "invalid_request", "unexpected part"),
             }
         }
-        (options, Some(recording))
+        if let Some(picture) = picture {
+            // An image job from an input picture: only an engine that says it takes one.
+            if engine.behavior.lock().image.as_ref().is_none_or(|image| image["image_input"] != true) {
+                return refuse(StatusCode::UNPROCESSABLE_ENTITY, "unsupported", "this engine takes no input picture");
+            }
+            engine.audios.lock().insert("image", picture);
+            (options, None)
+        } else {
+            (options, Some(recording))
+        }
     } else {
         match Json::<Value>::from_request(request, &engine).await {
             Ok(Json(body)) => (body, None),

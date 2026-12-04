@@ -10,7 +10,7 @@ AI-Router が呼び手 (アプリ・チャットサーバー・RAG-System・AI �
 
 - ベースの URL は運用者が決めます (セットアップの既定は `http://<ホスト>:28090`。TLS の前置きがあれば `https://…`)。この文書では `$AI_ROUTER_URL` と書きます。
 - 道はすべて `$AI_ROUTER_URL/<道>`。`/v1/...` が呼び手の API、`/admin/...` が管理の API です。
-- 本文は JSON (`Content-Type: application/json`)。ファイルを運ぶ道 (`POST /v1/jobs`・`/v1/audio/transcriptions`・`/v1/ocr`・`/v1/faces`・`/v1/clip/image`・`/v1/images/background-removal`) だけ `multipart/form-data` です。AI-Router は呼び手のファイルを預かりません (要求の間だけ作業ディレクトリに置き、終われば消します)。
+- 本文は JSON (`Content-Type: application/json`)。ファイルを運ぶ道 (`POST /v1/jobs`・`/v1/audio/transcriptions`・`/v1/ocr`・`/v1/faces`・`/v1/clip/image`・`/v1/images/background-removal`・`/v1/images/edits`) だけ `multipart/form-data` です。AI-Router は呼び手のファイルを預かりません (要求の間だけ作業ディレクトリに置き、終われば消します)。
 - 認証済みの道の応答には `Cache-Control: no-store` が付きます。
 
 ### 1.2 認証
@@ -120,6 +120,7 @@ GPU と行の枠は、要求のクラスの順に割り当てます。
 | `POST /v1/audio/accent-phrases` | トークン | `tts` | 文のアクセント句 (`tts-wrapper` の行だけ) | [3.9](#39-音声-v1audio) |
 | `GET /v1/audio/voices/{id}/icon`・`/portrait`・`/policy` | トークン | `tts` | 声のアイコン・話者の立ち絵 (PNG)・話者の利用規約 (`tts-wrapper` の行だけ) | [3.9](#39-音声-v1audio) |
 | `POST /v1/images/generations` | トークン | `image-gen` | OpenAI 互換の画像の生成 | [3.10](#310-画像の生成-post-v1imagesgenerations) |
+| `POST /v1/images/edits` | トークン | `image-gen` | 入力画像から画像を作る (multipart、OpenAI の道)。入力画像を受けるエンジンの行だけ | [3.10](#310-画像の生成-post-v1imagesgenerations) |
 | `POST /v1/ocr` | トークン | `ocr` | 画像の OCR (multipart) | [3.11](#311-画像の読み取り-ocr顔clip) |
 | `POST /v1/faces` | トークン | `faces` | 顔の検出と顔のベクトル (multipart) | [3.11](#311-画像の読み取り-ocr顔clip) |
 | `POST /v1/clip/image` | トークン | `clip` | 画像のベクトル (multipart) | [3.11](#311-画像の読み取り-ocr顔clip) |
@@ -171,7 +172,7 @@ curl -fsS -H "Authorization: Bearer $AI_ROUTER_TOKEN" $AI_ROUTER_URL/v1/capabili
 | `separation` | `models`: `id`・`label`・`stems` |
 | `tts` | `voices` (`id`・`name`・`lang`。`tts-wrapper` の行の声は、`speaker` (話者名)・`style` (スタイル名)・`speaker_uuid` (エンジンでの話者の id) も。`name` は `<話者> (<スタイル>)`。ほかのエンジンの声には無い)・`about` (`engine`・`version`・`model`・`license`・`credits`)・`params` (答えている行が受ける読み上げの欄と範囲。`{"speed": {"min": 0.5, "max": 2.0, "default": 1.0}, "intonation": {"min": 0, "max": 4, "default": 1}, "kana": {"default": false}, …}`。`speed` はどのエンジンも受け、`pitch`・`intonation`・`volume`・`pre_phoneme_length`・`post_phoneme_length`・`kana` は `tts-wrapper` の行が答えているときだけ出る。出ていない欄は使えない)。`tts-wrapper` の声は `voicevox.<数>`・`coeiroink.<数>` |
 | `music` | `engines`: 系統 (`family`: `music-gen`・`yue2-turbo`) ごとに `capabilities` (`length`・`max_seconds`・`score`・`plans`・`instrumental`)・`limit_seconds` |
-| `image-gen` | `max_side` (長辺。16 の倍数)・`max_count`。エンジンが `GET /api/ai/image` で答えたときだけ、省略できる欄 `steps` (受ける steps の一覧)・`negative` (ネガティブプロンプトが効くか)・`min_side` (最小の辺)。答えない行が 1 つでもあれば、この 3 つは出ません。行の `max_image_side`・`max_images` はエンジン自身の上限以下にしてください (越えるとエンジンが断り `422 engine_rejected` になります) |
+| `image-gen` | `max_side` (長辺。16 の倍数)・`max_count`。エンジンが `GET /api/ai/image` で答えたときだけ、省略できる欄 `steps` (受ける steps の一覧)・`negative` (ネガティブプロンプトが効くか)・`min_side` (最小の辺)。答えない行が 1 つでもあれば、この 3 つは出ません。`image_input` は、入力画像から作れる (`POST /v1/images/edits`) とエンジンが言った行が 1 つでもあるときだけ `true` で出ます。行の `max_image_side`・`max_images` はエンジン自身の上限以下にしてください (越えるとエンジンが断り `422 engine_rejected` になります) |
 | `clip` | `model` (画像のベクトルのモデル名) |
 | `background-removal` | `models` (`id`・`label`・`description`。答えている行のエンジンのものを 1 つずつ。先頭が既定)・`outputs` (`rgba`・`mask`)・`max_pixels` (受ける画素数の上限。言った行の中の最小。どの行も言わなければ無い) |
 | `upscale` | `models` (`id`・`scale`・`label`・`description`)・`max_megapixels` |
@@ -356,6 +357,7 @@ VOICEVOX エディタのように、アクセント句を直して読み上げ�
 - `seed` は 0〜4294967295、`steps` は 1〜200 (`invalid_seed`・`invalid_steps`)。
 - 応答は `{"created": 1730000000, "data": [{"b64_json": "<PNG の base64>"}]}`。`response_format` は `b64_json` だけです (AI-Router は画像を預からないので、`url` は `400 unsupported_response_format`)。
 - `quality`・`style`・`background`・`output_format`・`output_compression`・`moderation`・`user` は読んで使いません (`X-AI-Ignored`)。呼び手が切れると、エンジンのジョブも止めます。
+- **入力画像から作る `POST /v1/images/edits`** (multipart): 入力画像を `image` (1 枚、64 MiB まで、中身を見て画像か確かめる) に、ほかの欄 (`prompt`・`n`・`size`・`negative_prompt`・`seed`・`steps`・`model`・`priority`・`response_format`) を同じ名前の文字の欄に入れます。`strength` (0 より大きく 1 以下、`invalid_strength`) はエンジンの欄で、入力画像からどれだけ離れてよいか (1 は新しく描く) です。入力画像を受けるとエンジンが言った行 (`GET /v1/engines` の `image-gen.image_input`) だけに送ります。受けないと分かっている行は `400 image_input_not_supported` で、プロンプトだけで作ることはしません。画像は画像の子が向きを直し、長辺を `size` の長辺までにし、透明な所を白に合成した PNG にしてからエンジンへ送ります (子が無い機械では PNG・JPEG だけが 8 MiB までそのまま。読めない `unreadable_image`・大きすぎる `image_too_large`・ほかの形 `unsupported_image`)。応答は `generations` と同じです。
 
 ### 3.11 画像の読み取り (OCR・顔・CLIP)
 
@@ -559,7 +561,8 @@ curl -fsS $AI_ROUTER_URL/v1/images/background-removal -H "Authorization: Bearer 
 | `web_search_not_allowed`・`web_search_not_supported` | `search` が方針に無い・行がツールを呼べない |
 | `invalid_model`・`invalid_input`・`unsupported_input`・`empty_input`・`too_many_inputs`・`unsupported_encoding_format`・`dimensions_not_supported`・`input_rejected` | 埋め込みの要求の形が違う・サーバーが文を断った |
 | `invalid_multipart`・`file_missing`・`file_twice`・`too_many_parts`・`field_too_large`・`invalid_field` | ファイルを受ける要求の形が違う |
-| `input_twice`・`too_many_files`・`invalid_frame_ms`・`unknown_voice`・`invalid_speed`・`input_too_long`・`invalid_device`・`invalid_prompt`・`invalid_n`・`invalid_size`・`n_over_limit`・`size_over_limit`・`invalid_negative_prompt`・`invalid_seed`・`invalid_steps` | AI サービスの API の欄が違う・行の上限を超える |
+| `input_twice`・`too_many_files`・`invalid_frame_ms`・`unknown_voice`・`invalid_speed`・`input_too_long`・`invalid_device`・`invalid_prompt`・`invalid_n`・`invalid_size`・`n_over_limit`・`size_over_limit`・`invalid_negative_prompt`・`invalid_seed`・`invalid_steps`・`invalid_strength` | AI サービスの API の欄が違う・行の上限を超える |
+| `image_input_not_supported` | `POST /v1/images/edits` を、入力画像を受けないと分かっている行に頼んだ (プロンプトだけで作ることはしない) |
 | `invalid_pitch`・`invalid_intonation`・`invalid_volume`・`invalid_phoneme_length` | 読み上げの設定が範囲の外 |
 | `invalid_accent_phrases`・`accent_not_supported` | 読み上げの `accent_phrases` の形が違う (理由は `error.detail`)・アクセント句を読まない行 (`tts-wrapper` でない) |
 | `invalid_request` | 文字の欄に文字列でない値 (読み上げ・画像の生成・OCR・顔・CLIP)・`include_perceptual_hash` が読めない |

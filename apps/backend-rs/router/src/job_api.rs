@@ -344,6 +344,7 @@ fn image_request(call: &Call, params: ImageParams) -> Result<ImageRequest, ApiEr
         size: image_api::parse_size(params.size.as_deref())?,
         seed: params.seed,
         steps: image_api::check_steps(params.steps)?,
+        strength: None,
     };
     image_api::request_for_limits(call.row.image_count_limit(), call.row.image_side_limit(), &ask)
 }

@@ -78,6 +78,9 @@ pub enum Need<'a> {
     Voice(&'a str),
     /// Pictures of this longest side, this many.
     Picture { side: u32, count: u32 },
+    /// Pictures of this longest side, this many, from an input picture: a row whose engine says it
+    /// takes one (`image_input`); one not asked yet is not ruled out (its engine says no itself).
+    PictureFrom { side: u32, count: u32 },
     /// A song of this many seconds (an engine that makes the length it is asked).
     Song { seconds: u32 },
     /// A background removal by this model of the engine's.
@@ -113,6 +116,13 @@ impl Register {
     pub fn takes(&self, row: &AiEndpoint, need: Need<'_>) -> bool {
         match (need, self.known(row)) {
             (Need::Picture { side, count }, _) => row.image_side_limit() >= side && row.image_count_limit() >= count,
+            (Need::PictureFrom { side, count }, known) => {
+                let from_picture = match known {
+                    Some(Known::Picture(said)) => said.as_ref().is_some_and(|said| said.image_input == Some(true)),
+                    _ => known.is_none(),
+                };
+                from_picture && row.image_side_limit() >= side && row.image_count_limit() >= count
+            }
             (Need::SeparationModel(wanted), Some(Known::Separation(models))) => models.iter().any(|model| model.id == wanted),
             // The wrapper's VOICEVOX voices are known only while VOICEVOX runs: one of the form `voicevox.<number>` is its.
             (Need::Voice(wanted), Some(Known::Speech { voices, .. })) => voices.iter().any(|voice| voice.id == wanted) || (family_of(&row.service) == Some(Family::TtsWrapper) && tts_wrapper::is_voicevox_voice(wanted)),
@@ -325,6 +335,8 @@ pub fn build(policy: &Policy, rows: &[AiEndpoint], register: &Register, upscale:
             steps,
             negative: said(|caps| caps.negative.is_some()).then(|| answering.iter().any(|(_, caps)| caps.and_then(|caps| caps.negative) == Some(true))),
             min_side: said(|caps| caps.min_side.is_some()).then(|| answering.iter().filter_map(|(_, caps)| caps.and_then(|caps| caps.min_side)).min()).flatten(),
+            // Some row's engine makes pictures from an input picture (`POST /v1/images/edits` goes to it).
+            image_input: answering.iter().any(|(_, caps)| caps.is_some_and(|caps| caps.image_input == Some(true))).then_some(true),
         });
     }
     if policy.allows_service(ServiceKind::VideoGen) {

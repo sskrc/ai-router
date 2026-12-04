@@ -26,7 +26,7 @@
 | POST /api/ai/load | 省いてよい。モデルを載せる (前もって温める)。載っていれば何もしない。200 {"status": "ok"}。AI-Router は画像の生成の前に呼ばない (最初の generate が載せてよい)。無い (404・405) エンジンも使える |
 | POST /api/ai/unload | モデルを下ろして GPU のメモリを空ける。200 {"status": "ok"}。ジョブの最中なら 409 {"error": {"code": "busy", ...}} で断ってよい。下ろしていても成功にする |
 | GET /api/ai/about | 任意。{"engine": "...", "version": "...", "model": "...", "license": "...", "credits": []} |
-| GET /api/ai/image | 任意。エンジンが受ける steps・negative・最小の辺 (下の「エンジンが受けるもの」)。無ければ 404 でよい |
+| GET /api/ai/image | 任意。エンジンが受ける steps・negative・最小の辺・入力画像 (下の「エンジンが受けるもの」)。無ければ 404 でよい |
 | POST /api/ai/generate | ジョブを作る。202 {"job": <ジョブ>} |
 | GET /api/ai/jobs/{id} | ジョブの様子。200 <ジョブ> (job の入れ物は付けない) |
 | GET /api/ai/jobs/{id}/outputs/{index} | 終わったジョブの出力 index (0 から) の本体 |
@@ -53,7 +53,14 @@
 - steps: 受ける steps の一覧 (1〜200)。null や省略は「1〜200 のどれか、または言わない」。
 - negative: ネガティブプロンプトに効果があるか。false のエンジンは、文字の入った negative を 400 で断る。
 - min_side: 作れる最も小さい辺 (64〜4096 の 16 の倍数)。
+- image_input: 入力画像からも作れるか (img2img・画像の編集)。true のエンジンだけに、下の「入力画像付きの要求」が届く。省けば「作れない」。
 応答: 202 {"job": <ジョブ>}。120 秒以内に返すこと。
+
+入力画像付きの要求 (`image_input: true` のエンジンだけ): `POST /api/ai/generate` を `multipart/form-data` でも送る。欄は `options` (上の JSON を文字列で。`strength` が加わることがある) と `image` (入力画像 1 つ)。
+- image: AI-Router の画像の子 (`ai_router_image`) が書き直した PNG (向きを直し、長辺を要求の長辺まで縮め、透明な所は白に合成した 8 ビット)。子が入っていない機械では、呼び手の PNG か JPEG がそのまま届く (8 MiB まで)。
+- strength: 入力画像からどれだけ離れてよいか。0 より大きく 1 以下 (1 は新しく描く)。省けばエンジンの既定。入力画像の無い JSON の要求には付かない。
+- width, height: 作る画像の寸法。入力画像と縦横比が違えば、エンジンが合わせ方 (切る・伸ばす) を決めてよい。
+- 入力画像を受けないエンジン (`image_input` を言わない) にこの形の要求が来たら、400 か 422 で断る。黙ってプロンプトだけで作ってはいけない。
 
 ## ジョブの形
   {"id": "4f0c2a9e", "state": "running", "progress": 0.42, "stage": "sampling", "error": null, "outputs": []}
@@ -96,7 +103,7 @@ curl で次を順に確かめる (BASE=http://127.0.0.1:9000)。
 
 ## 概要
 
-- AI-Router が `POST /v1/images/generations` (OpenAI 互換) を受けると、行 (`image-gen`) を選び、GPU の順番を取ってから (最大 600 秒待つ)、エンジンに 1 つのジョブを作ります。呼び手が切れたらジョブを `DELETE` で止めます。
+- AI-Router が `POST /v1/images/generations` (OpenAI 互換) か、入力画像付きの `POST /v1/images/edits` を受けると、行 (`image-gen`) を選び、GPU の順番を取ってから (最大 600 秒待つ)、エンジンに 1 つのジョブを作ります。呼び手が切れたらジョブを `DELETE` で止めます。
 - エンジンの出力は PNG だけです。`response_format` が `b64_json` なら AI-Router が読んで base64 にして返し、`url` ならファイルとして預かります。
 - AI-Router が OpenAI の欄から読んで捨てるもの (`quality`・`style`・`background`・`output_format`・`output_compression`・`moderation`・`user`) はエンジンに届きません。`negative_prompt`・`seed`・`steps` は届きます。
 
@@ -111,7 +118,7 @@ curl で次を順に確かめる (BASE=http://127.0.0.1:9000)。
 | `GET /api/ai/jobs/{id}/outputs/{index}` | ジョブが `done` になったあと 1 つずつ (待ち 600 秒) | 200 PNG |
 | `DELETE /api/ai/jobs/{id}` | 取り出したあと・取り消し・失敗・時間切れのとき (待ち 30 秒) | 204 (404 も成功と見る) |
 | `POST /api/ai/load` | 画像の生成では呼びません (ベンチマークだけが、時間を測る前に呼びます。`404`・`405` は気にしません)。省いてよい | 200 `{"status":"ok"}` |
-| `GET /api/ai/image` | 巡回のたびに任意で聞く (待ち 5 秒) | 200 `{"steps": [...], "negative": bool, "min_side": int}`。無い (404・405) か読めなければ何も言わない |
+| `GET /api/ai/image` | 巡回のたびに任意で聞く (待ち 5 秒) | 200 `{"steps": [...], "negative": bool, "min_side": int, "image_input": bool}`。無い (404・405) か読めなければ何も言わない |
 | `GET /api/ai/about` | `image-gen` では呼びません。任意 | 200 |
 
 ## 認証

@@ -1,6 +1,6 @@
 //! Image generation over HTTP, against an engine made in the tests.
 
-use crate::testing::{Env, WIDE_FILES};
+use crate::testing::{Env, Part, WIDE_FILES};
 use axum::http::StatusCode;
 use base64::Engine as _;
 use ai_router_core::ai_service_client::mock::{png_bytes, Behavior, MockEngine};
@@ -128,4 +128,37 @@ async fn an_engines_refusal_of_a_value_is_told_to_the_caller() {
     assert_eq!(small.code(), "engine_rejected");
     assert_eq!(ask(json!({"steps": 4})).await.status, StatusCode::OK, "what the engine takes is made");
     assert_eq!(r.engine.jobs(), 0, "a refused start made no job");
+}
+
+/// Pictures from an input picture (`/v1/images/edits`) go only to an engine that says it takes one: one
+/// that says nothing is refused with a code before anything is asked of it (never made from the prompt
+/// alone), one that says it does is sent the picture as the form's `image` and the strength in `options`.
+#[tokio::test]
+async fn pictures_from_an_input_picture_go_only_to_an_engine_that_takes_one() {
+    let r = rig(json!({})).await;
+    let token = r.env.token("app", WIDE_FILES);
+    let picture = png_bytes(32, 32);
+    let ask = |strength: &'static str| {
+        let (env, token, picture) = (&r.env, token.clone(), picture.clone());
+        async move {
+            let parts = [Part::Text("model", "pictures"), Part::Text("prompt", "the same, in watercolour"), Part::Text("size", "64x64"), Part::Text("strength", strength), Part::File("image", "a.png", &picture)];
+            env.post_form(&token, "/v1/images/edits", &[], &parts).await
+        }
+    };
+    r.env.learn().await;
+    let refused = ask("0.6").await;
+    assert_eq!((refused.status, refused.code().as_str()), (StatusCode::BAD_REQUEST, "image_input_not_supported"), "{}", refused.text());
+    assert_eq!(r.engine.requests("generate"), 0, "not made from the prompt alone");
+
+    r.engine.set(Behavior { polls_to_finish: 1, image: Some(json!({"image_input": true})), ..Behavior::default() });
+    r.env.learn().await;
+    assert_eq!(r.env.get(&token, "/v1/engines").await.json()["image-gen"]["image_input"], json!(true));
+    assert_eq!(ask("1.5").await.code(), "invalid_strength");
+    let made = ask("0.6").await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.text());
+    assert_eq!(made.json()["data"].as_array().map(Vec::len), Some(1));
+    let sent = r.engine.last_body("generate").unwrap();
+    assert_eq!((sent["prompt"].as_str(), sent["width"].as_u64()), (Some("the same, in watercolour"), Some(64)));
+    assert!((sent["strength"].as_f64().unwrap() - 0.6).abs() < 1e-6);
+    assert!(r.engine.last_audio("image").is_some_and(|bytes| bytes.starts_with(b"\x89PNG")), "the picture went as a PNG");
 }

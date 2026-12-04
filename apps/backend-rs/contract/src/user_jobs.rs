@@ -1,5 +1,5 @@
 //! A job as an app lists and follows it: what kind of work, how far it is, what
-//! it made (the app's conversions, upscales, separations and dubs). The
+//! it made (the app's conversions, upscales, separations, dubs and background removals). The
 //! TypeScript is written by this crate's test. The chat does not read it: the
 //! rows of the jobs it follows are `ChatJob` of `ai-host-contract`, of the same
 //! shape, so an app hands over its own rows as they are.
@@ -16,6 +16,8 @@ pub enum JobKind {
     Separation,
     /// The instrumental of a video's sound, for a dub (`dubbing`).
     Dubbing,
+    /// A picture with its background taken away (`background-removal`), beside the original.
+    BackgroundRemoval,
 }
 
 impl JobKind {
@@ -26,6 +28,7 @@ impl JobKind {
             JobKind::Upscale => "upscale",
             JobKind::Separation => "separation",
             JobKind::Dubbing => "dubbing",
+            JobKind::BackgroundRemoval => "background-removal",
         }
     }
 }

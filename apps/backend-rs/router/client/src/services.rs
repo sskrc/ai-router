@@ -219,7 +219,9 @@ impl RouterClient {
 
     // --------------------------------------------------------------- pictures
 
-    /// Make pictures from a prompt.
+    /// Make pictures from a prompt, and from `request.picture` when there is one (`POST /v1/images/edits`,
+    /// which only a row whose engine takes an input picture serves: `Engines::image_gen`'s `image_input`;
+    /// any other refuses with `400 image_input_not_supported`, never making it from the prompt alone).
     pub async fn generate_images(&self, request: &ImageRequest<'_>, options: &CallOptions) -> Result<Vec<GeneratedImage>> {
         let mut body = json!({"prompt": request.prompt, "n": request.count});
         for (field, value) in [
@@ -228,11 +230,22 @@ impl RouterClient {
             ("negative_prompt", request.negative_prompt.map(Value::from)),
             ("seed", request.seed.map(Value::from)),
             ("steps", request.steps.map(Value::from)),
+            ("strength", request.strength.map(Value::from)),
         ] {
             if let Some(value) = value {
                 body[field] = value;
             }
         }
+        let sent = match &request.picture {
+            Some(picture) => {
+                let mut form = with_upload(Form::new(), "image", picture.clone());
+                for (field, value) in body.as_object().into_iter().flatten() {
+                    form = form.text(field.clone(), value.as_str().map_or_else(|| value.to_string(), str::to_string));
+                }
+                self.request(Method::POST, "/v1/images/edits").multipart(form)
+            }
+            None => self.request(Method::POST, "/v1/images/generations").json(&body),
+        };
         #[derive(Deserialize)]
         struct Answer {
             data: Vec<Item>,
@@ -242,7 +255,7 @@ impl RouterClient {
             #[serde(default)]
             b64_json: Option<String>,
         }
-        let answer: Answer = self.call(options.apply(self.request(Method::POST, "/v1/images/generations").json(&body)), WORK_TIMEOUT).await?;
+        let answer: Answer = self.call(options.apply(sent), WORK_TIMEOUT).await?;
         answer
             .data
             .into_iter()
@@ -483,11 +496,15 @@ pub struct ImageRequest<'a> {
     pub negative_prompt: Option<&'a str>,
     pub seed: Option<u32>,
     pub steps: Option<u32>,
+    /// The input picture the pictures are made from (img2img); none: from the prompt alone.
+    pub picture: Option<Upload>,
+    /// How far the pictures may go from `picture` (more than 0, at most 1: a new picture); none: the engine's own.
+    pub strength: Option<f32>,
 }
 
 impl<'a> ImageRequest<'a> {
     pub fn new(prompt: &'a str) -> Self {
-        Self { model: None, prompt, count: 1, size: None, negative_prompt: None, seed: None, steps: None }
+        Self { model: None, prompt, count: 1, size: None, negative_prompt: None, seed: None, steps: None, picture: None, strength: None }
     }
 }
 
