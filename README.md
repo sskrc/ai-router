@@ -103,6 +103,15 @@ A1 で AI-Router からチャットの機能を外した版です (記録 [docs/
 - AI-Router のサーバー: `app` の型のトークンの方針が `video-gen`・`mesh-gen` を許す (`index` は許さない。**すでに作ったトークンの方針は、`apply-config` で当て直すまで変わらない**)。`kind: "video"`・`"mesh"` のジョブは、方針が許さないトークンには `403 service_not_allowed` です。行に `router_mode` (`openai` の行だけ) が増えた。
 - **順番 (破壊的)**: v0.4.0 以前の `ai-router-client` は、`ServiceKind` の知らない値 (`video-gen`・`mesh-gen`) を含む `capabilities` を読めない (知らない値を読み飛ばさない)。新しいクライアントは古い AI-Router の答えを読める。**取り込む側 (RAG-System。当時は ai-chat も) を先に v0.5.0 に替えてから、AI-Router を入れ替える**。
 
+### v0.11.0 の変更 (v0.10.0 から)
+
+入力画像から画像を作る道 (img2img) と、利用者のジョブの種類 `background-removal` を足した版です (記録 [docs/AI/prs/img2img-2026-12-04.md](docs/AI/prs/img2img-2026-12-04.md)・[docs/AI/prs/release-v0-11-0-2026-12-04.md](docs/AI/prs/release-v0-11-0-2026-12-04.md))。
+
+- AI-Router のサーバー: `POST /v1/images/edits` (multipart の `image`・`prompt`・`strength` ほか、答えは `generations` と同じ)。入力画像を受けるとエンジンが言った行 (`GET /api/ai/image` の `image_input`) だけに送り、受けない行は `400 image_input_not_supported`。`GET /v1/engines` の `image-gen` に `image_input`。エンジンの約束: `image_input: true` のエンジンには `POST /api/ai/generate` を multipart (`options`・`image`) でも送る。
+- `ai-contract`: `JobKind::BackgroundRemoval` (`"background-removal"`)。**`JobKind` を `_` 無しで全部挙げる `match` は、取り込むとコンパイルが止まる。**
+- `ai-router-core`: `ImageCapabilities::image_input`・`ImageRequest::strength`・`AiService::generate_image_from`。
+- `ai-router-client`: `ImageRequest` の `picture`・`strength` (`picture` があると `/v1/images/edits` へ)、`ImageEngines::image_input`。`ImageRequest`・`ImageEngines` を欄を全部書いて作るところは、欄を足す。
+
 ### v0.10.0 の変更 (v0.9.0 から)
 
 画像の背景を消す BiRefNet を足した版です (記録 [docs/AI/prs/birefnet-background-removal-2026-12-01.md](docs/AI/prs/birefnet-background-removal-2026-12-01.md)・[docs/AI/prs/release-v0-10-0-2026-12-01.md](docs/AI/prs/release-v0-10-0-2026-12-01.md))。
