@@ -23,6 +23,8 @@
 //! (`openai_compat::convert_messages`, `anthropic_compat::convert_messages`).
 
 use crate::anthropic_compat as ant;
+use crate::chat_error::{failure_of_status, ChatError, ChatFailure};
+use crate::http::{within_idle, INFERENCE_REQUEST_TIMEOUT, INFERENCE_STREAM_IDLE};
 use crate::llm_call::{self, CallCheck, CallField, CallOptions, FinishReason};
 use crate::ollama::{Ollama, OllamaError, PullModel, ShowCache};
 use crate::openai_compat as oai;
@@ -1020,6 +1022,9 @@ pub struct LlmClient {
     /// How an Anthropic row is sent the system messages among the
     /// conversation ([`with_system_messages`](Self::with_system_messages)).
     system_messages: ant::SystemMessages,
+    /// How long a streamed call may go without a byte
+    /// ([`with_stream_idle`](Self::with_stream_idle)).
+    stream_idle: Duration,
 }
 
 /// One chat call as it is sent (twice when the thinking field is refused).
@@ -1042,7 +1047,17 @@ impl LlmClient {
             options: CallOptions::default(),
             drafted: Drafted::default(),
             system_messages: ant::SystemMessages::Joined,
+            stream_idle: INFERENCE_STREAM_IDLE,
         }
+    }
+
+    /// The same row, its streamed [`chat`](Self::chat) calls given up after
+    /// `idle` without a byte from the model's server (before the head, between
+    /// the pieces); [`INFERENCE_STREAM_IDLE`] unless it is told. There is no
+    /// time for a whole stream (stream-whole-timeout-2026-12-09.md).
+    pub fn with_stream_idle(mut self, idle: Duration) -> Self {
+        self.stream_idle = idle;
+        self
     }
 
     /// The same row, its [`chat`](Self::chat) calls sending an Anthropic row
@@ -1380,10 +1395,10 @@ impl LlmClient {
         stream: bool,
         sink: &mut impl ReplySink,
         stop: impl Future<Output = ()>,
-    ) -> Result<AssistantReply, String> {
+    ) -> Result<AssistantReply, ChatError> {
         tokio::pin!(stop);
         if let Some(field) = self.row.provider.check_call(&self.options).unsupported.first() {
-            return Err(format!("the {} row cannot take {}", self.row.provider.as_str(), field.as_str()));
+            return Err(ChatError::refused(format!("the {} row cannot take {}", self.row.provider.as_str(), field.as_str())));
         }
         // The server's facts, and the pull of a model it lacks, are under the
         // turn's stop as the reply is: a stopped turn does not wait out a
@@ -1426,8 +1441,8 @@ impl LlmClient {
         call: &ChatCall<'_>,
         sink: &mut impl ReplySink,
         stop: impl Future<Output = ()>,
-    ) -> Result<AssistantReply, String> {
-        let model = self.model()?;
+    ) -> Result<AssistantReply, ChatError> {
+        let model = self.model().map_err(ChatError::refused)?;
         let ChatCall { facts, messages, tools, stream, thinking, wire } = *call;
         tokio::pin!(stop);
         match &self.server.wire {
@@ -1457,7 +1472,16 @@ impl LlmClient {
                 crate::ollama::apply_thinking(&mut body, thinking);
                 let mut retried_missing_model = false;
                 let response = loop {
-                    match ollama.chat_stream(&body, crate::http::INFERENCE_REQUEST_TIMEOUT).await {
+                    // A stream is given up when it goes silent, not at a time for
+                    // the whole of it (stream-whole-timeout-2026-12-09.md).
+                    let asked = match stream {
+                        true => within_idle(self.stream_idle, ollama.chat_stream(&body, None)).await,
+                        false => Some(ollama.chat_stream(&body, Some(INFERENCE_REQUEST_TIMEOUT)).await),
+                    };
+                    let Some(asked) = asked else {
+                        return Err(silent_stream("ollama chat failed", self.stream_idle));
+                    };
+                    match asked {
                         Ok(response) => break response,
                         // A model removed since the `/api/show` above: pulled once more.
                         Err(OllamaError::Missing) if !retried_missing_model => {
@@ -1468,10 +1492,11 @@ impl LlmClient {
                                 _ = &mut stop => return Ok(AssistantReply::default()),
                             }
                         }
-                        Err(error) => return Err(format!("ollama chat failed: {error}")),
+                        Err(OllamaError::Refused(status, message)) => return Err(ChatError::of_status(status, format!("ollama chat failed: HTTP {status}: {message}"))),
+                        Err(error) => return Err(ChatError::broken(format!("ollama chat failed: {error}"))),
                     }
                 };
-                read_ollama_reply(response, stream, num_ctx, sink, &mut stop).await
+                read_ollama_reply(response, stream, num_ctx, self.stream_idle, sink, &mut stop).await
             }
             Wire::OpenAi { http, endpoint } => {
                 let mut body = oai::build_chat_body(&oai::ChatBody {
@@ -1485,9 +1510,9 @@ impl LlmClient {
                 llm_call::apply_openai(&self.options, &mut body, tools.is_some_and(|tools| !tools.is_empty()));
                 oai::apply_thinking(&mut body, thinking, wire);
                 let reply = if stream {
-                    stream_openai_reply(http, endpoint, model, &body, self.stated_window(facts), &self.drafted, sink, &mut stop).await?
+                    stream_openai_reply(http, endpoint, model, &body, self.stated_window(facts), &self.drafted, self.stream_idle, sink, &mut stop).await?
                 } else {
-                    oai::chat_completion(http, endpoint, &body, crate::http::INFERENCE_REQUEST_TIMEOUT).await?
+                    oai::chat_completion(http, endpoint, &body, INFERENCE_REQUEST_TIMEOUT).await?
                 };
                 Ok(AssistantReply::from_wire(reply, self.stated_window(facts)))
             }
@@ -1500,7 +1525,10 @@ impl LlmClient {
                 }
                 llm_call::apply_anthropic(&self.options, &mut body, tools.is_some_and(|tools| !tools.is_empty()));
                 let mut call = ant::MessageCall {
-                    timeout: Some(crate::http::INFERENCE_REQUEST_TIMEOUT),
+                    // Silence ends a stream, the time of the whole call one that
+                    // is not streamed (stream-whole-timeout-2026-12-09.md).
+                    idle: stream.then_some(self.stream_idle),
+                    timeout: (!stream).then_some(INFERENCE_REQUEST_TIMEOUT),
                     window: self.stated_window(facts),
                     drafted: self.drafted.clone(),
                     ..Default::default()
@@ -1508,7 +1536,7 @@ impl LlmClient {
                 if let Some(beta) = ant::beta_of(&body) {
                     call.headers.insert("anthropic-beta", reqwest::header::HeaderValue::from_static(beta));
                 }
-                let mut reply = ant::send_message(http, endpoint, &body, &call, sink, &mut stop).await.map_err(|error| error.text(model))?.reply;
+                let mut reply = ant::send_message(http, endpoint, &body, &call, sink, &mut stop).await.map_err(|error| anthropic_failure(&error, model))?.reply;
                 ant::bind_blocks(&mut reply, &body, &self.row.id);
                 Ok(AssistantReply::from_wire(reply, self.stated_window(facts)))
             }
@@ -1644,9 +1672,10 @@ async fn read_ollama_reply(
     response: reqwest::Response,
     stream: bool,
     num_ctx: u64,
+    idle: Duration,
     sink: &mut impl ReplySink,
     stop: impl Future<Output = ()>,
-) -> Result<AssistantReply, String> {
+) -> Result<AssistantReply, ChatError> {
     let failed = |error: String| format!("ollama chat failed: {error}");
     let tool_calls_of = |message: Option<&serde_json::Map<String, Value>>| -> Vec<ToolCall> {
         message
@@ -1678,13 +1707,13 @@ async fn read_ollama_reply(
     let mut last_chunk: Option<Value> = None;
     tokio::pin!(stop);
     while let Some(item) = tokio::select! {
-        item = body.next() => item,
+        item = within_idle(idle, body.next()) => item.ok_or_else(|| silent_stream("ollama chat failed", idle))?,
         _ = &mut stop => None,
     } {
         let bytes = item.map_err(|error| error.to_string())?;
         received = received.saturating_add(bytes.len());
         if received > crate::http::AI_STREAM_MAX_BYTES {
-            return Err(failed(format!("the stream is longer than {} bytes", crate::http::AI_STREAM_MAX_BYTES)));
+            return Err(failed(format!("the stream is longer than {} bytes", crate::http::AI_STREAM_MAX_BYTES)).into());
         }
         for line in buffer.push(&bytes).map_err(|error| failed(error.to_string()))? {
             let Ok(parsed) = serde_json::from_str::<Value>(line.trim()) else {
@@ -1713,6 +1742,26 @@ async fn read_ollama_reply(
     Ok(reply)
 }
 
+/// A stream that went `idle` without a byte.
+fn silent_stream(what: &str, idle: Duration) -> ChatError {
+    let span = match idle < Duration::from_secs(1) {
+        true => format!("{} ms", idle.as_millis()),
+        false => format!("{} s", idle.as_secs()),
+    };
+    ChatError::silent(format!("{what}: nothing came for {span}"))
+}
+
+/// An Anthropic call's failure, of its kind: a refusal by its status, the
+/// silence as silence, the rest broken.
+fn anthropic_failure(error: &ant::MessageError, model: &str) -> ChatError {
+    let failure = match error {
+        ant::MessageError::Refused { status, .. } => failure_of_status(*status),
+        ant::MessageError::Silent(_) => ChatFailure::Silent,
+        _ => ChatFailure::Broken,
+    };
+    ChatError { said: error.text(model), failure }
+}
+
 /// A streamed `POST /chat/completions`, its deltas to `sink` as they arrive,
 /// with drafts of the calls of the tools `drafted` names.
 async fn stream_openai_reply(
@@ -1722,29 +1771,32 @@ async fn stream_openai_reply(
     body: &Value,
     context_length: Option<u64>,
     drafted: &Drafted,
+    idle: Duration,
     sink: &mut impl ReplySink,
     stop: impl Future<Output = ()>,
-) -> Result<oai::ChatReply, String> {
-    let response = oai::request(http, reqwest::Method::POST, endpoint, "chat/completions")
-        .json(body)
-        .timeout(crate::http::INFERENCE_REQUEST_TIMEOUT)
-        .send()
+) -> Result<oai::ChatReply, ChatError> {
+    // No time for the whole call: it cut an answer that was still coming
+    // (stream-whole-timeout-2026-12-09.md). Silence ends it, before the head
+    // and between the pieces.
+    let sent = oai::request(http, reqwest::Method::POST, endpoint, "chat/completions").json(body).send();
+    let response = within_idle(idle, sent)
         .await
+        .ok_or_else(|| silent_stream(&format!("openai-compatible chat request failed for {model}"), idle))?
         .map_err(|error| format!("openai-compatible chat request failed for {model}: {error}"))?;
     let status = response.status();
     if !status.is_success() {
-        let text = crate::http::read_error_body(response).await;
-        return Err(oai::error_text(status, &text, model));
+        let text = within_idle(idle, crate::http::read_error_body(response)).await.unwrap_or_default();
+        return Err(ChatError::of_status(status, oai::error_text(status, &text, model)));
     }
     let mut accumulator = oai::StreamAccumulator::drafting(drafted.clone());
     let mut bytes = response.bytes_stream();
     let mut sent_content_len = 0usize;
     tokio::pin!(stop);
     while let Some(item) = tokio::select! {
-        item = bytes.next() => item,
+        item = within_idle(idle, bytes.next()) => item.ok_or_else(|| silent_stream(&format!("openai-compatible chat failed for {model}"), idle))?,
         _ = &mut stop => None,
     } {
-        let chunk = item.map_err(|error| error.to_string())?;
+        let chunk = item.map_err(|error| format!("openai-compatible chat failed for {model}: {error}"))?;
         for event in accumulator.push(&chunk) {
             match event {
                 oai::StreamEvent::Content(text) => {
@@ -1765,7 +1817,7 @@ async fn stream_openai_reply(
     }
     let reply = accumulator.finish();
     if let Some(error) = reply.error.as_deref() {
-        return Err(format!("openai-compatible chat failed for {model}: {error}"));
+        return Err(ChatError::broken(format!("openai-compatible chat failed for {model}: {error}")));
     }
     // `finish` applies a last line the server cut off before its newline
     // without handing the delta back; the streamed answer is the only copy on
@@ -2419,6 +2471,76 @@ mod tests {
 
     /// SD-23: an Ollama that never ends a line, never ends the stream, or
     /// never ends a body is cut off with an error at the limit.
+    /// A streamed answer that goes on coming is not cut however long it takes
+    /// in all; one that goes silent is given up, as silence; a refusal of the
+    /// request and a server's failure are told apart. Each family of wire
+    /// (stream-whole-timeout-2026-12-09.md: a limit on the whole call cut a
+    /// page of HTML at ten minutes).
+    #[tokio::test]
+    async fn a_stream_is_given_up_by_its_silence_not_by_its_length() {
+        use axum::routing::post;
+        use futures::StreamExt as _;
+        type Piece = Result<bytes::Bytes, std::convert::Infallible>;
+        const IDLE: Duration = Duration::from_millis(300);
+        // Each family's pieces of "0 1 2 … 11", and its end.
+        fn pieces(family: &str) -> (Vec<String>, String) {
+            let words: Vec<String> = (0..12).map(|i| format!("{i} ")).collect();
+            match family {
+                "openai" => (words.iter().map(|word| format!("data: {}\n\n", json!({"choices": [{"index": 0, "delta": {"content": word}}]}))).collect(), "data: [DONE]\n\n".to_string()),
+                "ollama" => (words.iter().map(|word| format!("{}\n", json!({"message": {"content": word}, "done": false}))).collect(), format!("{}\n", json!({"message": {"content": ""}, "done": true}))),
+                _ => (
+                    std::iter::once(format!("data: {}\n\n", json!({"type": "message_start", "message": {"usage": {"input_tokens": 1}}})))
+                        .chain(words.iter().map(|word| format!("data: {}\n\n", json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": word}}))))
+                        .collect(),
+                    format!("data: {}\n\ndata: {}\n\n", json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 12}}), json!({"type": "message_stop"})),
+                ),
+            }
+        }
+        // `mode`: "slow" (a piece every 100 ms, 1.2 s in all, four times the
+        // limit), "hung" (the first piece, then nothing), or a status.
+        fn answer(family: &'static str, mode: &'static str) -> axum::response::Response {
+            let (pieces, end) = pieces(family);
+            let body = match mode {
+                "slow" => axum::body::Body::from_stream(
+                    futures::stream::iter(pieces)
+                        .then(|piece| async move {
+                            tokio::time::sleep(Duration::from_millis(100)).await;
+                            Ok::<_, std::convert::Infallible>(bytes::Bytes::from(piece))
+                        })
+                        .chain(futures::stream::once(async move { Ok(bytes::Bytes::from(end)) })),
+                ),
+                "hung" => axum::body::Body::from_stream(futures::stream::once(async move { Piece::Ok(bytes::Bytes::from(pieces[0].clone())) }).chain(futures::stream::pending())),
+                status => return axum::response::Response::builder().status(status.parse::<u16>().unwrap()).body(axum::body::Body::from("{\"error\": {\"message\": \"no\"}}")).unwrap(),
+            };
+            axum::response::Response::builder().header("content-type", "text/event-stream").body(body).unwrap()
+        }
+        async fn chat(family: &'static str, mode: &'static str) -> Result<AssistantReply, ChatError> {
+            let app = axum::Router::new()
+                .route("/api/show", post(|| async { axum::Json(json!({"model_info": {}})) }))
+                .route("/api/chat", post(move || async move { answer("ollama", mode) }))
+                .route("/v1/chat/completions", post(move || async move { answer("openai", mode) }))
+                .route("/v1/messages", post(move || async move { answer("anthropic", mode) }));
+            let url = serve(app).await;
+            let url = if family == "openai" { format!("{url}/v1") } else { url };
+            let client = LlmClient::new(&row(json!({"service": family, "url": url, "model": "m", "context_length": 1000})), &http()).with_stream_idle(IDLE);
+            client.chat(&ModelCatalog::new(NoPull), vec![json!({"role": "user", "content": "x"})], None, true, &mut (), std::future::pending()).await
+        }
+        for family in ["openai", "ollama", "anthropic"] {
+            let started = Instant::now();
+            let reply = chat(family, "slow").await.unwrap_or_else(|error| panic!("{family}: {error}"));
+            assert_eq!(reply.content.split_whitespace().count(), 12, "{family}: the whole answer, {:?} in all", started.elapsed());
+            assert!(started.elapsed() > IDLE * 3, "{family}: longer than the limit in all");
+
+            let error = chat(family, "hung").await.unwrap_err();
+            assert_eq!(error.failure, ChatFailure::Silent, "{family}: {error}");
+            assert!(error.contains("nothing came for 300 ms"), "{family}: {error}");
+
+            assert_eq!(chat(family, "400").await.unwrap_err().failure, ChatFailure::Refused, "{family}: the request is refused again");
+            assert_eq!(chat(family, "500").await.unwrap_err().failure, ChatFailure::Broken, "{family}: may pass asked again");
+            assert_eq!(chat(family, "429").await.unwrap_err().failure, ChatFailure::Broken, "{family}: the rate, not the request");
+        }
+    }
+
     #[tokio::test]
     async fn an_endless_ollama_reply_is_cut_off_with_an_error() {
         use axum::routing::post;
@@ -2434,7 +2556,7 @@ mod tests {
                 );
             serve(app).await
         }
-        async fn chat(url: String, stream: bool) -> Result<AssistantReply, String> {
+        async fn chat(url: String, stream: bool) -> Result<AssistantReply, ChatError> {
             let client = LlmClient::new(&row(json!({"service": "ollama", "url": url, "model": "m"})), &http());
             client.chat(&ModelCatalog::new(NoPull), vec![], None, stream, &mut (), std::future::pending()).await
         }

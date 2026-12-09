@@ -1066,7 +1066,8 @@ pub async fn chat_completion(
     endpoint: &Endpoint,
     body: &Value,
     timeout: Duration,
-) -> Result<ChatReply, String> {
+) -> Result<ChatReply, crate::chat_error::ChatError> {
+    use crate::chat_error::ChatError;
     let model = body
         .get("model")
         .and_then(Value::as_str)
@@ -1077,11 +1078,11 @@ pub async fn chat_completion(
         .timeout(timeout)
         .send()
         .await
-        .map_err(|error| format!("openai-compatible chat request failed for {model}: {error}"))?;
+        .map_err(|error| ChatError::broken(format!("openai-compatible chat request failed for {model}: {error}")))?;
     let status = response.status();
     if !status.is_success() {
         let text = crate::http::read_error_body(response).await;
-        return Err(error_text(status, &text, &model));
+        return Err(ChatError::of_status(status, error_text(status, &text, &model)));
     }
     let text = crate::http::read_text_capped(
         response,
@@ -1091,7 +1092,7 @@ pub async fn chat_completion(
     .map_err(|error| format!("openai-compatible chat failed for {model}: {error}"))?;
     let payload: Value = serde_json::from_str(&text)
         .map_err(|error| format!("openai-compatible chat returned invalid JSON: {error}"))?;
-    parse_non_stream(&payload)
+    Ok(parse_non_stream(&payload)?)
 }
 
 /// One image + prompt → caption text, non-stream. One call for every
@@ -1123,7 +1124,7 @@ pub async fn caption_image(
         max_tokens: None,
         stream: false,
     });
-    let reply = chat_completion(client, endpoint, &body, timeout).await?;
+    let reply = chat_completion(client, endpoint, &body, timeout).await.map_err(String::from)?;
     let text = reply.content.trim();
     if !text.is_empty() {
         return Ok(text.to_string());

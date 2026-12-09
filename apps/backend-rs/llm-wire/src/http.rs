@@ -20,7 +20,25 @@ use std::time::Duration;
 /// minutes, so this is deliberately generous — the point is only that a
 /// wedged server eventually releases the caller instead of pinning the
 /// request (and its runtime task) forever.
+///
+/// Not a streamed call's: a limit on the whole call cut a stream that was
+/// still coming, at ten minutes of a long answer (a page of HTML written into
+/// one tool call on a slow row), and the reader said only "error decoding
+/// response body" (stream-whole-timeout-2026-12-09.md). A stream has
+/// [`INFERENCE_STREAM_IDLE`] instead.
 pub const INFERENCE_REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// How long a streamed inference call may go without a byte from the model's
+/// server: before the answer's head (the prompt read, a model loaded), and
+/// between the pieces after it. Each byte starts it again, so an answer that
+/// goes on coming is not cut however long it is; a server that hangs is given
+/// up after this.
+pub const INFERENCE_STREAM_IDLE: Duration = Duration::from_secs(600);
+
+/// `future`, given up after `idle` with nothing.
+pub async fn within_idle<T>(idle: Duration, future: impl std::future::Future<Output = T>) -> Option<T> {
+    tokio::time::timeout(idle, future).await.ok()
+}
 
 /// One non-streaming body: JSON of a chat reply, a list of models, a caption.
 /// Replies are text; this is far above any of them.

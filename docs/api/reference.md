@@ -219,7 +219,7 @@ curl -fsS -H "Authorization: Bearer $AI_ROUTER_TOKEN" $AI_ROUTER_URL/v1/capabili
 - ヘッダ `X-AI-Class` は最初のバイトの前に付きます。
 - 呼び手が接続を切ると、行への呼び出しも止まり、枠と同時実行の数は返ります。
 - `X-AI-Wait-Events: 1` を付けると、待つ間の知らせが流れます。`stage` が `slot` (行の枠)・`queue` (GPU の順番。モデルを切り替える待ち)・`loading` (モデルの読み込み)。OpenAI の形は SSE のコメント行 `: ai_router_wait {"type":"ai_router_wait","stage":"queue","ahead":2,"done":false}`、Anthropic の形は `event: ai_router_wait`。標準の SDK は読み飛ばします。状態が変わるたびに出し、各 stage の待ちが終われば `"done":true` を 1 回出します (`loading` は `ahead` を持たず、モデルが最初の言葉を言うところまで)。検索のあとの段で待つときも出ます。付けない要求の流れは変わりません。音・画像の同期の API (`/v1/audio/*`・`/v1/images/generations`・OCR ほか) は、本文が音・画像なので待ちの知らせを流しません。
-- 200 のあとの失敗 (`rows_busy`・`model_busy`・`upstream_error`) は、OpenAI の形は `data: {"error": {…}}` と `data: [DONE]`、Anthropic の形は `event: error` で言います。知らせを出していなければ、HTTP の 503・502 のままです。
+- 200 のあとの失敗 (`rows_busy`・`model_busy`・`upstream_error`・`upstream_refused`・`upstream_silent`) は、OpenAI の形は `data: {"error": {…}}` と `data: [DONE]`、Anthropic の形は `event: error` で言います。知らせを出していなければ、HTTP の 503・502 のままです。
 
 ### 3.6 チャット POST /v1/chat/completions
 
@@ -610,6 +610,8 @@ curl -fsS $AI_ROUTER_URL/v1/images/background-removal -H "Authorization: Bearer 
 | 422 | `invalid_kana` | `kana: true` の読み上げの記法を、ラッパーが読めない。誤りの位置は `error.problems` (3.9) | × (直して送る) |
 | 422 | `engine_rejected` | エンジンが、頼んだ値を `400`・`422` で断った (範囲外の `steps`・効かない `negative_prompt`・最小より小さい辺・声の誤りでない読み上げの値など)。エンジンの言葉は `error.detail` に `<エンジンの code>: <message>` で入る (300 字まで、URL・パスは `<removed>`)。画像の生成・読み上げ・OCR などの同期の呼び出しで、エンジンの code が付いた断りのとき | × (値を直してから) |
 | 502 | `upstream_error` | 行のサーバーが失敗した (エンジンの `401`・`404`・`409`・`5xx`・code の無い 4xx・接続の失敗。中身は答えにもログにも出さない) | ○ (数回まで) |
+| 502 | `upstream_refused` | チャットで、行のモデルのサーバーが要求そのものを断った (`408`・`429` を除く 4xx。読めない画像・窓を超えた入力など)、または行がその要求を受けられない。同じ要求は同じに断られる (v0.11.1) | × (要求を直す) |
+| 502 | `upstream_silent` | チャットで、行のモデルのサーバーが 600 秒なにも送らなかった (答えの頭の前・流れの途中)。流れ続ける答えは長さで切らない (v0.11.1) | × (すぐには送らない) |
 | 500 | `internal` | ルーター自身の不具合 (ログに出る) | ○ (数回まで) |
 
 ## 5. 上限の一覧

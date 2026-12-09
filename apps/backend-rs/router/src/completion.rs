@@ -46,6 +46,7 @@ use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
+use llm_wire::chat_error::{ChatError, ChatFailure};
 use parking_lot::Mutex;
 use ai_router_core::arbiter::gpu::LeaseClass;
 use ai_router_core::config::LlmModel;
@@ -371,10 +372,26 @@ pub(crate) async fn load_tables(state: &AppState) -> Result<(Vec<ai_router_core:
 
 /// What a request failed with at its model's server: said in the log with
 /// the row (never the request), and to the caller as a code.
-fn upstream_failed(row: &LlmModel, error: &str) -> ApiError {
-    let said: String = error.chars().take(200).collect();
+fn upstream_failed(row: &LlmModel, error: &ChatError) -> ApiError {
+    ApiError::new(StatusCode::BAD_GATEWAY, upstream_said(row, error))
+}
+
+/// A row's failure in the log, and its code for the caller: whether the same
+/// request asked again may pass (stream-whole-timeout-2026-12-09.md).
+///
+/// - `upstream_refused`: the model's server refused the request (a 4xx other
+///   than 408 and 429), or the row cannot take it. It is refused again.
+/// - `upstream_silent`: the model's server said nothing for the idle limit.
+/// - `upstream_error`: the rest (not reached, a 5xx, a stream that broke off).
+///   Asked again, it may pass.
+fn upstream_said(row: &LlmModel, error: &ChatError) -> &'static str {
+    let said: String = error.said.chars().take(200).collect();
     tracing::warn!(row = %row.id, error = %said, "a row failed a chat request");
-    ApiError::new(StatusCode::BAD_GATEWAY, "upstream_error")
+    match error.failure {
+        ChatFailure::Refused => "upstream_refused",
+        ChatFailure::Silent => "upstream_silent",
+        ChatFailure::Broken => "upstream_error",
+    }
 }
 
 pub async fn chat_completions(State(state): State<AppState>, Extension(principal): Extension<Principal>, headers: HeaderMap, body: Bytes) -> Result<Response, ApiError> {
@@ -693,9 +710,7 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
             let reply = match finished {
                 Ok(reply) => reply,
                 Err(error) => {
-                    let said: String = error.chars().take(200).collect();
-                    tracing::warn!(row = %task_row.id, error = %said, "a row failed a chat request");
-                    let _ = sender.send(Piece::Failed).await;
+                    let _ = sender.send(Piece::Failed(upstream_said(&task_row, &error))).await;
                     return;
                 }
             };
@@ -734,7 +749,7 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
     // caller asked to be told of is a piece: what fails after it is an event.
     let first = receiver.recv().await.ok_or_else(|| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal"))?;
     match first {
-        Piece::Failed => return Err(ApiError::new(StatusCode::BAD_GATEWAY, "upstream_error")),
+        Piece::Failed(code) => return Err(ApiError::new(StatusCode::BAD_GATEWAY, code)),
         Piece::Refused(refused) => return Err(refused),
         _ => {}
     }
@@ -771,8 +786,13 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
                     events.finished = true;
                     events.writer.fail(refused.code())
                 }
-                // A reply that broke off, or a task that is gone without saying.
-                Some(Piece::Failed) | None => {
+                // The row's failure, of its kind (`upstream_said`).
+                Some(Piece::Failed(code)) => {
+                    events.finished = true;
+                    events.writer.fail(code)
+                }
+                // A task that is gone without saying.
+                None => {
                     events.finished = true;
                     events.writer.fail("upstream_error")
                 }
@@ -817,7 +837,8 @@ enum Piece {
     /// A block the router made: a search's results.
     Block(Value),
     Done(AssistantReply),
-    Failed,
+    /// The row failed: its code (`upstream_said`).
+    Failed(&'static str),
 }
 
 /// What a step is sent: the conversation and the tools, taken whole for a

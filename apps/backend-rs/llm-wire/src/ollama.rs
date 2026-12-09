@@ -36,6 +36,8 @@ const SHOW_TTL: Duration = Duration::from_secs(60);
 pub enum OllamaError {
     /// The model is not on that server: a pull makes it.
     Missing,
+    /// The server answered with this status, not a success: what it said.
+    Refused(reqwest::StatusCode, String),
     Failed(String),
 }
 
@@ -43,6 +45,7 @@ impl std::fmt::Display for OllamaError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             OllamaError::Missing => write!(f, "the model is not on the Ollama server"),
+            OllamaError::Refused(status, message) => write!(f, "HTTP {status}: {message}"),
             OllamaError::Failed(message) => write!(f, "{message}"),
         }
     }
@@ -131,20 +134,22 @@ impl Ollama {
             .await
             .map_err(|error| OllamaError::Failed(error.to_string()))?;
         Self::reply(response).await.map_err(|error| match error {
-            OllamaError::Failed(message) => OllamaError::Failed(format!("ollama show failed for {model}: {message}")),
-            missing => missing,
+            OllamaError::Missing => OllamaError::Missing,
+            other => OllamaError::Failed(format!("ollama show failed for {model}: {other}")),
         })
     }
 
     /// `POST /api/chat` with `stream: false` in `body`: the whole answer.
     pub async fn chat(&self, body: &Value, timeout: Duration) -> Result<Value, OllamaError> {
-        let response = self.post_chat(body, timeout).await?;
+        let response = self.post_chat(body, Some(timeout)).await?;
         Self::reply(response).await
     }
 
     /// `POST /api/chat` with `stream: true` in `body`: the response, its
-    /// status checked, for the caller to read line by line.
-    pub async fn chat_stream(&self, body: &Value, timeout: Duration) -> Result<reqwest::Response, OllamaError> {
+    /// status checked, for the caller to read line by line. `timeout`: how long
+    /// the whole call may take, `None` for none (a stream is given up when it
+    /// goes silent, by its reader: `http::INFERENCE_STREAM_IDLE`).
+    pub async fn chat_stream(&self, body: &Value, timeout: Option<Duration>) -> Result<reqwest::Response, OllamaError> {
         let response = self.post_chat(body, timeout).await?;
         if response.status().is_success() {
             return Ok(response);
@@ -152,10 +157,12 @@ impl Ollama {
         Err(Self::refusal(response).await)
     }
 
-    async fn post_chat(&self, body: &Value, timeout: Duration) -> Result<reqwest::Response, OllamaError> {
-        self.request(reqwest::Method::POST, "api/chat")
-            .json(body)
-            .timeout(timeout)
+    async fn post_chat(&self, body: &Value, timeout: Option<Duration>) -> Result<reqwest::Response, OllamaError> {
+        let request = self.request(reqwest::Method::POST, "api/chat").json(body);
+        match timeout {
+            Some(timeout) => request.timeout(timeout),
+            None => request,
+        }
             .send()
             .await
             .map_err(|error| OllamaError::Failed(error.to_string()))
@@ -189,7 +196,7 @@ impl Ollama {
 
     pub async fn unload(&self, model: &str, timeout: Duration) -> Result<(), String> {
         let body = json!({ "model": model, "messages": [], "keep_alive": 0, "stream": false });
-        let response = self.post_chat(&body, timeout).await.map_err(|error| error.to_string())?;
+        let response = self.post_chat(&body, Some(timeout)).await.map_err(|error| error.to_string())?;
         if response.status().is_success() {
             Ok(())
         } else {
@@ -280,7 +287,7 @@ impl Ollama {
         if is_missing_model(status, &body) {
             OllamaError::Missing
         } else {
-            OllamaError::Failed(format!("HTTP {status}: {}", error_text(&body)))
+            OllamaError::Refused(status, error_text(&body))
         }
     }
 }
@@ -522,10 +529,10 @@ pub async fn ensure_model<P: PullModel>(ollama: &Ollama, shows: &ShowCache, pull
             tracing::info!(model, "Ollama model is ready");
             ollama.show(model, Duration::from_secs(20)).await.map_err(|error| match error {
                 OllamaError::Missing => format!("Ollama model was pulled but is still unavailable: {}", model.trim()),
-                OllamaError::Failed(message) => message,
+                other => other.to_string(),
             })?
         }
-        Err(OllamaError::Failed(message)) => return Err(message),
+        Err(other) => return Err(other.to_string()),
     };
     shows.put(ollama.base_url(), model, &show);
     Ok(show)

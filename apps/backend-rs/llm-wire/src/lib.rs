@@ -10,6 +10,7 @@
 //! makes no HTTP client of its own (`guards.rs`).
 
 pub mod anthropic_compat;
+pub mod chat_error;
 pub mod http;
 mod keyed_locks;
 pub mod llm;

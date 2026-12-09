@@ -311,7 +311,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 `capabilities` の `rows` (LLM の行。束も 1 行) にも、同じ欄が同じ値で出ます (同じ関数から取ります。サーバー側の道具は `web_search` の真偽)。
 
-サブエージェントを走らせる呼び手 (チャットサーバー) は、子に渡す行と束を、ここと `capabilities` から選びます: 死活 (`state`)・画像・思考と深さ・窓・ツール・公開 API か (`external`)。ルーターはどの行にも要求の `tools` を渡します。`tools` が `false` の行に渡すと、Ollama は断り (`502 upstream_error`)、llama-server は受けますが、雛形がツールを扱わないので呼び出しは期待できません。
+サブエージェントを走らせる呼び手 (チャットサーバー) は、子に渡す行と束を、ここと `capabilities` から選びます: 死活 (`state`)・画像・思考と深さ・窓・ツール・公開 API か (`external`)。ルーターはどの行にも要求の `tools` を渡します。`tools` が `false` の行に渡すと、Ollama は断り (`502 upstream_refused`)、llama-server は受けますが、雛形がツールを扱わないので呼び出しは期待できません。
 
 ### POST /v1/chat/completions・POST /v1/messages
 
@@ -360,7 +360,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
     | `tool_choice` の `required`・名指し | `tool_choice` | 断る | `tool_choice` の `any`・`tool` |
 
   - OpenAI の本物のサーバーの一部 (推論モデル) は `max_tokens` を断り `max_completion_tokens` を求めます。ルーターは `max_tokens` で送ります (llama-server・Ollama の互換口・古い形はこれで通る)。
-  - Anthropic の新しいモデルの一部は、強いる `tool_choice` (`any`・`tool`) を 400 で断ります。ルーターは断らずに送り、行のサーバーの 400 は `502 upstream_error` になります。
+  - Anthropic の新しいモデルの一部は、強いる `tool_choice` (`any`・`tool`) を 400 で断ります。ルーターは断らずに送り、行のサーバーの 400 は `502 upstream_refused` になります。
 - **応答のヘッダ**: `X-AI-Class` (どのクラスで受けたか)。ストリームでも、最初のバイトの前のヘッダに付きます。チャットの応答には `X-AI-Row` は付きません (束も行も、答えた行は言いません)。応答の `model` は、呼び手が書いた名前 (束なら束の名前)。
 - **利用者の名**: `metadata.user_id` (Anthropic)・`user` (OpenAI) は、`X-AI-End-User` と同じ名として読みます ([拡張の見出し](#拡張の見出し))。名として使えない値は、断らずに読み飛ばします。行のサーバーには送りません。`metadata` のほかの欄は読みません。
 - **終わり方** (`finish_reason`・`stop_reason`) は、行が言ったとおりです。長さで切れたら `length`・`max_tokens`、止め文字に当たったら `stop`・`stop_sequence`、断ったら `content_filter`・`refusal`。そうでなく道具の呼び出しがあれば `tool_calls`・`tool_use`、なければ `stop`・`end_turn`。行が何も言わなかった (呼び手が止めた) ときも、この最後の 2 通りです。
@@ -371,6 +371,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 - 行を名前で呼ぶと、その行。束を呼ぶと、落ちていない行のうち、**前にそのトークンの同じ利用者 (`X-AI-End-User`。無ければ本文の `user`) が同じ束で使った行の枠が空いていればそれ**、空いていなければ、枠が空いていて、グループの仕事が少ない行 (同じなら束の中の順)。要求の間は替えません。
 - **行の枠** (`max_parallel`) は、`ai_router_core::llm_slots` が配ります。2 段で順に回します。**トークンの間**では、待っているトークンのうち、その行の枠を最後にもらったのが一番前のトークンへ。**トークンの中では利用者** (`X-AI-End-User`) の間で同じように回し、同じ利用者の中は届いた順です。トークン A が 3 件待っているところへ B の 1 件が来ると、B は A の 2 件目より先に走ります。A の利用者 alice が 2 件待っているところへ bob の 1 件が来ると、bob は alice の 2 件目より先に走ります。利用者を何人名乗っても、トークンの取り分を分けるだけで、ほかのトークンの順番は変わりません。
 - 1 つの行で待てるのは 32 件までで、超えると `429 queue_full`。待つのは最長 600 秒で、過ぎると `503 rows_busy`。
+- 行のモデルへの呼び出しは、流れる (stream) なら、モデルのサーバーが 600 秒なにも送らないと切ります (答えの頭の前も、流れの途中も。1 バイトごとに数え直す)。流れ続ける答えは、長くても切りません。流れない呼び出しは全体で 600 秒です。行の失敗は、要求そのものの断り (`408`・`429` を除く 4xx) が `502 upstream_refused`、黙ったのが `502 upstream_silent`、残りが `502 upstream_error` です (v0.11.1)。
 - 管理者が一時的に無効にした行 (その GPU グループごとを含む) は選びません。束は残りの行で動き、残りが無ければ `503 model_disabled` です ([一時的に無効にする](#一時的に無効にする-トークンgpu-グループ行束))。
 
 #### 拡張の見出し

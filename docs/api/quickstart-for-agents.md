@@ -215,6 +215,7 @@ curl -sS -X DELETE -H "$AUTH" $AI_ROUTER_URL/v1/windows/win_…
 | 503 | `model_disabled` | 管理者がそのモデルを一時的に無効にしている。すぐには再送しない。別のモデルを選ぶか、時間を置く |
 | 422 | `engine_rejected` | 再送しない。エンジンが値を断った。`error.detail` に理由 (`<code>: <message>`)。値 (`steps`・`negative_prompt`・大きさなど) を直す。受ける値は `GET /v1/engines` の `image-gen` |
 | 502 | `upstream_error` | 数回まで再送。続くなら別のモデルへ。詳細はログにだけある |
+| 502 | `upstream_refused`・`upstream_silent` | 再送しない。モデルのサーバーが要求を断った (要求を直す)・600 秒なにも送らなかった |
 | 408 | `upload_idle` | ファイルを送る途中で止まった。送り直す |
 | 413・415 | `file_too_large`・`unsupported_media` | ファイルを小さく・音声動画画像にする |
 

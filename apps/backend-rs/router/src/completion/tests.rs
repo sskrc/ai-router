@@ -22,7 +22,8 @@ use tower::ServiceExt;
 struct Fake {
     received: Arc<Mutex<Vec<Value>>>,
     delay: Duration,
-    fail: bool,
+    /// The status the upstream fails with: 500 (`failing`), 400 (`refusing`).
+    fail: Option<StatusCode>,
     /// An Anthropic upstream thinks, and signs it.
     signature: Option<&'static str>,
     /// How many requests are being answered at once.
@@ -35,7 +36,7 @@ struct Fake {
 
 impl Fake {
     fn new() -> Self {
-        Self { received: Arc::default(), delay: Duration::ZERO, fail: false, signature: None, answering: Arc::default(), cut: false, betas: Arc::default() }
+        Self { received: Arc::default(), delay: Duration::ZERO, fail: None, signature: None, answering: Arc::default(), cut: false, betas: Arc::default() }
     }
 
     fn slow(delay_ms: u64) -> Self {
@@ -43,7 +44,12 @@ impl Fake {
     }
 
     fn failing() -> Self {
-        Self { fail: true, ..Self::new() }
+        Self { fail: Some(StatusCode::INTERNAL_SERVER_ERROR), ..Self::new() }
+    }
+
+    /// Refuses the request itself, as a server refuses an image it cannot read.
+    fn refusing() -> Self {
+        Self { fail: Some(StatusCode::BAD_REQUEST), ..Self::new() }
     }
 
     fn cutting() -> Self {
@@ -81,8 +87,8 @@ fn sse(events: Vec<Value>, done: bool) -> Response {
 
 async fn openai_chat(AxumState(fake): AxumState<Fake>, Json(body): Json<Value>) -> Response {
     fake.begin(&body).await;
-    if fake.fail {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "boom").into_response();
+    if let Some(status) = fake.fail {
+        return (status, "boom").into_response();
     }
     if fake.cut {
         return if body["stream"] == true {
@@ -118,8 +124,8 @@ async fn openai_upstream(fake: Fake) -> String {
 
 async fn ollama_chat(AxumState(fake): AxumState<Fake>, Json(body): Json<Value>) -> Response {
     fake.begin(&body).await;
-    if fake.fail {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "boom").into_response();
+    if let Some(status) = fake.fail {
+        return (status, "boom").into_response();
     }
     if fake.cut {
         let done = json!({"message": {"role": "assistant", "content": ""}, "done": true, "done_reason": "length", "prompt_eval_count": 7, "eval_count": 3});
@@ -158,8 +164,8 @@ async fn anthropic_messages(AxumState(fake): AxumState<Fake>, headers: HeaderMap
     fake.answering.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     fake.begin(&body).await;
     fake.answering.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-    if fake.fail {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "boom").into_response();
+    if let Some(status) = fake.fail {
+        return (status, "boom").into_response();
     }
     if fake.cut {
         return if body["stream"] == true {
@@ -1166,6 +1172,28 @@ async fn a_failing_row_is_a_502_whole_and_streamed() {
     let table = crate::endpoints::load(&env.state.db).unwrap();
     let model = ai_router_core::config::llm_models(&table).remove(0);
     assert!(env.state.serving.slots.is_free(&model), "a failed request gave its slot back");
+}
+
+/// A row whose server refuses the request itself (a 4xx) is `upstream_refused`,
+/// whole and streamed: the caller does not ask again what is refused again
+/// (stream-whole-timeout-2026-12-09.md).
+#[tokio::test]
+async fn a_refused_request_is_upstream_refused_whole_and_streamed() {
+    let rows = json!([
+        row("openai", &openai_upstream(Fake::refusing()).await, "no_openai", "g1", json!({})),
+        row("ollama", &ollama_upstream(Fake::refusing()).await, "no_ollama", "g2", json!({})),
+        row("anthropic", &anthropic_upstream(Fake::refusing()).await, "no_anthropic", "g3", json!({})),
+    ]);
+    let env = env(rows, json!([]), WIDE);
+    for dialect in [Dialect::OpenAi, Dialect::Anthropic] {
+        for row_id in ["no_openai", "no_ollama", "no_anthropic"] {
+            for stream in [false, true] {
+                let (status, _, body) = call(&env.app, &env.token, path_of(dialect), &[], request_in(dialect, row_id, stream)).await;
+                assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::BAD_GATEWAY, Some("upstream_refused")), "{dialect:?} {row_id} {stream}: {body}");
+                assert!(!body.contains("boom"), "what the row said is not passed on");
+            }
+        }
+    }
 }
 
 /// `GET /v1/models` lists what the token can name, once for both families; a
