@@ -103,6 +103,13 @@ A1 で AI-Router からチャットの機能を外した版です (記録 [docs/
 - AI-Router のサーバー: `app` の型のトークンの方針が `video-gen`・`mesh-gen` を許す (`index` は許さない。**すでに作ったトークンの方針は、`apply-config` で当て直すまで変わらない**)。`kind: "video"`・`"mesh"` のジョブは、方針が許さないトークンには `403 service_not_allowed` です。行に `router_mode` (`openai` の行だけ) が増えた。
 - **順番 (破壊的)**: v0.4.0 以前の `ai-router-client` は、`ServiceKind` の知らない値 (`video-gen`・`mesh-gen`) を含む `capabilities` を読めない (知らない値を読み飛ばさない)。新しいクライアントは古い AI-Router の答えを読める。**取り込む側 (RAG-System。当時は ai-chat も) を先に v0.5.0 に替えてから、AI-Router を入れ替える**。
 
+### v0.11.1 の変更 (v0.11.0 から)
+
+チャットの長い答えが 10 分で切れていたのを直し、行の失敗を種類で言うようにした版です (記録 [docs/AI/prs/stream-whole-timeout-2026-12-09.md](docs/AI/prs/stream-whole-timeout-2026-12-09.md))。
+
+- AI-Router のサーバー: 行のモデルへの流れる呼び出しを、全体の 600 秒でなく、600 秒なにも来ないことで区切る。行の失敗のコードに `upstream_refused` (モデルのサーバーが要求そのものを 4xx で断った。再送しない)・`upstream_silent` (600 秒なにも送らなかった) が増えた。ほかは今までどおり `upstream_error`。どれも `502` (流れの中ならエラーの出来事)。
+- `llm-wire`: `LlmClient::chat` の失敗が `String` から `ChatError { said, failure }` に (`ChatFailure::{Refused, Silent, Broken}`)。`String` へは `String::from` か `?` で、行の言葉は `Deref<Target = str>` で読める。`LlmClient::with_stream_idle`・`http::INFERENCE_STREAM_IDLE`。`openai_compat::chat_completion` も `ChatError` を返す。`OllamaError::Refused(status, message)` が増えた (**`OllamaError` を `_` 無しで全部挙げる `match` は止まる**)。`Ollama::chat_stream` の時間は `Option<Duration>`。
+
 ### v0.11.0 の変更 (v0.10.0 から)
 
 入力画像から画像を作る道 (img2img) と、利用者のジョブの種類 `background-removal` を足した版です (記録 [docs/AI/prs/img2img-2026-12-04.md](docs/AI/prs/img2img-2026-12-04.md)・[docs/AI/prs/release-v0-11-0-2026-12-04.md](docs/AI/prs/release-v0-11-0-2026-12-04.md))。

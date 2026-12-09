@@ -1,7 +1,7 @@
 {
   "name": "@sskrc/ai-router-types",
   "private": true,
-  "version": "0.11.0",
+  "version": "0.11.1",
   "type": "module",
   "exports": {
     "./aiSettings": "./src/aiSettings.generated.ts",
