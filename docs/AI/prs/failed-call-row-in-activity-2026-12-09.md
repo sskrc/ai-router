@@ -29,3 +29,5 @@ RAG-System の利用者の報告 (12-09): チャットのやり直しの最中�
   - 無い名前を頼んだ呼び出しは、`row_id` が `null` で `model` が頼んだ名前になる。
 - workspace の試験が全部通り、clippy (`-D warnings`) もきれい。
 - 取る側 (RAG-System) の資産は変わらない (サーバーだけの変更) ので、Release は作らない。
+- ai-router-dev: コンテナの中で release をビルドし (1 分 21 秒)、dev・demo・lan の走っているチャットのターンが 0 なのを見てから、
+  16:57:41 に `ai-router` を再起動した (`/healthz` は `0.11.1`)。
