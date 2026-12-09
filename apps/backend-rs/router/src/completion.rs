@@ -402,7 +402,16 @@ pub async fn messages(State(state): State<AppState>, Extension(principal): Exten
     serve(state, principal, headers, Dialect::Anthropic, body).await
 }
 
+/// [`serve_noted`], whose failure is recorded with what it was for: the row it
+/// picked, else the model the call named (failed-call-row-in-activity-2026-12-09.md).
+/// Before, only an answer said its row, and the record of calls showed a
+/// failed chat call with no model.
 async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialect: Dialect, body: Bytes) -> Result<Response, ApiError> {
+    let mut note = crate::activity::Served { row_id: String::new(), model: None, waited_ms: None };
+    serve_noted(state, principal, headers, dialect, body, &mut note).await.map_err(|error| error.served(note))
+}
+
+async fn serve_noted(state: AppState, principal: Principal, headers: HeaderMap, dialect: Dialect, body: Bytes, note: &mut crate::activity::Served) -> Result<Response, ApiError> {
     let token = principal.0;
     let policy = &token.policy;
     let value: Value = serde_json::from_slice(&body).map_err(|_| invalid("invalid_json"))?;
@@ -411,6 +420,7 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
         Dialect::Anthropic => anthropic_wire::parse(&value)?,
     };
     drop(value);
+    note.model = Some(request.model.clone()).filter(|model| !model.is_empty());
     if !policy.allows_service(ServiceKind::Llm) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "service_not_allowed"));
     }
@@ -459,6 +469,7 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
     }
     let picked = pick(&state, &token.id, end_user.as_deref(), &target)?;
     let row = picked.row.clone();
+    *note = crate::activity::Served { row_id: row.id.clone(), model: Some(row.model.clone()), waited_ms: None };
     // Whether the row takes images is what `/v1/models` says of it: its row,
     // else what was found when its model was tried (`model_checks`), else what
     // its server said in the last round (`row_facts`). Not known is tried.

@@ -117,7 +117,7 @@ GET /admin/activity?limit=<n≤500>&failed=<bool>&row_id=<行の id>&token=<ト�
 ```
 
 - 直近の呼び出し (`/v1/*` の POST) を新しい順に。**メモリの輪 (1,000 件)** で、再起動で消えます。呼び手の本文・ファイル・文は記録しません。
-- `row_id`・`model` は、行を選んだ呼び出しだけ (行に着く前に断られたものは `null`)。`took_ms` は要求が着いてから応答の頭が返るまで (ストリームやジョブは頭が先に返ります)。`waited_ms` は行の番を待った時間で、測る道だけ。`error` はルーター自身の失敗の `code` と文、状態が 400 以上の応答では `http_<状態>`。
+- `row_id`・`model` は、行を選んだ呼び出しだけ (行に着く前に断られたものは `null`)。行で失敗した呼び出し (`upstream_refused` など) にも付きます。チャット (`/v1/chat/completions`・`/v1/messages`) は、行に着く前に断られたものも、呼び手が名指したモデル (行か束の名) を `model` に入れます (`row_id` は `null`)。`took_ms` は要求が着いてから応答の頭が返るまで (ストリームやジョブは頭が先に返ります)。`waited_ms` は行の番を待った時間で、測る道だけ。`error` はルーター自身の失敗の `code` と文、状態が 400 以上の応答では `http_<状態>`。
 - `limit` の既定は 100 (`invalid_limit`)、`failed` は `true`/`false` (`invalid_failed`)。
 
 ```

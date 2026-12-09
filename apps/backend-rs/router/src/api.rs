@@ -62,11 +62,22 @@ pub struct ApiError {
     retry_after: Option<u64>,
     detail: Option<String>,
     problems: Option<Value>,
+    /// The row (or the model the call named) the failed call was for, for the
+    /// record of calls: a failure is recorded with it as an answer is
+    /// (`activity::Served`, failed-call-row-in-activity-2026-12-09.md).
+    served: Option<Box<crate::activity::Served>>,
 }
 
 impl ApiError {
     pub fn new(status: StatusCode, code: &'static str) -> Self {
-        Self { status, code, retry_after: None, detail: None, problems: None }
+        Self { status, code, retry_after: None, detail: None, problems: None, served: None }
+    }
+
+    /// Say which row (or which model the call named) the failed call was for,
+    /// in the record of calls. Not sent.
+    pub fn served(mut self, served: crate::activity::Served) -> Self {
+        self.served = Some(Box::new(served));
+        self
     }
 
     /// Say where, as a list a screen marks (`error.problems`): the places of a kana notation that
@@ -124,6 +135,9 @@ impl IntoResponse for ApiError {
         }
         let mut response = (self.status, Json(body)).into_response();
         response.extensions_mut().insert(note);
+        if let Some(served) = self.served {
+            response.extensions_mut().insert(*served);
+        }
         if self.status == StatusCode::UNAUTHORIZED {
             response.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
         }

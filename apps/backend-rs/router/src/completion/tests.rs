@@ -1196,6 +1196,24 @@ async fn a_refused_request_is_upstream_refused_whole_and_streamed() {
     }
 }
 
+/// A failed chat call is recorded with what it was for, as an answer is: the row
+/// it was given to, else the model it named; the record of calls showed no model
+/// for one (failed-call-row-in-activity-2026-12-09.md).
+#[tokio::test]
+async fn a_failed_call_is_recorded_with_its_row() {
+    let rows = json!([row("anthropic", &anthropic_upstream(Fake::refusing()).await, "no_anthropic", "g1", json!({}))]);
+    let env = env(rows, json!([]), WIDE);
+    for stream in [false, true] {
+        let (status, _, _) = call(&env.app, &env.token, path_of(Dialect::Anthropic), &[], request_in(Dialect::Anthropic, "no_anthropic", stream)).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+    }
+    let (status, _, _) = call(&env.app, &env.token, path_of(Dialect::Anthropic), &[], request_in(Dialect::Anthropic, "nowhere", false)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let recorded: Vec<(Option<String>, Option<String>)> = env.state.activity.entries(&crate::activity::Query { limit: 10, failed: true, ..Default::default() }).into_iter().map(|entry| (entry.row_id, entry.model)).collect();
+    let row = (Some("no_anthropic".to_string()), Some("gemma4".to_string()));
+    assert_eq!(recorded, [(None, Some("nowhere".to_string())), row.clone(), row]);
+}
+
 /// `GET /v1/models` lists what the token can name, once for both families; a
 /// name the policy does not give is not found.
 #[tokio::test]
