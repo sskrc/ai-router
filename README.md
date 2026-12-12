@@ -103,6 +103,14 @@ A1 で AI-Router からチャットの機能を外した版です (記録 [docs/
 - AI-Router のサーバー: `app` の型のトークンの方針が `video-gen`・`mesh-gen` を許す (`index` は許さない。**すでに作ったトークンの方針は、`apply-config` で当て直すまで変わらない**)。`kind: "video"`・`"mesh"` のジョブは、方針が許さないトークンには `403 service_not_allowed` です。行に `router_mode` (`openai` の行だけ) が増えた。
 - **順番 (破壊的)**: v0.4.0 以前の `ai-router-client` は、`ServiceKind` の知らない値 (`video-gen`・`mesh-gen`) を含む `capabilities` を読めない (知らない値を読み飛ばさない)。新しいクライアントは古い AI-Router の答えを読める。**取り込む側 (RAG-System。当時は ai-chat も) を先に v0.5.0 に替えてから、AI-Router を入れ替える**。
 
+### v0.13.0 の変更 (v0.12.0 から)
+
+ACE-Step を専用の種類 `ace-step` にし、呼び手が曲のエンジンを種類で名指せるようにした版です (sskrc/ai-router#26・sskrc/RAG-System-2#40。記録 [docs/AI/prs/ace-step-service-2026-12-12.md](docs/AI/prs/ace-step-service-2026-12-12.md))。
+
+- 種類 `ace-step` (family は `music-gen`。管理画面では「音楽生成 (ACE-Step)」、文書は [docs/backends/ace-step.md](docs/backends/ace-step.md))。
+- AI-Router のサーバー: `POST /v1/jobs` の `engine` を family でなく**種類の名前** (`music-gen`・`ace-step`・`yue2-turbo`・`triposr`・`trellis2`) として読み、その種類の行だけに作らせる。**`engine: "music-gen"` は `ace-step` の行を含まない** (v0.12.0 では含んだ)。`GET /v1/engines` の `music.engines` は種類ごとに 1 つで、各項目に `service` が付く (表の順。`of(Family::MusicGen)` は `music-gen` の種類を読む)。
+- `ai-router-client`: `JobRequest::service` (`engine` として、`JobRequest::engine` より先に送る)・`MusicEngine::service` (serde の既定は空)・`MusicEngines::of_service`。**`JobRequest`・`MusicEngine` を欄を全部書いて作るところには `service` を足す**。
+
 ### v0.12.0 の変更 (v0.11.1 から)
 
 ACE-Step 1.5 を `music-gen` の行としてつなげるようにした版です (sskrc/ai-router#26。記録 [docs/AI/prs/ace-step-music-gen-2026-12-12.md](docs/AI/prs/ace-step-music-gen-2026-12-12.md))。

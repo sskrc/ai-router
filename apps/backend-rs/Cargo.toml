@@ -21,7 +21,7 @@ resolver = "2"
 [workspace.package]
 # The version of the crates, which the router answers with and which CI checks in
 # Cargo.lock. Raised by hand with the release tag (`cargo update -w`).
-version = "0.12.0"
+version = "0.13.0"
 # The oldest rustc the locked dependencies build with (sevenz-rust2 0.22 needs
 # 1.93). Cargo stops on an older toolchain with the package's name in the message.
 rust-version = "1.93"
