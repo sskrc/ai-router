@@ -65,13 +65,18 @@ pub struct JobRequest {
     /// none takes any the token may use (a cover is YuE2-Turbo's alone). The
     /// router picks the row among those of the family, one that takes what is asked.
     pub engine: Option<Family>,
+    /// The kind of engine by its name in the router's table (`ace-step`, `music-gen`): only its
+    /// rows are given the job. Sent as `engine`, in place of [`Self::engine`] (a family names
+    /// every kind that speaks its protocol only on a router before 0.13.0; since then `engine`
+    /// is read as the kind's name, and a family's name is the name of its first kind).
+    pub service: Option<String>,
     pub params: Value,
     pub class: Option<LeaseClass>,
 }
 
 impl JobRequest {
     pub fn new(kind: JobKind) -> Self {
-        Self { kind, model: None, engine: None, params: Value::Object(Default::default()), class: None }
+        Self { kind, model: None, engine: None, service: None, params: Value::Object(Default::default()), class: None }
     }
 
     /// The request's `spec` part.
@@ -80,8 +85,10 @@ impl JobRequest {
         if let Some(model) = &self.model {
             body["model"] = json!(model);
         }
-        if let Some(engine) = self.engine {
-            body["engine"] = json!(engine);
+        match (&self.service, self.engine) {
+            (Some(service), _) => body["engine"] = json!(service),
+            (None, Some(engine)) => body["engine"] = json!(engine),
+            (None, None) => {}
         }
         if let Some(class) = self.class {
             body["priority"] = json!(class_name(class));
@@ -401,6 +408,12 @@ mod tests {
         let mut request = JobRequest::new(JobKind::Mesh);
         request.params = json!({"format": "glb"});
         assert_eq!(request.spec(), json!({"kind": "mesh", "params": {"format": "glb"}}));
+        // A kind of engine named by its table name goes as `engine`, before the family.
+        let mut song = JobRequest::new(JobKind::Music);
+        song.engine = Some(Family::MusicGen);
+        assert_eq!(song.spec()["engine"], "music-gen");
+        song.service = Some("ace-step".to_string());
+        assert_eq!(song.spec()["engine"], "ace-step");
     }
 
     #[test]

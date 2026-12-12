@@ -197,7 +197,7 @@
 
 ### `music-gen`: 音楽の生成
 
-サービス `music-gen` の行のエンジンです (YuE2 単体の層など)。手元の実装の例は `sskrc/YuE2-V100` (ComfyUI 上の YuE2。ComfyUI の前に立つ別プロセスの API が `:18500` で、鍵は行の API キー) です。公式の `yue2-infer` の `pipe.plan()` を直に使う単体の層 (`yue2` 0.1.5) とは別の実装で、同じ約束で話します。ACE-Step 1.5 の前に立つ層 (秒で作り、楽譜を扱わない) も、同じ約束で話します ([backends/music-gen.md](backends/music-gen.md#ace-step-15-をつなぐ))。
+サービス `music-gen` の行のエンジンです (YuE2 単体の層など)。手元の実装の例は `sskrc/YuE2-V100` (ComfyUI 上の YuE2。ComfyUI の前に立つ別プロセスの API が `:18500` で、鍵は行の API キー) です。公式の `yue2-infer` の `pipe.plan()` を直に使う単体の層 (`yue2` 0.1.5) とは別の実装で、同じ約束で話します。ACE-Step 1.5 の前に立つ層 (秒で作り、楽譜を扱わない) も同じ約束で話しますが、呼び手が名指せるように、別のサービス `ace-step` (family は `music-gen`) の行に置きます ([backends/ace-step.md](backends/ace-step.md))。
 
 - `GET /api/ai/music` → `200` 下の形。エンジンが何をできるか。死活の巡回が `status` に続けて聞きます。**この要求でモデルを載せてはいけません。** 答えないエンジンは、この約束で話していないものとして使いません。
 

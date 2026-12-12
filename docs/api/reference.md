@@ -171,7 +171,7 @@ curl -fsS -H "Authorization: Bearer $AI_ROUTER_TOKEN" $AI_ROUTER_URL/v1/capabili
 | `checked_at` | エンジンに最後に尋ねた時刻 (ミリ秒) |
 | `separation` | `models`: `id`・`label`・`stems` |
 | `tts` | `voices` (`id`・`name`・`lang`。`tts-wrapper` の行の声は、`speaker` (話者名)・`style` (スタイル名)・`speaker_uuid` (エンジンでの話者の id) も。`name` は `<話者> (<スタイル>)`。ほかのエンジンの声には無い)・`about` (`engine`・`version`・`model`・`license`・`credits`)・`params` (答えている行が受ける読み上げの欄と範囲。`{"speed": {"min": 0.5, "max": 2.0, "default": 1.0}, "intonation": {"min": 0, "max": 4, "default": 1}, "kana": {"default": false}, …}`。`speed` はどのエンジンも受け、`pitch`・`intonation`・`volume`・`pre_phoneme_length`・`post_phoneme_length`・`kana` は `tts-wrapper` の行が答えているときだけ出る。出ていない欄は使えない)。`tts-wrapper` の声は `voicevox.<数>`・`coeiroink.<数>` |
-| `music` | `engines`: 系統 (`family`: `music-gen`・`yue2-turbo`) ごとに `capabilities` (`length`・`max_seconds`・`min_seconds`・`score`・`plans`・`instrumental`・`audio_input`)・`limit_seconds`。系統の行が違うことをできるときは、どれかの行ができることを合わせて言い (`length` が違えば `capped`)、行を名指さない依頼はそれができる行へ回る。`duration` は `min_seconds`〜`limit_seconds` |
+| `music` | `engines`: エンジンの種類 (`service`: `music-gen`・`ace-step`・`yue2-turbo`) ごとに `family`・`capabilities` (`length`・`max_seconds`・`min_seconds`・`score`・`plans`・`instrumental`・`audio_input`)・`limit_seconds`。同じ種類の行が違うことをできるときは、どれかの行ができることを合わせて言い (`length` が違えば `capped`)、行を名指さない依頼はそれができる行へ回る。`duration` は `min_seconds`〜`limit_seconds` |
 | `image-gen` | `max_side` (長辺。16 の倍数)・`max_count`。エンジンが `GET /api/ai/image` で答えたときだけ、省略できる欄 `steps` (受ける steps の一覧)・`negative` (ネガティブプロンプトが効くか)・`min_side` (最小の辺)。答えない行が 1 つでもあれば、この 3 つは出ません。`image_input` は、入力画像から作れる (`POST /v1/images/edits`) とエンジンが言った行が 1 つでもあるときだけ `true` で出ます。行の `max_image_side`・`max_images` はエンジン自身の上限以下にしてください (越えるとエンジンが断り `422 engine_rejected` になります) |
 | `clip` | `model` (画像のベクトルのモデル名) |
 | `background-removal` | `models` (`id`・`label`・`description`。答えている行のエンジンのものを 1 つずつ。先頭が既定)・`outputs` (`rgba`・`mask`)・`max_pixels` (受ける画素数の上限。言った行の中の最小。どの行も言わなければ無い) |
@@ -460,7 +460,7 @@ curl -sS -N $AI_ROUTER_URL/v1/jobs -H "Authorization: Bearer $AI_ROUTER_TOKEN" \
 - 要求の前に断れるもの (方針の `jobs` が `false` → `403 jobs_not_allowed`・種類が無い・大きすぎる・欄の範囲・入力の種類) は、今までと同じ形の 4xx で返し、流れは始まりません。
 - **呼び手が切れたら取り消し**: エンジンのジョブも消し (GPU を使い続けない)、作業ファイルを消します。
 - **ルーターが途中で止まれば流れが切れます**。呼び手はそのジョブを失敗 (`router_restarted`) として扱い、利用者がやり直します (自動ではやり直しません)。`ai-router-client` は、`done`・`failed` が無いまま流れが終わると `Failed { code: "router_restarted" }` を 1 回出します。
-- 要求の欄: `kind` (必須)・`model` (行の id か `model` の名前。書かなければ AI-Router が選ぶ)・`engine` (曲とメッシュの系統: `music`・`cover` は `music-gen`・`yue2-turbo`、`mesh` は `triposr`・`trellis2`)・`params`・`priority` (既定 `user_job`)。知らない欄は `400 invalid_params` (`params` の中) か `invalid_spec` (外側)。
+- 要求の欄: `kind` (必須)・`model` (行の id か `model` の名前。書かなければ AI-Router が選ぶ)・`engine` (曲とメッシュのエンジンの種類: `music`・`cover` は `music-gen`・`ace-step`・`yue2-turbo`、`mesh` は `triposr`・`trellis2`。名指した種類の行だけが作る)・`params`・`priority` (既定 `user_job`)。知らない欄は `400 invalid_params` (`params` の中) か `invalid_spec` (外側)。
 - 頼むときに確かめられることは、順番を待たずに `400` で返します (入力の種類・欄の範囲・エンジンが言う能力)。
 
 | `kind` | 要る系統 | 入力 | `params` | 出力 |

@@ -6,6 +6,8 @@
 
 ## 決めたこと
 
+> 2026-12-12 (同じ日): 下の「サービス名も family も足さない」「文書は `music-gen.md` の 1 節」は、利用者の指示で覆した。ACE-Step は専用の種類 `ace-step` になった ([ace-step-service-2026-12-12.md](../open/ace-step-service-2026-12-12.md))。`min_seconds`・行を能力で選ぶ・能力の和は、そのまま生きている。
+
 - **ACE-Step は `music-gen` の行として置く。サービス名も family も足さない** (issue の「`ace-step` を推奨」とは違う)。
   - 理由は research の 1・2 節にある。同じサービスの行はいくつでも置ける。また、別の名前にすると、RAG-System のチャット (`engine_answers("music-gen")`) が ACE-Step だけの構成で曲のツールを出さなくなる。
   - 行を見分けるのは `license_note` (例 `ACE-Step 1.5 (MIT)`) と行の id。後でサービス名を分けたくなっても、行のサービスを書き換えるだけで済む。

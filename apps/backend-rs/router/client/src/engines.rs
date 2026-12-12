@@ -110,26 +110,37 @@ pub struct SpeechParam {
     pub default: serde_json::Value,
 }
 
-/// The music engines that answer, one per family: what a request for songs is cut to.
+/// The music engines that answer, one per kind of engine (`music-gen`, `ace-step`, `yue2-turbo`, in
+/// the order of the router's table): what a request for songs is cut to.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct MusicEngines {
     pub engines: Vec<MusicEngine>,
 }
 
 impl MusicEngines {
-    /// The engine of `family`, if one answers.
+    /// The first engine of `family` that answers: for `music-gen`, the kind `music-gen` itself when
+    /// it answers (the table lists it before `ace-step`, which speaks its protocol too).
     pub fn of(&self, family: Family) -> Option<&MusicEngine> {
         self.engines.iter().find(|engine| engine.family == family)
     }
+
+    /// The engine of the kind `service` (`ace-step`), if one answers.
+    pub fn of_service(&self, service: &str) -> Option<&MusicEngine> {
+        self.engines.iter().find(|engine| engine.service == service)
+    }
 }
 
-/// A music family (`music-gen`, `yue2-turbo`) as the engines of its rows say.
+/// A kind of music engine (`music-gen`, `ace-step`, `yue2-turbo`) as the engines of its rows say.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MusicEngine {
+    /// The kind's name in the router's table, which a job's `engine` names
+    /// (ace-step-service-2026-12-12.md). Empty in the answer of a router before 0.13.0.
+    #[serde(default)]
+    pub service: String,
     pub family: Family,
     /// What the engines of its rows make, joined (`MusicCapabilities::joined`): what some row
-    /// makes. Rows that differ (YuE2's scores, ACE-Step's seconds) say a `length` of `capped`, and
-    /// the router gives a request to a row that makes it.
+    /// makes. Rows that differ say a `length` of `capped`, and the router gives a request to a row
+    /// that makes it.
     pub capabilities: MusicCapabilities,
     /// The longest piece a row makes, in seconds: the engine's own longest, cut
     /// to what the admin allows of the row (the largest of the family's rows).

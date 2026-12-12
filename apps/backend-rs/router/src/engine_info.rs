@@ -340,17 +340,20 @@ pub fn build(policy: &Policy, rows: &[AiEndpoint], register: &Register, upscale:
                 continue;
             };
             let limit = capabilities.max_seconds.min(row.music_seconds_limit());
-            match engines.iter_mut().find(|engine| engine.family == *family) {
-                // Another row of the family: the family makes what some row of it makes, and a
-                // request goes to a row that makes it (`SongNeed`, ace-step-music-gen-2026-12-12.md).
+            match engines.iter_mut().find(|engine| engine.service == row.service) {
+                // Another row of the kind: the kind makes what some row of it makes, and a request
+                // goes to a row that makes it (`SongNeed`, ace-step-music-gen-2026-12-12.md). One
+                // entry a kind, so a caller tells ACE-Step's from YuE2's (ace-step-service-2026-12-12.md).
                 Some(engine) => {
                     engine.capabilities = engine.capabilities.joined(capabilities);
                     engine.limit_seconds = engine.limit_seconds.max(limit);
                 }
-                None => engines.push(MusicEngine { family: *family, capabilities: capabilities.clone(), limit_seconds: limit }),
+                None => engines.push(MusicEngine { service: row.service.clone(), family: *family, capabilities: capabilities.clone(), limit_seconds: limit }),
             }
         }
-        engines.sort_by_key(|engine| engine.family != Family::MusicGen);
+        // The table's order: `music-gen` before `ace-step` (a client's `of(Family::MusicGen)` reads the first).
+        let order = ai_router_core::ai_services::names();
+        engines.sort_by_key(|engine| order.iter().position(|name| *name == engine.service));
         answer.music = Some(MusicEngines { engines });
     }
     if policy.allows_service(ServiceKind::ImageGen) {

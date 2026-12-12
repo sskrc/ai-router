@@ -1,7 +1,7 @@
 # music-gen: 音楽の生成 (AI サービスの約束)
 
 タグ (と歌詞) から曲と楽譜を作るエンジンを、AI-Router の `music-gen` の行につなぐための仕様です。
-種類 (kind) は `music`、用途は「音」、**独自 API** (AI サービスの共通の約束 `/api/ai/*` のジョブ + `GET /api/ai/music`)、family は `music-gen`。行の URL の例は `http://10.0.0.6:9000`。別の機械に自分で用意します。YuE2 単体の層や、秒数を指定して作るエンジンを想定した約束です。手元の実装の例は `sskrc/YuE2-V100` (ComfyUI 上の YuE2。別プロセスの API が `:18500`、鍵は行の API キー。ComfyUI は前に立つ API の後ろにあります) と、ACE-Step 1.5 の前に立つ層 (秒で作り、楽譜なし。[下の節](#ace-step-15-をつなぐ)) です。YuE2 の公式の `yue2-infer` の `pipe.plan()` を直に使う単体の層 (`yue2` 0.1.5) も、同じ約束で話します。
+種類 (kind) は `music`、用途は「音」、**独自 API** (AI サービスの共通の約束 `/api/ai/*` のジョブ + `GET /api/ai/music`)、family は `music-gen`。行の URL の例は `http://10.0.0.6:9000`。別の機械に自分で用意します。YuE2 単体の層や、秒数を指定して作るエンジンを想定した約束です。手元の実装の例は `sskrc/YuE2-V100` (ComfyUI 上の YuE2。別プロセスの API が `:18500`、鍵は行の API キー。ComfyUI は前に立つ API の後ろにあります) です。ACE-Step 1.5 の前に立つ層も同じ約束で話しますが、呼び手が名指せるように、別の種類 [ace-step.md](ace-step.md) (`ace-step`) の行に置きます。YuE2 の公式の `yue2-infer` の `pipe.plan()` を直に使う単体の層 (`yue2` 0.1.5) も、同じ約束で話します。
 
 YuE2-Turbo の API そのもので話すエンジンは、別の種類 [yue2-turbo.md](yue2-turbo.md) です (道も状態の読み方も違います)。どちらも呼び手からは同じ `music` のジョブです。
 
@@ -100,7 +100,7 @@ YuE2-Turbo の API そのもので話すエンジンは、別の種類 [yue2-tur
 - 呼び手が `POST /v1/jobs` の `kind: "music"` で頼むと、AI-Router は行を選び、GPU の順番を取ってから (最大 30 分待つ)、まず `GET /api/ai/music` で何を受けるかを読み、その範囲の要求だけをエンジンに送ります (範囲外の組み合わせは呼び手に 400 を返し、エンジンには届きません)。
 - 曲の音と楽譜は、AI-Router がファイルとして預かります。
 - 呼び手が `engine` を言わなければ、`music-gen` と `yue2-turbo` のどちらの行でも使われます。`engine: "music-gen"` と言えばこの種類の行だけです。
-- `music-gen` の行はいくつでも置けます (YuE2 と ACE-Step を並べるなど)。行を名指さない依頼は、巡回で読んだ `GET /api/ai/music` から、その依頼ができる行へ回ります (`duration` の有無と範囲・歌詞なし・`plan`・楽譜・`only_score`・カバー)。`GET /v1/engines` の `music-gen` は、行の能力を合わせた「どれかの行ができること」です (`length` が行で違えば `capped`)。合わせた能力は、どの行にもできない組み合わせも含みます (YuE2 (歌詞が要る) と ACE-Step (秒が要る) が並ぶときの、歌詞も `duration` も無い依頼など)。そういう依頼は、行の 1 つが上の表の 400 で断ります。
+- `music-gen` の行はいくつでも置けます。`engine` も行も名指さない依頼は、曲の行 (`music-gen`・`ace-step`・`yue2-turbo`) のうち、巡回で読んだ能力でその依頼ができる行へ回ります (`duration` の有無と範囲・歌詞なし・`plan`・楽譜・`only_score`・カバー)。`engine: "music-gen"` は `music-gen` の行だけです (`ace-step` の行は入りません)。`GET /v1/engines` の `music` は種類ごとに 1 つで (`service` が `music-gen`)、同じ種類の行の能力を合わせた「どれかの行ができること」です (`length` が行で違えば `capped`)。合わせた能力は、どの行にもできない組み合わせも含みます (歌詞が要る行と秒が要る行が並ぶときの、歌詞も `duration` も無い依頼など)。そういう依頼は、行の 1 つが上の表の 400 で断ります。
 - 1 回の依頼で作る曲は 1 つです (`candidates` が 2 以上の依頼は、`music-gen` では呼び手に 400 `candidates_not_supported`)。カバー (録音から作り直す) は YuE2-Turbo と、`audio_input: true` を名乗る music-gen の行が作ります (エンジンを名指さないカバーは、従来どおり YuE2-Turbo の行です)。歌詞なしのカバーは、instrumental な music-gen の行だけです。
 
 ## エンドポイント
@@ -326,42 +326,6 @@ curl -s -w '\n%{http_code}\n' -XPOST $BASE/api/ai/generate \
 ```
 
 そのあと AI-Router の管理画面で行を足し、`POST /v1/jobs` に `{"kind":"music","engine":"music-gen","params":{"tags":"piano","duration":5}}` を送って通しを確かめます ([../ai-router.md](../ai-router.md#ジョブ))。
-
-## ACE-Step 1.5 をつなぐ
-
-[ACE-Step 1.5](https://github.com/ace-step/ACE-Step-1.5) (MIT) は、ACE-Step 自身の REST (`/release_task`・`/query_result`・`/v1/audio`) では話しません。その前に立つ薄い層 (運用者の機械の `ACE-Step-local/webui/ai_api.py`。別プロセス・`:18500`・Bearer 認証。`sskrc/YuE2-V100` の `webui/ai_api.py` と同じ作り) が、この約束で話します。AI-Router からは **種類 `music-gen` の行**の 1 つです。種類 (サービス名) は分けません: 呼び手 (RAG-System のチャット) は `music-gen` の行があるかで曲のツールを出すので、別の名前にすると ACE-Step だけの構成で曲が作れなくなります (ace-step-music-gen-2026-12-12.md)。
-
-層の `GET /api/ai/music` は次を答えます。`min_seconds: 10` は ACE-Step の `audio_duration` の下限で、**層はこれを答えてください** (答えないと AI-Router は 5〜9 秒の依頼もエンジンへ送り、エンジンの `400 invalid_request` で、呼び手のジョブは `engine_failed` で終わります)。
-
-```json
-{ "length": "duration", "max_seconds": 240, "min_seconds": 10, "score": null, "plans": [], "instrumental": true, "audio_input": false }
-```
-
-YuE2 のエンジンとの違いと、AI-Router の扱い:
-
-1. **楽譜が無い** (`score: null`・`plans: []`)。出力は `music` だけです。`plan`・`score`・`only_score` の依頼は、AI-Router が `plan_not_supported`・`score_not_supported`・`only_score_not_supported` で断ります (エンジンには届きません)。歌の旋律を楽器へ移す処理は、楽譜を渡されたときだけなので動きません。YuE2 の行が並んでいれば、楽譜の依頼はそちらへ回ります。
-2. **秒で作る** (`length: "duration"`)。`duration` は必須で、`min_seconds`〜`min(max_seconds, 行の max_duration)`。行の `max_duration` の既定は 120 なので、240 秒まで作らせるなら行で 240 にします。`duration` の無い依頼は `duration_required` (YuE2 の行があればそちらへ)。
-3. **歌なしも作る** (`instrumental: true`)。`lyrics: null` を送り、層は `[Instrumental]` として ACE-Step に渡します。
-4. **カバーは無い** (`audio_input: false`)。`engine: "music-gen"` のカバーは、`audio_input: true` の行へ回ります。無ければ `audio_input_not_supported`。
-5. **進み具合は出ない** (`progress: null`、`done` で 1.0)。AI-Router は進みの数を作らず、呼び手には `state` と `stage` だけが流れます。
-6. **取り消しと下ろす**: ACE-Step には取り消しも下ろす口も無いので、層は `DELETE` (走っているジョブ) と `POST /api/ai/unload` で ACE-Step のサーバーをプロセスグループごと止めます。次の `generate` で起こし直すので、そのジョブは最初の読み込みの分だけ遅くなります。
-
-層に求めること (AI-Router の巡回と GPU の順番がこれを前提にします):
-
-- 下ろして ACE-Step が止まっている間も、`GET /api/ai/status` は `200` で `{"loaded": false, "busy": false, "vram_bytes": null}` を返す。約束の「背後が落ちていれば 500」は、止めたのではなく落ちたときだけです。止めたあとに 500 を返すと、行は落ちていると見られ、依頼が回らなくなります。
-- `vram_bytes` は、載っているとき ACE-Step のサーバーの PID と子孫を NVML で読んだ量。AI-Router はこれで GPU の予算を数え、同じグループの別のモデルの要求とアイドルで `unload` を送ります。
-- 止まっている状態からの `POST /api/ai/generate` も 120 秒以内に `202` を返す。ACE-Step を起こして読み込むのは、`queued`・`running` のジョブの中で行います (起こすのを待ってから 202 を返すと、AI-Router はジョブを失敗とみなします)。
-
-行の例:
-
-| 欄 | 値 |
-| --- | --- |
-| 種類 | `music-gen` |
-| URL | `http://<ACE-Step の機械>:18500` |
-| API キー | 層の Bearer の鍵 |
-| GPU グループ | ACE-Step の機械の名前 (YuE2 と同じ GPU なら同じグループ) |
-| 最長の曲の秒 | 240 まで (層の `max_seconds`) |
-| ライセンスの注記 | `ACE-Step 1.5 (MIT)` |
 
 ## 管理画面で足す
 

@@ -52,6 +52,9 @@ pub struct Wanted<'a> {
     pub priority: Option<&'a str>,
     /// Only the rows of this family (a cover is made by YuE2-Turbo alone).
     pub family: Option<Family>,
+    /// Only the rows of this kind of engine, by its name in the table (`ace-step`, `music-gen`):
+    /// a job's `engine` (ace-step-service-2026-12-12.md).
+    pub service: Option<&'a str>,
     /// What the row must be able to do, when no row is named: the rows whose engine
     /// said it can are preferred (`engine_info`), and when none did the choice is as
     /// if nothing were needed, the call's own check then saying no.
@@ -60,7 +63,7 @@ pub struct Wanted<'a> {
 
 impl<'a> Wanted<'a> {
     pub fn of(kind: ServiceKind) -> Self {
-        Self { kind, model: None, priority: None, family: None, need: None }
+        Self { kind, model: None, priority: None, family: None, service: None, need: None }
     }
 }
 
@@ -115,6 +118,7 @@ pub fn pick_row<'a>(state: &AppState, token: &TokenRecord, rows: &'a [AiEndpoint
         .iter()
         .filter(|row| ServiceKind::of_service(&row.service) == Some(wanted.kind))
         .filter(|row| wanted.family.is_none_or(|family| family_of(&row.service) == Some(family)))
+        .filter(|row| wanted.service.is_none_or(|service| row.service == service))
         .filter(|row| token.policy.allows_row(row))
         .collect();
     // A row named by its id is that row: off, it is refused, not given to another row whose model has the name.

@@ -67,7 +67,7 @@ use tokio_util::sync::CancellationToken;
 pub const CLASS: LeaseClass = LeaseClass::Batch;
 
 /// The services whose measurement is a generation of a minute or more: measured only when named.
-pub const HEAVY_SERVICES: [&str; 7] = ["image-gen", "music-gen", "yue2-turbo", "hyperflow", "triposr", "trellis2", "haru-server"];
+pub const HEAVY_SERVICES: [&str; 8] = ["image-gen", "music-gen", "ace-step", "yue2-turbo", "hyperflow", "triposr", "trellis2", "haru-server"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Metric {

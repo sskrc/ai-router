@@ -196,7 +196,7 @@ thinking_levels: Array<ThinkingLevel>,
 url_example: string, model_example?: string, };
 
 /** The services an endpoint row may name (`deploy/ai-services.json`). */
-export const AI_ENDPOINT_SERVICES = ['ollama', 'openai', 'anthropic', 'strata', 'whisper', 'yomitoku', 'face', 'clip', 'kokoro', 'separator', 'birefnet', 'image-gen', 'music-gen', 'yue2-turbo', 'tts-wrapper', 'triposr', 'trellis2', 'hyperflow', 'haru-server', 'embedding'] as const;
+export const AI_ENDPOINT_SERVICES = ['ollama', 'openai', 'anthropic', 'strata', 'whisper', 'yomitoku', 'face', 'clip', 'kokoro', 'separator', 'birefnet', 'image-gen', 'music-gen', 'ace-step', 'yue2-turbo', 'tts-wrapper', 'triposr', 'trellis2', 'hyperflow', 'haru-server', 'embedding'] as const;
 
 export type AiServiceName = (typeof AI_ENDPOINT_SERVICES)[number];
 
@@ -419,6 +419,20 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
   },
   {
     "service": "music-gen",
+    "family": "music-gen",
+    "fields": [
+      "max_duration",
+      "license_note"
+    ],
+    "can_pull": false,
+    "can_unload": true,
+    "default_group": "gpu1",
+    "thinking_wires": [],
+    "thinking_levels": [],
+    "url_example": ""
+  },
+  {
+    "service": "ace-step",
     "family": "music-gen",
     "fields": [
       "max_duration",

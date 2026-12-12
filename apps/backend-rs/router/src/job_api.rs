@@ -65,8 +65,9 @@ struct Spec {
     kind: String,
     #[serde(default)]
     model: Option<String>,
-    /// The family of engine (`music-gen`, `yue2-turbo`) that makes a song or a
-    /// cover, or (`triposr`, `trellis2`) a mesh, for a caller that names no row.
+    /// The kind of engine, by its name in the table (`music-gen`, `ace-step`, `yue2-turbo`)
+    /// that makes a song or a cover, or (`triposr`, `trellis2`) a mesh, for a caller that names
+    /// no row: only its rows are given the job (ace-step-service-2026-12-12.md).
     #[serde(default)]
     engine: Option<String>,
     #[serde(default)]
@@ -383,7 +384,9 @@ pub async fn create(State(state): State<AppState>, Extension(principal): Extensi
     let request: Spec = serde_json::from_str(form.text("spec").ok_or_else(|| invalid("spec_missing"))?).map_err(|_| invalid("invalid_spec"))?;
     let kind = Kind::parse(request.kind.trim()).ok_or_else(|| invalid("invalid_kind"))?;
     // A cover is YuE2-Turbo's, or a music-gen engine's when the caller names that family; a song by the family the caller names, or any.
-    let engine = request.engine.as_deref().map(|name| serde_json::from_value::<Family>(Value::String(name.trim().to_string())).map_err(|_| invalid("invalid_engine"))).transpose()?;
+    // The engine is named as the table names it; its family says what it does (`ace-step` speaks `music-gen`'s protocol).
+    let named = request.engine.as_deref().map(|name| ai_router_core::ai_services::get(name.trim()).ok_or_else(|| invalid("invalid_engine"))).transpose()?;
+    let engine = named.map(|spec| spec.family);
     let family = match (kind, engine) {
         (Kind::Cover, None | Some(Family::Yue2Turbo)) => Some(Family::Yue2Turbo),
         (Kind::Cover, Some(Family::MusicGen)) => Some(Family::MusicGen),
@@ -423,7 +426,7 @@ pub async fn create(State(state): State<AppState>, Extension(principal): Extensi
     let need = need_of(kind, request.params.as_ref());
     let call = match kind {
         Kind::Upscale => Call::begin_builtin(&state, &token, &headers, ServiceKind::Upscale, priority.as_deref()).await?,
-        _ => Call::begin(&state, &token, &headers, Wanted { model: request.model.as_deref(), priority: priority.as_deref(), family, need, ..Wanted::of(service_of(kind)) }).await?,
+        _ => Call::begin(&state, &token, &headers, Wanted { model: request.model.as_deref(), priority: priority.as_deref(), family, service: named.map(|spec| spec.name.as_str()), need, ..Wanted::of(service_of(kind)) }).await?,
     };
     let work = match kind {
         Kind::Separation => Work::Separation { input: input.expect("a separation has its input"), options: separation_options(&state, &call, params(request.params)?).await? },

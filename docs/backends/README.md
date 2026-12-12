@@ -33,6 +33,7 @@ AI-Router は、自分では推論をしません。呼び手 (アプリ・チ�
 | `tts-wrapper` | 音 | 独自 API (VOICEVOX・COEIROINK のラッパー) | 読み上げ | [tts-wrapper.md](tts-wrapper.md) |
 | `separator` | 音 | 共通の約束 (ジョブ) | 録音を声と伴奏などに分ける | [separator.md](separator.md) |
 | `music-gen` | 音 | 共通の約束 (ジョブ) | タグと歌詞から音楽・楽譜 | [music-gen.md](music-gen.md) |
+| `ace-step` | 音 | 共通の約束 (ジョブ。`music-gen` と同じ) | ACE-Step 1.5: タグと秒数から音楽 (楽譜なし) | [ace-step.md](ace-step.md) |
 | `yue2-turbo` | 音 | 独自 API (YuE2-Turbo) | 音楽・楽譜・カバー | [yue2-turbo.md](yue2-turbo.md) |
 | `haru-server` | 音 | 独自 API (haru-server。HTTP と WebSocket) | 全二重の音声対話 (Haru-4B) | [haru-server.md](haru-server.md) |
 | `hyperflow` | 動画と 3D | 独自 API (HyperFlow H3 Flash) | プロンプト (と先頭の画像) から動画 | [hyperflow.md](hyperflow.md) |
@@ -77,7 +78,7 @@ AI-Router は、自分では推論をしません。呼び手 (アプリ・チ�
 | `ollama` | `GET /api/version` (答えれば `up`。続けて `GET /api/ps` で載っているモデルを読む) |
 | `openai`・`anthropic`・`strata` | `GET /models` (Anthropic と Strata は `GET /v1/models`)。`401` などは `down` に理由を添える |
 | `embedding` | この機械のサービスなら `GET /api/ai/status`。公開 API の行 (公開アドレスで鍵あり) なら `GET <URL>/v1/models` (URL が `/v1` で終わるなら `<URL>/models`) |
-| `whisper`・`yomitoku`・`face`・`clip`・`kokoro`・`separator`・`birefnet`・`image-gen`・`music-gen` | `GET /api/ai/status` (`music-gen` は続けて `GET /api/ai/music`、`birefnet` は `GET /api/ai/background-removal`) |
+| `whisper`・`yomitoku`・`face`・`clip`・`kokoro`・`separator`・`birefnet`・`image-gen`・`music-gen`・`ace-step` | `GET /api/ai/status` (`music-gen`・`ace-step` は続けて `GET /api/ai/music`、`birefnet` は `GET /api/ai/background-removal`) |
 | `yue2-turbo` | `GET /internal/load` (`ready` が `true` なら `up`) |
 | `tts-wrapper` | `GET /health` と `GET /engines` |
 | `triposr` | `GET /status` |
@@ -92,7 +93,7 @@ AI-Router は、自分では推論をしません。呼び手 (アプリ・チ�
 
 | 種類 | ヘッダ |
 | --- | --- |
-| `openai`・`ollama`・`kokoro`・`separator`・`birefnet`・`image-gen`・`music-gen`・`yue2-turbo` | `Authorization: Bearer <キー>` |
+| `openai`・`ollama`・`kokoro`・`separator`・`birefnet`・`image-gen`・`music-gen`・`ace-step`・`yue2-turbo` | `Authorization: Bearer <キー>` |
 | `whisper`・`yomitoku`・`face`・`clip` | `Authorization: Bearer <キー>` (行にキーがあれば。このリポジトリのサービスは確かめない) |
 | `embedding` | 公開 API の行 (公開アドレスで鍵あり) にだけ `Authorization: Bearer <キー>`。この機械のサービスの行には、行にキーがあっても送らない |
 | `anthropic`・`strata` | `x-api-key: <キー>` と `anthropic-version: 2023-06-01` (`strata` の下ろす道と `/health` は `Authorization: Bearer <キー>`) |
@@ -105,7 +106,7 @@ AI-Router は、自分では推論をしません。呼び手 (アプリ・チ�
 
 ## AI サービスの共通の約束
 
-`whisper`・`yomitoku`・`face`・`clip`・`kokoro`・`separator`・`birefnet`・`image-gen`・`music-gen`・`embedding` は、`/api/ai/` の下の同じ約束で話します (`embedding` は加えて標準の `POST /v1/embeddings`)。種類ごとの要求 (`/api/ai/speech` など) は、各ファイルに書きます。`yue2-turbo`・`tts-wrapper`・`triposr`・`hyperflow` と LLM は、この約束を使いません。
+`whisper`・`yomitoku`・`face`・`clip`・`kokoro`・`separator`・`birefnet`・`image-gen`・`music-gen`・`ace-step`・`embedding` は、`/api/ai/` の下の同じ約束で話します (`embedding` は加えて標準の `POST /v1/embeddings`)。種類ごとの要求 (`/api/ai/speech` など) は、各ファイルに書きます。`yue2-turbo`・`tts-wrapper`・`triposr`・`hyperflow` と LLM は、この約束を使いません。
 
 ### 状態と読み込みと下ろす
 
@@ -144,7 +145,7 @@ AI-Router は、自分では推論をしません。呼び手 (アプリ・チ�
 
 ### ジョブの流れ
 
-分離・画像の生成・音楽の生成 (`separator`・`image-gen`・`music-gen`) は、**ジョブ**で話します。作る・様子を聞く・結果を取る・消すの 4 つの要求です。読み上げ (`kokoro`) は 1 回の要求で返し、ジョブにしません。
+分離・画像の生成・音楽の生成 (`separator`・`image-gen`・`music-gen`・`ace-step`) は、**ジョブ**で話します。作る・様子を聞く・結果を取る・消すの 4 つの要求です。読み上げ (`kokoro`) は 1 回の要求で返し、ジョブにしません。
 
 1. **作る**: 種類ごとの要求 (`POST /api/ai/separate`・`POST /api/ai/generate`) → `202 {"job": <ジョブ>}`。
 2. **様子を聞く**: `GET /api/ai/jobs/{id}` → `200 <ジョブ>`。AI-Router は 1 秒ごとに聞きます。

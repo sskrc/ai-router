@@ -363,6 +363,10 @@
           "label": "Music generation",
           "meta": "Make music from text, through a server on another machine"
         },
+        "ace-step": {
+          "label": "Music generation (ACE-Step)",
+          "meta": "Make a piece of the asked length from tags (instrumentals too, no score), through ACE-Step 1.5 on another machine"
+        },
         "yue2-turbo": {
           "label": "Songs with vocals (YuE2-Turbo)",
           "meta": "Make songs with lyrics fast; can also cover a sound it is given"
