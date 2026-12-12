@@ -47,6 +47,7 @@ sskrc/ai-router#26。調査は ace-step-music-gen-2026-12-12.md (research)、方
 
 - 2026-12-12 17:05 (JST)、コミット caedb90 を `ai-router-dev` に入れた。ビルドしたのは `ai_router`・`ai_router_image` (release、利用者 `ai-dev-build`) で、ツールチェーンの stamp は一致していた。
 - `systemctl restart ai-router` をした。`active` で、`/healthz` (port 8700) は `{"status":"ok","version":"0.11.1"}`。再起動のあとの `journalctl -u ai-router` に error・panic は無い。
+- 2026-12-12 17:08 (JST)、ベンチマークの直し (コミット b5cff48) を同じ手順で入れ直した。`active`、`/healthz` は ok、journal に error・panic は無い。
 - dev の表に ACE-Step の行は足していない (ACE-Step の機械が無い)。
 
 ## RAG-System への影響
