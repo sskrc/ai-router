@@ -773,7 +773,7 @@ POST /v1/jobs   multipart/form-data
 | `kind` | 入力 | `params` | 出力 |
 | --- | --- | --- | --- |
 | `separation` | part `input`: 音声か動画。先頭の 20 分を、ffmpeg で 16 bit・ステレオ・44.1 kHz の WAV にしてエンジンへ渡す (超えるなら `done` の `warnings` に `truncated`) | `separation_model` (行の管理者が許し、エンジンが持つモデル。書かなければ先頭)・`stems` (そのモデルの stem から) | stem ごとに 1 ファイル `<stem>.wav` (か `.flac`) |
-| `music` | なし | `tags` (必須・2,000 字まで)・`lyrics` (16,000 字まで。歌の無い曲を作れないエンジンには必須)・`duration` (秒。長さを歌詞で決めるエンジン (`lyrics`) には書かない・秒で決めるエンジン (`duration`) には必須・歌詞で決めて秒で止めるエンジン (`capped`) には任意で、そこで止める。5 から行の上限 `max_duration` まで)・`seed`・`plan` (`full`・`melody`・`off`)・`score` (64,000 字まで)・`only_score`・`candidates` (YuE2-Turbo だけ 2 まで) | 曲ごとに `music-<n>.<ext>` と、楽譜があれば `score-<n>.abc` (`text/vnd.abc`) |
+| `music` | なし | `tags` (必須・2,000 字まで)・`lyrics` (16,000 字まで。歌の無い曲を作れないエンジンには必須)・`duration` (秒。長さを歌詞で決めるエンジン (`lyrics`) には書かない・秒で決めるエンジン (`duration`) には必須・歌詞で決めて秒で止めるエンジン (`capped`) には任意で、そこで止める。エンジンの最短 `min_seconds` (言わなければ 5) から行の上限 `max_duration` まで)・`seed`・`plan` (`full`・`melody`・`off`)・`score` (64,000 字まで)・`only_score`・`candidates` (YuE2-Turbo だけ 2 まで) | 曲ごとに `music-<n>.<ext>` と、楽譜があれば `score-<n>.abc` (`text/vnd.abc`) |
 | `cover` | part `input`: 音声か動画。先頭の 10 分を 24 kHz・モノラルの FLAC にしてエンジンへ渡す (40 MiB まで) | `tags` (必須)・`lyrics` (YuE2-Turbo では必須。録音を受けて歌の無い曲を作れる music-gen の行は無しでもよい)・`seed` | `music-1.<ext>` と楽譜 |
 | `upscale` | part `input`: 画像 (PNG・JPEG・GIF・WebP・BMP・TIFF)。[高解像度化](#高解像度化-upscale) | `upscale_model` (書かなければ先頭の 2 倍のモデル) | `<元の名前>-x<倍率>.png` の 1 ファイル。アルファがあれば付けて返す |
 | `image` | なし | `prompt` (必須・4,000 字まで)・`negative_prompt` (`negative` も可・4,000 字まで)・`size` (`<幅>x<高さ>`・64〜4,096 の 16 の倍数・`auto` 可)・`n` (`count` も可・1〜8、既定 1)・`seed`・`steps` (1〜200) | `image-1.png`〜`image-<n>.png` (`image/png`) |
@@ -914,7 +914,7 @@ AI-Router は、死活の巡回 (15 秒ごと) で、**答えた行の実エン�
 | `checked_at` | エンジンに最後に尋ねた時刻 (ミリ秒) |
 | `separation` | `models`: 使える行のエンジンが持ち、行の `allowed_models` が許すモデル (許す一覧が無い行は、エンジンの先頭だけ)。`id`・`label`・`stems`。全部の行の和で、同じ id は 1 つ。stem が 16 を超えるモデルは載せない |
 | `tts` | `voices` (`id`・`name`・`lang`。`tts-wrapper` の行の声は `speaker`・`style`・`speaker_uuid` も。全部の行の和。`tts-wrapper` の行の声は `voicevox.<数>`・`coeiroink.<数>`。COEIROINK が先で、VOICEVOX の声は動いているときに聞いた写し) と、答えた最初のエンジンが自分を言う `about` (`engine`・`version`・`model`・`license`・`credits`) |
-| `music` | `engines`: 系統 (`family`: `music-gen`・`yue2-turbo`) ごとに 1 つ。`capabilities` (エンジンが言う: `length`・`max_seconds`・`score`・`plans`・`instrumental`) と `limit_seconds` (行の上限で切った一番長い曲。系統の行の最大) |
+| `music` | `engines`: 系統 (`family`: `music-gen`・`yue2-turbo`) ごとに 1 つ。`capabilities` (エンジンが言う: `length`・`max_seconds`・`min_seconds`・`score`・`plans`・`instrumental`・`audio_input`) と `limit_seconds` (行の上限で切った一番長い曲。系統の行の最大)。系統に行がいくつかあれば、`capabilities` は「どれかの行ができること」を合わせたもの (最長は最大・最短は最小・真偽はどれかが真・`plans` は和・`length` が行で違えば `capped`)。行を名指さない依頼は、それができる行へ回る |
 | `image-gen` | `max_side` (長い辺。16 の倍数)・`max_count` (1 回の枚数)。答えた行の、それぞれの最大。エンジンが `GET /api/ai/image` に答えるとき (答える行だけのとき) は、省略できる欄 `steps`・`negative`・`min_side` も |
 | `background-removal` | `models` (`id`・`label`・`description`。答えた行のエンジンのものの和で、同じ id は 1 つ)・`outputs` (`rgba`・`mask`)・`max_pixels` (言った行の最小。どれも言わなければ無い) |
 | `clip` | `model` (画像の埋め込み (CLIP) が作るベクトルのモデル名。clip のサービスの状態の `image_embedding.model`)。答えた最初の行のもの。写真のベクトルを持つアプリが、これと記録を突き合わせる (変わると写真を索引し直し、まだ聞けていない間は写真のベクトルを古いとは見ない・検索は字句だけで答える、といった作りにできる) |

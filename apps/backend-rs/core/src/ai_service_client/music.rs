@@ -316,7 +316,10 @@ mod tests {
         let capabilities = service.music_capabilities(Duration::from_secs(5)).await.unwrap();
         assert_eq!(capabilities.length, MusicLength::Lyrics);
         assert_eq!(capabilities.score, Some(ScoreDialect::AbcYue2));
-        assert_eq!(serde_json::to_value(&capabilities).unwrap(), yue2_music());
+        // What the engine leaves out is the protocol's: the shortest piece is 5 seconds.
+        let mut said = yue2_music();
+        said["min_seconds"] = serde_json::json!(5);
+        assert_eq!(serde_json::to_value(&capabilities).unwrap(), said);
         engine.set(Behavior { music: None, ..Behavior::default() });
         assert!(service.music_capabilities(Duration::from_secs(5)).await.is_err());
     }

@@ -127,7 +127,9 @@ impl MusicEngines {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MusicEngine {
     pub family: Family,
-    /// What the engine says it makes.
+    /// What the engines of its rows make, joined (`MusicCapabilities::joined`): what some row
+    /// makes. Rows that differ (YuE2's scores, ACE-Step's seconds) say a `length` of `capped`, and
+    /// the router gives a request to a row that makes it.
     pub capabilities: MusicCapabilities,
     /// The longest piece a row makes, in seconds: the engine's own longest, cut
     /// to what the admin allows of the row (the largest of the family's rows).

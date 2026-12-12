@@ -5,7 +5,7 @@
 
 use crate::testing::{Env, JobAnswer, WIDE_FILES};
 use axum::http::StatusCode;
-use ai_router_core::ai_service_client::mock::{png_bytes, timed_music, wav_bytes, Behavior, MockEngine};
+use ai_router_core::ai_service_client::mock::{ace_step_music, png_bytes, timed_music, wav_bytes, Behavior, MockEngine};
 use ai_router_core::ai_service_client::mock_turbo::{MockTurbo, TurboBehavior};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -419,6 +419,40 @@ async fn a_song_the_engine_cannot_make_is_refused_before_it_waits() {
     assert!(done.is_done(), "{:?}", done.events());
     assert_eq!(done.files().len(), 1, "a sound, and no score from an engine that makes none");
     assert_eq!(r.engine.requests("generate"), 1, "the one that was accepted");
+}
+
+/// ACE-Step 1.5 behind its layer (sskrc/ai-router#26; ace-step-music-gen-2026-12-12.md): a
+/// `music-gen` row whose engine makes the seconds it is asked, 10 to 240, with no score, an
+/// instrumental for no lyrics, no covers, and no progress until it is done. The score's ways are
+/// refused before the engine is asked; a song of no lyrics is its one sound.
+#[tokio::test]
+async fn an_engine_of_seconds_and_no_scores_makes_a_sound_alone() {
+    let r = rig().await;
+    r.engine.set(Behavior { music: Some(ace_step_music()), no_progress: true, polls_to_finish: 3, ..Behavior::default() });
+    let token = r.env.token("app", WIDE_FILES);
+    for (params, code) in [
+        (json!({"tags": "lofi"}), "duration_required"),
+        (json!({"tags": "lofi", "duration": 5}), "invalid_duration"),
+        (json!({"tags": "lofi", "duration": 9}), "invalid_duration"),
+        (json!({"tags": "lofi", "duration": 121}), "invalid_duration"),
+        (json!({"tags": "lofi", "duration": 30, "plan": "melody"}), "plan_not_supported"),
+        (json!({"tags": "lofi", "duration": 30, "score": "X:1\nK:C\n"}), "score_not_supported"),
+        (json!({"tags": "lofi", "duration": 30, "only_score": true}), "only_score_not_supported"),
+    ] {
+        assert_eq!(r.env.job(&token, music(params.clone()), None).await.code(), code, "{params} (the engine's shortest is 10, the row's longest 120)");
+    }
+    let cover = r.env.job(&token, json!({"kind": "cover", "engine": "music-gen", "model": "music", "params": {"tags": "lofi"}}), Some(("song.wav", &song()))).await;
+    assert_eq!(cover.code(), "audio_input_not_supported");
+    assert_eq!(r.engine.requests("generate"), 0, "none of them reached the engine");
+    let done = run(&r, &token, music(json!({"tags": "lofi, piano", "duration": 10, "seed": 9})), None).await;
+    assert!(done.is_done(), "{:?}", done.events());
+    assert_eq!(done.names(), ["music-1.wav"], "a sound, and no score");
+    assert!(done.events().iter().all(|event| event.get("progress").is_none_or(|progress| progress.is_null() || progress == 1.0)), "no progress is said, and none is made up: {:?}", done.events());
+    let sent = r.engine.last_body("generate").unwrap();
+    assert_eq!(sent, json!({"tags": "lofi, piano", "lyrics": null, "duration": 10, "seed": 9, "plan": null, "score": null, "only_score": false}));
+    settled(&r).await;
+    let sung = run(&r, &token, music(json!({"tags": "j-pop", "lyrics": "[verse]\nla la", "duration": 120})), None).await;
+    assert_eq!(sung.names(), ["music-1.wav"]);
 }
 
 // ------------------------------------------------------------- cover

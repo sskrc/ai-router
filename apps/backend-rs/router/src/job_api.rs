@@ -31,7 +31,7 @@ use crate::api::{ApiError, AppState, Principal};
 use crate::calls::{upstream_failed, Call, Wanted};
 use crate::chat_request::invalid;
 use crate::completion::requested_class;
-use crate::engine_info::Need;
+use crate::engine_info::{Need, SongNeed};
 use crate::inputs::{read_form, FormLimits, Input};
 use crate::job_runner::Work;
 use crate::jobs::Kind;
@@ -161,14 +161,37 @@ fn need_of(kind: Kind, params: Option<&Value>) -> Option<Need<'_>> {
     let params = params?;
     match kind {
         Kind::Separation => params.get("separation_model")?.as_str().map(str::trim).filter(|model| !model.is_empty()).map(Need::SeparationModel),
-        Kind::Music => params.get("duration")?.as_u64().and_then(|seconds| u32::try_from(seconds).ok()).map(|seconds| Need::Song { seconds }),
+        Kind::Music => Some(Need::Song(SongNeed {
+            seconds: params.get("duration").and_then(Value::as_u64).and_then(|seconds| u32::try_from(seconds).ok()),
+            instrumental: params.get("lyrics").is_none_or(Value::is_null),
+            plan: plan_of(params),
+            score: params.get("score").is_some_and(Value::is_string) || only_score_of(params),
+            candidates: params.get("candidates").and_then(Value::as_u64).is_some_and(|count| count > 1),
+            cover: false,
+        })),
+        // A cover takes no seconds, and its words may be left out (an instrumental, or a score alone).
+        Kind::Cover => Some(Need::Song(SongNeed {
+            instrumental: !only_score_of(params) && params.get("lyrics").and_then(Value::as_str).is_none_or(|lyrics| lyrics.trim().is_empty()),
+            plan: plan_of(params),
+            score: only_score_of(params),
+            cover: true,
+            ..SongNeed::default()
+        })),
         Kind::Image => {
             let side = params.get("size").and_then(Value::as_str).and_then(|size| image_api::parse_size(Some(size)).ok().flatten()).map_or(0, |(width, height)| width.max(height));
             let count = params.get("n").or_else(|| params.get("count")).and_then(Value::as_u64).and_then(|count| u32::try_from(count).ok()).filter(|count| (1..=8).contains(count)).unwrap_or(1);
             Some(Need::Picture { side, count })
         }
-        Kind::Cover | Kind::Upscale | Kind::Video | Kind::Mesh => None,
+        Kind::Upscale | Kind::Video | Kind::Mesh => None,
     }
+}
+
+fn plan_of(params: &Value) -> Option<MusicPlan> {
+    params.get("plan").and_then(Value::as_str).and_then(MusicPlan::parse)
+}
+
+fn only_score_of(params: &Value) -> bool {
+    params.get("only_score").and_then(Value::as_bool).unwrap_or(false)
 }
 
 fn params<T: for<'de> Deserialize<'de>>(value: Option<Value>) -> Result<T, ApiError> {
@@ -265,7 +288,7 @@ async fn music_ask(state: &AppState, call: &Call, params: MusicParams) -> Result
     }
     match (abilities.length, params.duration) {
         (MusicLength::Duration, None) => return Err(invalid("duration_required")),
-        (MusicLength::Duration | MusicLength::Capped, Some(seconds)) if seconds < 5 || seconds > abilities.max_seconds.min(call.row.music_seconds_limit()) => return Err(invalid("invalid_duration")),
+        (MusicLength::Duration | MusicLength::Capped, Some(seconds)) if !abilities.takes_seconds(seconds, call.row.music_seconds_limit()) => return Err(invalid("invalid_duration")),
         (MusicLength::Lyrics, Some(_)) => return Err(invalid("duration_not_accepted")),
         _ => {}
     }

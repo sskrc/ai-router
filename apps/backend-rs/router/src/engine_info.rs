@@ -19,7 +19,7 @@ use crate::liveness::{Probes, Reach};
 use crate::policy::{Policy, ServiceKind};
 use ai_router_client::engines::{BackgroundRemovalEngines, ClipEngines, DialogueEngines, Engines, ImageEngines, MeshEngines, MusicEngine, MusicEngines, SeparationEngines, SpeechEngines, SpeechParam, Trellis2Engines, UpscaleEngines, UpscaleModel, VideoEngines};
 use ai_router_core::ai_service_client::heavy::{BackgroundRemovalModel, CutOutput, EngineAbout, ImageCapabilities, SeparationModel, Voice, JOB_OUTPUTS_MAX};
-use ai_router_core::ai_service_client::music::{MusicCapabilities, MusicEngine as MusicClient};
+use ai_router_core::ai_service_client::music::{MusicCapabilities, MusicEngine as MusicClient, MusicLength, MusicPlan};
 use ai_router_core::ai_service_client::haru_server::{self, HaruServer};
 use ai_router_core::ai_service_client::speech::{SettingRange, SpeechEngine, INTONATION, PHONEME_LENGTH, PITCH, SPEED, VOLUME};
 use ai_router_core::ai_service_client::{hyperflow, trellis2, triposr, tts_wrapper, AiService};
@@ -81,10 +81,46 @@ pub enum Need<'a> {
     /// Pictures of this longest side, this many, from an input picture: a row whose engine says it
     /// takes one (`image_input`); one not asked yet is not ruled out (its engine says no itself).
     PictureFrom { side: u32, count: u32 },
-    /// A song of this many seconds (an engine that makes the length it is asked).
-    Song { seconds: u32 },
+    /// A song or a cover, as what of the engine's [`MusicCapabilities`] it needs.
+    Song(SongNeed),
     /// A background removal by this model of the engine's.
     BackgroundRemovalModel(&'a str),
+}
+
+/// What a song or a cover asks of a music engine (`music_ask`, `cover_ask`): rows of one family
+/// may make different things (YuE2's scores, ACE-Step's seconds: ace-step-music-gen-2026-12-12.md),
+/// and a request goes to a row that makes it. Read loosely from the request: what it gets wrong is
+/// the call's own check to say.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SongNeed {
+    /// The seconds it asks for; none: the engine's length (a cover's is the recording's).
+    pub seconds: Option<u32>,
+    /// It gives no lyrics.
+    pub instrumental: bool,
+    pub plan: Option<MusicPlan>,
+    /// It gives a score, or asks for one alone (`only_score`).
+    pub score: bool,
+    /// It asks for more than one piece (YuE2-Turbo's pairs).
+    pub candidates: bool,
+    /// It gives a recording to make a song of.
+    pub cover: bool,
+}
+
+impl SongNeed {
+    /// Whether an engine of `family` making `capabilities`, on a row allowing pieces of up to
+    /// `row_limit` seconds, makes it.
+    pub fn met_by(&self, family: Family, capabilities: &MusicCapabilities, row_limit: u32) -> bool {
+        let length = match self.seconds {
+            Some(seconds) => capabilities.takes_seconds(seconds, row_limit),
+            None => self.cover || capabilities.length != MusicLength::Duration,
+        };
+        length
+            && (!self.instrumental || capabilities.instrumental)
+            && self.plan.is_none_or(|plan| capabilities.plans.contains(&plan))
+            && (!self.score || capabilities.scores())
+            && (!self.candidates || family == Family::Yue2Turbo)
+            && (!self.cover || capabilities.audio_input)
+    }
 }
 
 impl Register {
@@ -126,7 +162,7 @@ impl Register {
             (Need::SeparationModel(wanted), Some(Known::Separation(models))) => models.iter().any(|model| model.id == wanted),
             // The wrapper's VOICEVOX voices are known only while VOICEVOX runs: one of the form `voicevox.<number>` is its.
             (Need::Voice(wanted), Some(Known::Speech { voices, .. })) => voices.iter().any(|voice| voice.id == wanted) || (family_of(&row.service) == Some(Family::TtsWrapper) && tts_wrapper::is_voicevox_voice(wanted)),
-            (Need::Song { seconds }, Some(Known::Music { capabilities, .. })) => seconds <= capabilities.max_seconds.min(row.music_seconds_limit()),
+            (Need::Song(song), Some(Known::Music { family, capabilities })) => song.met_by(*family, capabilities, row.music_seconds_limit()),
             (Need::BackgroundRemovalModel(wanted), Some(Known::BackgroundRemoval { models, .. })) => models.iter().any(|model| model.id == wanted),
             _ => true,
         }
@@ -305,9 +341,12 @@ pub fn build(policy: &Policy, rows: &[AiEndpoint], register: &Register, upscale:
             };
             let limit = capabilities.max_seconds.min(row.music_seconds_limit());
             match engines.iter_mut().find(|engine| engine.family == *family) {
-                // Another row of the family: the engine that goes furthest says what the family does.
-                Some(engine) if engine.limit_seconds >= limit => {}
-                Some(engine) => *engine = MusicEngine { family: *family, capabilities: capabilities.clone(), limit_seconds: limit },
+                // Another row of the family: the family makes what some row of it makes, and a
+                // request goes to a row that makes it (`SongNeed`, ace-step-music-gen-2026-12-12.md).
+                Some(engine) => {
+                    engine.capabilities = engine.capabilities.joined(capabilities);
+                    engine.limit_seconds = engine.limit_seconds.max(limit);
+                }
                 None => engines.push(MusicEngine { family: *family, capabilities: capabilities.clone(), limit_seconds: limit }),
             }
         }

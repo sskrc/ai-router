@@ -585,7 +585,7 @@ impl AiService {
         if request.lyrics.as_ref().is_some_and(|text| text.chars().count() > MUSIC_LYRICS_MAX_CHARS) {
             return Err(format!("the lyrics are at most {MUSIC_LYRICS_MAX_CHARS} characters"));
         }
-        if request.duration.is_some_and(|seconds| !(5..=3_600).contains(&seconds)) {
+        if request.duration.is_some_and(|seconds| !(ai_contract::music::MUSIC_MIN_SECONDS..=3_600).contains(&seconds)) {
             return Err("a piece of music is 5 to 3600 seconds".to_string());
         }
         if request.score.as_ref().is_some_and(|score| score.trim().is_empty() || score.chars().count() > SCORE_MAX_CHARS) {

@@ -4,7 +4,7 @@
 use super::*;
 use crate::testing::{Env, WIDE_FILES};
 use axum::http::StatusCode;
-use ai_router_core::ai_service_client::mock::{timed_music, wav_bytes, Behavior, MockEngine};
+use ai_router_core::ai_service_client::mock::{ace_step_music, timed_music, wav_bytes, Behavior, MockEngine};
 use ai_router_core::ai_service_client::mock_turbo::{MockTurbo, TurboBehavior};
 use serde_json::{json, Value};
 
@@ -235,7 +235,62 @@ fn what_a_request_needs_is_what_the_register_checks() {
     let music = Register::with(1, [("m".to_string(), Known::Music { family: Family::MusicGen, capabilities: timed })]);
     let mut short = row("m", "music-gen");
     short.max_duration = Some(90);
-    assert!(music.takes(&short, Need::Song { seconds: 90 }) && !music.takes(&short, Need::Song { seconds: 91 }));
+    let seconds = |seconds| Need::Song(SongNeed { seconds: Some(seconds), ..SongNeed::default() });
+    assert!(music.takes(&short, seconds(90)) && !music.takes(&short, seconds(91)));
+}
+
+/// Two `music-gen` rows that make different things, YuE2's scores and covers (stopped at the
+/// seconds asked, words required) and ACE-Step's seconds (no scores, instrumentals): the family is
+/// told as what either makes, and a song the caller names no row for goes to the row that makes it
+/// (ace-step-music-gen-2026-12-12.md).
+#[tokio::test]
+async fn songs_go_to_the_music_row_that_makes_them() {
+    let yue2 = MockEngine::start().await;
+    let ace = MockEngine::start().await;
+    yue2.set(Behavior {
+        music: Some(json!({"length": "capped", "max_seconds": 300, "score": "abc-yue2", "plans": ["full", "melody", "off"], "instrumental": false, "audio_input": true})),
+        polls_to_finish: 1,
+        ..Behavior::default()
+    });
+    ace.set(Behavior { music: Some(ace_step_music()), polls_to_finish: 1, ..Behavior::default() });
+    let env = Env::new(json!([
+        {"service": "music-gen", "url": yue2.url, "id": "yue2", "group": "v100", "max_duration": 300},
+        {"service": "music-gen", "url": ace.url, "id": "ace", "group": "v100b", "max_duration": 240, "license_note": "ACE-Step 1.5 (MIT)"}
+    ]));
+    let token = env.token("app", WIDE_FILES);
+    env.learn().await;
+    let music = env.get(&token, "/v1/engines").await.json()["music"]["engines"].clone();
+    assert_eq!(music.as_array().unwrap().len(), 1, "one family");
+    assert_eq!(music[0]["limit_seconds"], 300);
+    assert_eq!(
+        music[0]["capabilities"],
+        json!({"length": "capped", "max_seconds": 300, "min_seconds": 5, "score": "abc-yue2", "plans": ["full", "melody", "off"], "instrumental": true, "audio_input": true}),
+        "what either row makes"
+    );
+    let sound = wav_bytes(24_000);
+    for (spec, input, made_by) in [
+        (json!({"kind": "music", "engine": "music-gen", "params": {"tags": "pop", "lyrics": "la", "plan": "full"}}), None, "yue2"),
+        (json!({"kind": "music", "params": {"tags": "pop", "lyrics": "la"}}), None, "yue2"),
+        (json!({"kind": "music", "params": {"tags": "pop", "duration": 30}}), None, "ace"),
+        (json!({"kind": "music", "params": {"tags": "pop", "lyrics": "la", "duration": 260}}), None, "yue2"),
+        (json!({"kind": "music", "params": {"tags": "pop", "lyrics": "la", "duration": 8}}), None, "yue2"),
+        (json!({"kind": "music", "params": {"tags": "pop", "duration": 30, "only_score": true, "lyrics": "la"}}), None, "yue2"),
+        (json!({"kind": "cover", "engine": "music-gen", "params": {"tags": "rock", "lyrics": "la"}}), Some(("song.wav", sound.as_slice())), "yue2"),
+    ] {
+        let (before_yue2, before_ace) = (yue2.requests("generate"), ace.requests("generate"));
+        let answer = env.job(&token, spec.clone(), input).await;
+        assert_eq!(answer.status, StatusCode::OK, "{spec}: {}", answer.text());
+        assert!(answer.job().is_done(), "{spec}: {:?}", answer.job().events());
+        let went = if yue2.requests("generate") > before_yue2 { "yue2" } else if ace.requests("generate") > before_ace { "ace" } else { "nowhere" };
+        assert_eq!(went, made_by, "{spec}");
+    }
+    // What no row makes (an instrumental with a plan: YuE2 needs words, ACE-Step has no plans) is
+    // given to one of them all the same, which refuses it with its own code before its engine is asked.
+    let (before_yue2, before_ace) = (yue2.requests("generate"), ace.requests("generate"));
+    let neither = env.job(&token, json!({"kind": "music", "params": {"tags": "pop", "duration": 30, "plan": "full"}}), None).await;
+    assert_eq!(neither.status, StatusCode::BAD_REQUEST, "{}", neither.text());
+    assert!(["lyrics_required", "plan_not_supported"].contains(&neither.code().as_str()), "{}", neither.code());
+    assert_eq!((yue2.requests("generate"), ace.requests("generate")), (before_yue2, before_ace));
 }
 
 /// A picture goes to a row that takes its size and count whole, with no row named.

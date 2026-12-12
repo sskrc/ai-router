@@ -42,6 +42,8 @@ pub struct Behavior {
     pub image: Option<Value>,
     /// The engine has no `POST /api/ai/load` (`404`): the protocol lets it leave `load` out.
     pub no_load: bool,
+    /// A running job says no progress (`null`) until it is done, as ACE-Step's does.
+    pub no_progress: bool,
     /// Every output's kind carries a parameter (`audio/wav; foo=bar`), in the job and in the
     /// body's header alike.
     pub type_parameters: bool,
@@ -59,6 +61,7 @@ impl Default for Behavior {
             truncated: false,
             image: None,
             no_load: false,
+            no_progress: false,
             type_parameters: false,
         }
     }
@@ -71,6 +74,14 @@ pub fn timed_music() -> Value {
     json!({ "length": "duration", "max_seconds": 600, "score": null, "plans": [], "instrumental": true })
 }
 
+
+/// What ACE-Step 1.5's layer says (sskrc/ai-router#26), with the shortest
+/// piece its `audio_duration` takes, which the protocol lets it say
+/// (ace-step-music-gen-2026-12-12.md): seconds, no scores, an instrumental
+/// when there are no lyrics, no covers.
+pub fn ace_step_music() -> Value {
+    json!({ "length": "duration", "max_seconds": 240, "min_seconds": 10, "score": null, "plans": [], "instrumental": true, "audio_input": false })
+}
 
 /// [`SAMPLE_SCORE`] without its chords: what a transcription for a cover is.
 pub const SAMPLE_MELODY: &str = "X:1\nT:\nM:4/4\nL:1/16\nQ:1/4=96\nV: Vocal clef=treble name=\"Vocal Melody\" snm=\"Vocal\"\nV: Ins clef=treble name=\"Ins Melody\" snm=\"Inst.\"\nK:C\n% verse\nV: Vocal\nC4E4G4E4|D4F4G8|\nV: Ins\nZ2|\n% chorus\nV: Vocal\nA4G4F4E4|C16|\nV: Ins\nZ2|\n";
@@ -365,6 +376,10 @@ fn music_job(engine: &Engine, body: &Value) -> Response {
     if !fits {
         return bad("duration does not match the engine's length");
     }
+    let (shortest, longest) = (music["min_seconds"].as_u64().unwrap_or(5), music["max_seconds"].as_u64().unwrap_or(3_600));
+    if body["duration"].as_u64().is_some_and(|seconds| seconds < shortest || seconds > longest) {
+        return bad("duration is outside the engine's range");
+    }
     let only_score = body["only_score"].as_bool().unwrap_or(false);
     if !only_score && body["lyrics"].is_null() && music["instrumental"] != true {
         return bad("lyrics are required");
@@ -509,7 +524,7 @@ async fn job(State(engine): State<Arc<Engine>>, headers: HeaderMap, Path(id): Pa
     job.polls += 1;
     let shown_id = if behavior.bad_job_id { "../other".to_string() } else { id.clone() };
     if job.polls < behavior.polls_to_finish {
-        let progress = f64::from(job.polls) / f64::from(behavior.polls_to_finish);
+        let progress = (!behavior.no_progress).then(|| f64::from(job.polls) / f64::from(behavior.polls_to_finish));
         return Json(json!({ "id": shown_id, "state": "running", "progress": progress, "stage": "working", "outputs": [] })).into_response();
     }
     if behavior.fail_jobs {

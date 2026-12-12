@@ -171,7 +171,7 @@ curl -fsS -H "Authorization: Bearer $AI_ROUTER_TOKEN" $AI_ROUTER_URL/v1/capabili
 | `checked_at` | エンジンに最後に尋ねた時刻 (ミリ秒) |
 | `separation` | `models`: `id`・`label`・`stems` |
 | `tts` | `voices` (`id`・`name`・`lang`。`tts-wrapper` の行の声は、`speaker` (話者名)・`style` (スタイル名)・`speaker_uuid` (エンジンでの話者の id) も。`name` は `<話者> (<スタイル>)`。ほかのエンジンの声には無い)・`about` (`engine`・`version`・`model`・`license`・`credits`)・`params` (答えている行が受ける読み上げの欄と範囲。`{"speed": {"min": 0.5, "max": 2.0, "default": 1.0}, "intonation": {"min": 0, "max": 4, "default": 1}, "kana": {"default": false}, …}`。`speed` はどのエンジンも受け、`pitch`・`intonation`・`volume`・`pre_phoneme_length`・`post_phoneme_length`・`kana` は `tts-wrapper` の行が答えているときだけ出る。出ていない欄は使えない)。`tts-wrapper` の声は `voicevox.<数>`・`coeiroink.<数>` |
-| `music` | `engines`: 系統 (`family`: `music-gen`・`yue2-turbo`) ごとに `capabilities` (`length`・`max_seconds`・`score`・`plans`・`instrumental`)・`limit_seconds` |
+| `music` | `engines`: 系統 (`family`: `music-gen`・`yue2-turbo`) ごとに `capabilities` (`length`・`max_seconds`・`min_seconds`・`score`・`plans`・`instrumental`・`audio_input`)・`limit_seconds`。系統の行が違うことをできるときは、どれかの行ができることを合わせて言い (`length` が違えば `capped`)、行を名指さない依頼はそれができる行へ回る。`duration` は `min_seconds`〜`limit_seconds` |
 | `image-gen` | `max_side` (長辺。16 の倍数)・`max_count`。エンジンが `GET /api/ai/image` で答えたときだけ、省略できる欄 `steps` (受ける steps の一覧)・`negative` (ネガティブプロンプトが効くか)・`min_side` (最小の辺)。答えない行が 1 つでもあれば、この 3 つは出ません。`image_input` は、入力画像から作れる (`POST /v1/images/edits`) とエンジンが言った行が 1 つでもあるときだけ `true` で出ます。行の `max_image_side`・`max_images` はエンジン自身の上限以下にしてください (越えるとエンジンが断り `422 engine_rejected` になります) |
 | `clip` | `model` (画像のベクトルのモデル名) |
 | `background-removal` | `models` (`id`・`label`・`description`。答えている行のエンジンのものを 1 つずつ。先頭が既定)・`outputs` (`rgba`・`mask`)・`max_pixels` (受ける画素数の上限。言った行の中の最小。どの行も言わなければ無い) |
@@ -466,7 +466,7 @@ curl -sS -N $AI_ROUTER_URL/v1/jobs -H "Authorization: Bearer $AI_ROUTER_TOKEN" \
 | `kind` | 要る系統 | 入力 | `params` | 出力 |
 | --- | --- | --- | --- | --- |
 | `separation` | `separation` | part `input` (音声か動画。先頭の 20 分を使う。超えると `done` の `warnings` に `truncated`) | `separation_model` (書かなければ先頭)・`stems` | stem ごとに `<stem>.wav` (か `.flac`) |
-| `music` | `music` | なし | `tags` (必須・2,000 字まで)・`lyrics` (16,000 字まで)・`duration` (秒。5〜行の上限)・`seed`・`plan` (`full`・`melody`・`off`)・`score` (64,000 字まで)・`only_score`・`candidates` (YuE2-Turbo だけ 2 まで) | `music-<n>.<ext>` と、楽譜があれば `score-<n>.abc` |
+| `music` | `music` | なし | `tags` (必須・2,000 字まで)・`lyrics` (16,000 字まで)・`duration` (秒。エンジンの `min_seconds` (既定 5)〜行の上限)・`seed`・`plan` (`full`・`melody`・`off`)・`score` (64,000 字まで)・`only_score`・`candidates` (YuE2-Turbo だけ 2 まで) | `music-<n>.<ext>` と、楽譜があれば `score-<n>.abc` |
 | `cover` | `music` | part `input` (音声か動画。先頭の 10 分) | `tags` (必須)・`lyrics` (YuE2-Turbo では必須。歌の無い曲を作れる music-gen の行は無しでもよい)・`seed` | `music-1.<ext>` と楽譜 |
 | `upscale` | `upscale` | part `input` (画像) | `upscale_model` (`GET /v1/engines` の `upscale.models[].id`。書かなければ先頭) | `<元の名前>-x<倍率>.png` |
 | `video` | `video-gen` | part `input` (画像。**任意**。あれば i2v、なければ t2v) | `prompt` (必須・2,000 字まで)・`steps` (4・6)・`frames` (56・73・90・107・124)・`res` (`640x352`・`704x384`・`864x480`・`1056x576`・`1344x768`)・`seed` | `video.webm` |

@@ -197,7 +197,7 @@
 
 ### `music-gen`: 音楽の生成
 
-サービス `music-gen` の行のエンジンです (YuE2 単体の層など)。手元の実装の例は `sskrc/YuE2-V100` (ComfyUI 上の YuE2。ComfyUI の前に立つ別プロセスの API が `:18500` で、鍵は行の API キー) です。公式の `yue2-infer` の `pipe.plan()` を直に使う単体の層 (`yue2` 0.1.5) とは別の実装で、同じ約束で話します。
+サービス `music-gen` の行のエンジンです (YuE2 単体の層など)。手元の実装の例は `sskrc/YuE2-V100` (ComfyUI 上の YuE2。ComfyUI の前に立つ別プロセスの API が `:18500` で、鍵は行の API キー) です。公式の `yue2-infer` の `pipe.plan()` を直に使う単体の層 (`yue2` 0.1.5) とは別の実装で、同じ約束で話します。ACE-Step 1.5 の前に立つ層 (秒で作り、楽譜を扱わない) も、同じ約束で話します ([backends/music-gen.md](backends/music-gen.md#ace-step-15-をつなぐ))。
 
 - `GET /api/ai/music` → `200` 下の形。エンジンが何をできるか。死活の巡回が `status` に続けて聞きます。**この要求でモデルを載せてはいけません。** 答えないエンジンは、この約束で話していないものとして使いません。
 
@@ -209,6 +209,7 @@
   | --- | --- |
   | `length` | `duration` = 要求の `duration` (秒) に従う。`lyrics` = 歌詞と楽譜で長さが決まり、`duration` を受けない。`capped` = 歌詞と楽譜で長さが決まり、`duration` (秒) を受けたらそこで止める (無ければエンジンの最長。歌詞が短ければ早く終わる) |
   | `max_seconds` | 作る最も長い曲 (秒、5〜3,600) |
+  | `min_seconds` | 省いてよい。秒を受けるエンジン (`duration`・`capped`) が作る最も短い曲 (秒、5〜`max_seconds`)。省くと 5。バックエンドはこれより短い `duration` を送りません |
   | `score` | 楽譜の形。`null` = 楽譜を扱わない。`abc-yue2` = YuE2 の ABC の方言 (下) |
   | `plans` | 受ける `plan`。`score` が `null` なら空 |
   | `instrumental` | `lyrics: null` を受けて歌の無い曲を作るか。`false` のエンジンには `null` を送りません。楽譜を扱うエンジンなら、バックエンドが楽譜の歌の旋律を楽器へ移してから作らせます |
@@ -225,7 +226,7 @@
   | --- | --- |
   | `tags` | 1〜2,000 字。ジャンル・楽器・声・言語・テンポ |
   | `lyrics` | 16,000 字まで。`null` は `instrumental` のエンジン、または `only_score: true` のときに送る |
-  | `duration` | `length: "duration"` のエンジンには秒 (5〜`max_seconds`)。`length: "lyrics"` のエンジンには `null`。`length: "capped"` のエンジンには止める秒 (5〜`max_seconds`) か `null` |
+  | `duration` | `length: "duration"` のエンジンには秒 (`min_seconds`〜`max_seconds`)。`length: "lyrics"` のエンジンには `null`。`length: "capped"` のエンジンには止める秒 (`min_seconds`〜`max_seconds`) か `null` |
   | `seed` | 0〜2^32-1。バックエンドがいつも決めて送る |
   | `plan` | `plans` のどれか、または `null` (エンジンの既定)。楽譜を扱わないエンジンには `null` |
   | `score` | 楽譜の文字列 (64,000 字まで) か `null`。渡すと、エンジンは楽譜を自分で書かずにこれに従う。`plan` が `full` か `melody` のときだけ |
