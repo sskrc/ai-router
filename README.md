@@ -103,6 +103,14 @@ A1 で AI-Router からチャットの機能を外した版です (記録 [docs/
 - AI-Router のサーバー: `app` の型のトークンの方針が `video-gen`・`mesh-gen` を許す (`index` は許さない。**すでに作ったトークンの方針は、`apply-config` で当て直すまで変わらない**)。`kind: "video"`・`"mesh"` のジョブは、方針が許さないトークンには `403 service_not_allowed` です。行に `router_mode` (`openai` の行だけ) が増えた。
 - **順番 (破壊的)**: v0.4.0 以前の `ai-router-client` は、`ServiceKind` の知らない値 (`video-gen`・`mesh-gen`) を含む `capabilities` を読めない (知らない値を読み飛ばさない)。新しいクライアントは古い AI-Router の答えを読める。**取り込む側 (RAG-System。当時は ai-chat も) を先に v0.5.0 に替えてから、AI-Router を入れ替える**。
 
+### v0.12.0 の変更 (v0.11.1 から)
+
+ACE-Step 1.5 を `music-gen` の行としてつなげるようにした版です (sskrc/ai-router#26。記録 [docs/AI/prs/ace-step-music-gen-2026-12-12.md](docs/AI/prs/ace-step-music-gen-2026-12-12.md))。
+
+- エンジンの約束 (`music-gen`): `GET /api/ai/music` に `min_seconds` (省いてよい。秒を受けるエンジンの最短。既定 5) が増えた。AI-Router はそれより短い `duration` を `400 invalid_duration` で断る。ACE-Step の層は `10` を答える。
+- AI-Router のサーバー: 行を名指さない曲・カバーの依頼は、その依頼ができる `music-gen` の行へ回る (`duration` の有無と範囲・歌詞なし・`plan`・楽譜・`only_score`・カバー)。`GET /v1/engines` の `music` は、同じ系統の行の能力を合わせたもの (どれかの行ができること。`length` が行で違えば `capped`) を言う。前は一番長く作れる 1 行の能力だった。失敗した呼び出しも、管理画面のログに行とモデルが残る ([docs/AI/prs/failed-call-row-in-activity-2026-12-09.md](docs/AI/prs/failed-call-row-in-activity-2026-12-09.md))。
+- `ai-contract`: `MusicCapabilities::min_seconds` (serde の既定 5)・`takes_seconds`・`joined`・`MUSIC_MIN_SECONDS`。**`MusicCapabilities` を欄を全部書いて作るところには欄を足す** (`..MusicCapabilities::yue2_turbo()` で作るところはそのまま)。古いクライアントは新しい欄を読み飛ばす。
+
 ### v0.11.1 の変更 (v0.11.0 から)
 
 チャットの長い答えが 10 分で切れていたのを直し、行の失敗を種類で言うようにした版です (記録 [docs/AI/prs/stream-whole-timeout-2026-12-09.md](docs/AI/prs/stream-whole-timeout-2026-12-09.md))。
