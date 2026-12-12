@@ -1,7 +1,9 @@
 # ACE-Step 1.5 を music-gen の行としてつなぐときに何が起きるか (2026-12-12)
 
+> 2026-12-12: ここから出た AI-Router の修正は全部入った (ace-step-music-gen-2026-12-12.md の prs)。7・8 節のエンジンの層と実機のことは、[ace-step-music-gen-remaining-2026-12-12.md](../../plan/open/ace-step-music-gen-remaining-2026-12-12.md) で確かめる。
+
 元: sskrc/ai-router#26 (「ACE-Step 用のバックエンド (music-gen) を追加する」)。
-直し方は [ace-step-music-gen-2026-12-12.md](../../plan/open/ace-step-music-gen-2026-12-12.md) (plan)。
+直し方は [ace-step-music-gen-2026-12-12.md](../../plan/done/ace-step-music-gen-2026-12-12.md) (plan)。
 
 ACE-Step 1.5 の前に立つ薄い API (運用者の機械の `ACE-Step-local/webui/ai_api.py`。このリポジトリには無い) は、
 `music-gen` の約束 (`/api/ai/{status,music,load,unload,generate,jobs/*}`) で話し、`GET /api/ai/music` に次を答える。

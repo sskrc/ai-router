@@ -40,7 +40,13 @@ sskrc/ai-router#26。調査は ace-step-music-gen-2026-12-12.md (research)、方
 - `cargo test --workspace`: すべて通った。
 - `cargo clippy --workspace --all-targets`: 警告なし。
 - `scripts/check-doc-links.py`: 切れたリンクは 0。
-- 実機 (ACE-Step 1.5 と V100) での通しは、ここではできない (この機械に `ACE-Step-local` が無い)。plan の残りに分けた。
+- 実機 (ACE-Step 1.5 と V100) での通しは、ここではできない (この機械に `ACE-Step-local` が無い)。ace-step-music-gen-remaining-2026-12-12.md に分けた。
+
+## 動いているものに入れた
+
+- 2026-12-12 17:05 (JST)、コミット caedb90 を `ai-router-dev` に入れた。ビルドしたのは `ai_router`・`ai_router_image` (release、利用者 `ai-dev-build`) で、ツールチェーンの stamp は一致していた。
+- `systemctl restart ai-router` をした。`active` で、`/healthz` (port 8700) は `{"status":"ok","version":"0.11.1"}`。再起動のあとの `journalctl -u ai-router` に error・panic は無い。
+- dev の表に ACE-Step の行は足していない (ACE-Step の機械が無い)。
 
 ## RAG-System への影響
 

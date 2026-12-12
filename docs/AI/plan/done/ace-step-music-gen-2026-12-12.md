@@ -1,6 +1,8 @@
 # ACE-Step 1.5 を music-gen の行としてつなぐ (2026-12-12)
 
-元: [ace-step-music-gen-2026-12-12.md](../../research/open/ace-step-music-gen-2026-12-12.md) (research)。sskrc/ai-router#26。
+> 2026-12-12: A1〜A6 が ✅ なので `done/` に移した。A7 (実機での通し) は [ace-step-music-gen-remaining-2026-12-12.md](../open/ace-step-music-gen-remaining-2026-12-12.md) に分けた。
+
+元: [ace-step-music-gen-2026-12-12.md](../../research/done/ace-step-music-gen-2026-12-12.md) (research)。sskrc/ai-router#26。
 
 ## 決めたこと
 
@@ -25,5 +27,5 @@
 | A3 | `/v1/engines` の同じ family の行の能力を和で合わせる | ✅ |
 | A4 | issue の `GET /api/ai/music` をそのまま名乗る模擬で、楽譜なしの道を試験で固める (`lyrics: null`・楽譜の欄の 400・カバーの 400・`progress: null` のまま done・下限) | ✅ |
 | A5 | 文書: `music-gen.md` (`min_seconds`・ACE-Step の節・行が並ぶとき)・`ai-service-protocols.md`・`ai-router.md`・`api/reference.md` | ✅ |
-| A6 | `ai-router-dev` に入れる (ビルド・再起動・`/healthz`) | |
-| A7 | 実機 (ACE-Step 1.5 と V100) での通し | |
+| A6 | `ai-router-dev` に入れる (ビルド・再起動・`/healthz`) | ✅ |
+| A7 | 実機での通し → ace-step-music-gen-remaining-2026-12-12.md へ分けた | — |
