@@ -1,7 +1,7 @@
 # ACE-Step を専用の種類 `ace-step` にする (2026-12-12)
 
 元: [ace-step-music-gen-2026-12-12.md](../../research/done/ace-step-music-gen-2026-12-12.md) (research)。
-前の方針 [ace-step-music-gen-2026-12-12.md](../done/ace-step-music-gen-2026-12-12.md) は「`music-gen` の行として置き、名前は足さない」だった。この方針は、その決定を覆す。
+前の方針 [ace-step-music-gen-2026-12-12.md](ace-step-music-gen-2026-12-12.md) は「`music-gen` の行として置き、名前は足さない」だった。この方針は、その決定を覆す。
 sskrc/ai-router#26・sskrc/RAG-System-2#40。
 
 ## 決めたこと (利用者の指示、2026-12-12)
@@ -27,5 +27,5 @@ sskrc/ai-router#26・sskrc/RAG-System-2#40。
 | S4 | 管理画面の種類の表 (`catalog.ts`)・言葉 (ja・en) | ✅ |
 | S5 | 文書: `docs/backends/ace-step.md` (`music-gen.md` の節を移す)・`admin_docs`・`ai-router.md`・`api/reference.md`・`ai-service-protocols.md`・README | ✅ |
 | S6 | 試験 (`cargo test --workspace`・管理画面の試験・`check-shell.sh`・`scripts/tests`) | ✅ |
-| S7 | `ai-router-dev` に入れる (Rust と管理画面) | |
-| S8 | sskrc/RAG-System-2#40 を書き直す | |
+| S7 | `ai-router-dev` に入れる (Rust と管理画面) | ✅ |
+| S8 | sskrc/RAG-System-2#40 を書き直す | ✅ |

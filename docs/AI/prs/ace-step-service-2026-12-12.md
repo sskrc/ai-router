@@ -45,3 +45,14 @@
 - 通らなかったもの・流せなかったもの:
   - `scripts/check-shell.sh` は、この機械に `shellcheck` が無いので流せなかった。シェルの台本は変えていない。
   - `apps/ai-worker` の試験は `fastapi` が無くて 7 件が読み込めなかった。変える前の木でも同じ。
+
+## 動いているものに入れた
+
+- 管理画面: 2026-12-12 17:36 (JST)、`60-builds.sh` の `build_admin_ui` の dev の道と同じ手順で入れた。
+  - ビルド用の利用者 `ai-dev-build` の写し (`web-src`) で `pnpm install --frozen-lockfile` と `pnpm build` をし、`ai-router-admin/current` を新しい `site.*` に向けた。
+  - 写しからは、git の外の `apps/ai-router-admin-beta` を除いた。
+  - 出した束に `ace-step` が入っていることを見た。
+- Rust: 2026-12-12 17:37 (JST)、コミット 28b2d5f の `ai_router`・`ai_router_image` を `ai-dev-build` で作り直し、`systemctl restart ai-router` をした。
+  - `active`。`/healthz` は `{"status":"ok","version":"0.12.0"}`、`/ui/` は 200。journal に error・panic は無い。
+- 版の数字は 0.12.0 のまま。Release (v0.13.0) は、まだ切っていない。
+- sskrc/RAG-System-2#40 を、種類 `ace-step` を前提に書き直した。
