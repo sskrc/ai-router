@@ -22,6 +22,7 @@ sskrc/ai-router#26。調査は ace-step-music-gen-2026-12-12.md (research)、方
 - `router/src/engine_info.rs`
   - `SongNeed::met_by` を足した。行を名指さない依頼は、その依頼ができる行へ回る。できる行が無ければ今までどおり全部の行から選び、行のエンジンの 400 の code で断る。
   - `/v1/engines` の `music` は、同じ family の行の能力を `joined` で合わせる。前は「一番長く作れる行」の能力だった。
+- `router/src/benchmark/measure.rs`: 曲のベンチマークの秒 (10) を、エンジンの `min_seconds` より短くしない (ACE-Step は 10 なので今も通るが、行の `max_duration` が 10 未満のときのため)。モデルの確かめ (`model_checks`) は曲を作らない。
 - `core/src/ai_service_client/heavy.rs`: 送る前の範囲の検査を `MUSIC_MIN_SECONDS` で書いた。
 - `core/src/ai_service_client/mock.rs`
   - `ace_step_music()` を足した。issue の答えに `min_seconds: 10` を加えたもの。

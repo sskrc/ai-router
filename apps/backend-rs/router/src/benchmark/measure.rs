@@ -613,7 +613,8 @@ async fn music(state: &AppState, row: &AiEndpoint, cancel: &CancellationToken) -
     // The old benchmark's: no lyrics where the engine can do without, 10 seconds where it is asked a length
     // (a capped engine stops there too).
     let lyrics = (!(timed && capabilities.instrumental)).then(|| "[Verse]\nla la la, the morning light\n".to_string());
-    let seconds = 10.min(row.music_seconds_limit()).min(capabilities.max_seconds);
+    // Never under the engine's shortest (ACE-Step's is 10: ace-step-music-gen-2026-12-12.md).
+    let seconds = 10.min(row.music_seconds_limit()).min(capabilities.max_seconds).max(capabilities.min_seconds);
     let ask = MusicAskWire {
         tags: "piano, calm".to_string(),
         lyrics,

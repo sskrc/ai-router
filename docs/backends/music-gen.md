@@ -100,7 +100,7 @@ YuE2-Turbo の API そのもので話すエンジンは、別の種類 [yue2-tur
 - 呼び手が `POST /v1/jobs` の `kind: "music"` で頼むと、AI-Router は行を選び、GPU の順番を取ってから (最大 30 分待つ)、まず `GET /api/ai/music` で何を受けるかを読み、その範囲の要求だけをエンジンに送ります (範囲外の組み合わせは呼び手に 400 を返し、エンジンには届きません)。
 - 曲の音と楽譜は、AI-Router がファイルとして預かります。
 - 呼び手が `engine` を言わなければ、`music-gen` と `yue2-turbo` のどちらの行でも使われます。`engine: "music-gen"` と言えばこの種類の行だけです。
-- `music-gen` の行はいくつでも置けます (YuE2 と ACE-Step を並べるなど)。行を名指さない依頼は、巡回で読んだ `GET /api/ai/music` から、その依頼ができる行へ回ります (`duration` の有無と範囲・歌詞なし・`plan`・楽譜・`only_score`・カバー)。`GET /v1/engines` の `music-gen` は、行の能力を合わせた「どれかの行ができること」です (`length` が行で違えば `capped`)。
+- `music-gen` の行はいくつでも置けます (YuE2 と ACE-Step を並べるなど)。行を名指さない依頼は、巡回で読んだ `GET /api/ai/music` から、その依頼ができる行へ回ります (`duration` の有無と範囲・歌詞なし・`plan`・楽譜・`only_score`・カバー)。`GET /v1/engines` の `music-gen` は、行の能力を合わせた「どれかの行ができること」です (`length` が行で違えば `capped`)。合わせた能力は、どの行にもできない組み合わせも含みます (YuE2 (歌詞が要る) と ACE-Step (秒が要る) が並ぶときの、歌詞も `duration` も無い依頼など)。そういう依頼は、行の 1 つが上の表の 400 で断ります。
 - 1 回の依頼で作る曲は 1 つです (`candidates` が 2 以上の依頼は、`music-gen` では呼び手に 400 `candidates_not_supported`)。カバー (録音から作り直す) は YuE2-Turbo と、`audio_input: true` を名乗る music-gen の行が作ります (エンジンを名指さないカバーは、従来どおり YuE2-Turbo の行です)。歌詞なしのカバーは、instrumental な music-gen の行だけです。
 
 ## エンドポイント
@@ -331,7 +331,7 @@ curl -s -w '\n%{http_code}\n' -XPOST $BASE/api/ai/generate \
 
 [ACE-Step 1.5](https://github.com/ace-step/ACE-Step-1.5) (MIT) は、ACE-Step 自身の REST (`/release_task`・`/query_result`・`/v1/audio`) では話しません。その前に立つ薄い層 (運用者の機械の `ACE-Step-local/webui/ai_api.py`。別プロセス・`:18500`・Bearer 認証。`sskrc/YuE2-V100` の `webui/ai_api.py` と同じ作り) が、この約束で話します。AI-Router からは **種類 `music-gen` の行**の 1 つです。種類 (サービス名) は分けません: 呼び手 (RAG-System のチャット) は `music-gen` の行があるかで曲のツールを出すので、別の名前にすると ACE-Step だけの構成で曲が作れなくなります (ace-step-music-gen-2026-12-12.md)。
 
-層の `GET /api/ai/music` は次を答えます。`min_seconds: 10` は ACE-Step の `audio_duration` の下限で、**層はこれを答えてください** (答えないと AI-Router は 5〜9 秒の依頼もエンジンへ送り、エンジンの `400 invalid_request` で失敗します)。
+層の `GET /api/ai/music` は次を答えます。`min_seconds: 10` は ACE-Step の `audio_duration` の下限で、**層はこれを答えてください** (答えないと AI-Router は 5〜9 秒の依頼もエンジンへ送り、エンジンの `400 invalid_request` で、呼び手のジョブは `engine_failed` で終わります)。
 
 ```json
 { "length": "duration", "max_seconds": 240, "min_seconds": 10, "score": null, "plans": [], "instrumental": true, "audio_input": false }
