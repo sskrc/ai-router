@@ -90,6 +90,19 @@ docs/AI/
 - 入れたこと (日時・コミット・再起動したユニット・`/healthz`) を、その修正の `prs/` の文書に書く。入れられなかったときは、理由をそこと報告に書く。
 - 本番のコンテナ `ai-router` が別の機械にあっても、そちらは利用者の仕事 (Release とインストーラで入れる)。ここで触るのは `ai-router-dev` だけ。
 
+## Release を作る
+
+コード (Rust・管理画面・`apps/ai-types`・セットアップ・`deploy/`) を変えて `ai-router-dev` を最新にしたら、**明示的な指示を待たずに** Release まで作る (2026-12-12 の利用者の指示)。文書だけの変更では作らない。
+
+- 版: 前の Release (`git tag --sort=-creatordate`) からの変更で決める。足したもの・振る舞いや wire の変更は minor (`0.x.0`)、直しだけは patch (`0.x.y`)。
+- 上げる所: `apps/backend-rs/Cargo.toml` の `[workspace.package] version` と `cargo update -w` (`Cargo.lock`)、`apps/ai-types`・`apps/ai-router-admin` の `package.json`、`docs/api/reference.md` の `/healthz` の例。
+- README に「vX.Y.Z の変更 (前の版から)」を書く。取り込む側 (RAG-System) が直す所 (欄が増えた型・意味が変わった欄) を必ず書く。
+- 版を上げたコミットで `cargo test --workspace` を流し、push し、注釈つきのタグ `vX.Y.Z` を push する。
+- 資産: タグの `git archive` を空のディレクトリに 2 回出し、それぞれで `pnpm install --frozen-lockfile` と `scripts/pack-packages.sh` を流して `SHA256SUMS` が同じことを見る。`gh release create vX.Y.Z --verify-tag` で 3 つ (crate の束・types の tgz・`SHA256SUMS`) を上げる。
+- 版を上げたら `ai-router-dev` を作り直し、`/healthz` の `version` が新しい版であることを見る。
+- 記録は `docs/AI/prs/release-vX-Y-Z-YYYY-MM-DD.md` (URL・タグ・コミット・資産の大きさと sha256・取り込む側の注意・dev に入れたこと)。
+- RAG-System の issue が新しい版を待っているなら、その issue に Release を書く。
+
 ## このリポジトリについて
 
 AI-Router は、2026-11-02 に RAG-System (`sskrc/RAG-System-2`) から分けたリポジトリである。分けた経緯と、元のリポジトリに残したものは [docs/AI/prs/repo-split-2026-11-02.md](docs/AI/prs/repo-split-2026-11-02.md) にある。
@@ -99,5 +112,5 @@ AI-Router は、2026-11-02 に RAG-System (`sskrc/RAG-System-2`) から分けた
 - `apps/backend-rs/core/` (`ai-router-core`) は RAG-System の `rag-core` の写しで、このあと別々に直される。ずれて困るものは、同じ内容であることを見る試験を両方に置く (一覧は repo-split の記録の「ずれの恐れがある写し」)。片方を直したらもう片方も見る。
 - インストーラ (`ai-router-setup.sh`・`setup/`) は 2026-11-07 にこのリポジトリへ移した ([docs/AI/prs/installer-2026-11-07.md](docs/AI/prs/installer-2026-11-07.md))。**AI-Router だけ**を入れる (RAG-System の「ノードの役割」の考えは持たない)。RAG-System のインストーラは AI を入れない。コンテナは AI-Router 専用 (本番 `ai-router`・dev `ai-router-dev`)。`setup/constants.json` と `scripts/setup/gpu_probe.py` は `ai-router-core` も読む (原本はここ)。
 - インストーラを変えたら、`cargo test --workspace` (`core/src/setup_script.rs` と `router/src/setup_files.rs` が書き出しを読む)・`scripts/check-shell.sh`・`python3 -m unittest discover -s scripts/tests` を通す。ユニット・設定・利用者の名前は `ai-` 接頭辞 (`rag-` は RAG-System のもの)。移行・後方互換のコードは書かない。
-- RAG-System が取るもの (crate の tarball・画面のパッケージ・`SHA256SUMS`) は Release の資産で、`scripts/pack-packages.sh` が作る。native-stack の束はこのリポジトリの Release (`native-stack-<日付>`) で、`scripts/assets-dist.py` が取る。タグ・Release の作成は通常のコミットのあと。GitHub の秘密・鍵・課金・ブランチ保護は触らない (利用者の仕事)。
+- RAG-System が取るもの (crate の tarball・画面のパッケージ・`SHA256SUMS`) は Release の資産で、`scripts/pack-packages.sh` が作る。native-stack の束はこのリポジトリの Release (`native-stack-<日付>`) で、`scripts/assets-dist.py` が取る。タグ・Release の作成は通常のコミットのあと (手順は上の「Release を作る」)。GitHub の秘密・鍵・課金・ブランチ保護は触らない (利用者の仕事)。
 - チャット (ハーネス・組み込みツール・MCP・短いトークン・chat-ui・SDK・最小の例・コードの実行環境・yt-dlp) は、RAG-System (`sskrc/RAG-System-2`、手元は `~/Desktop/RAG-System-2`) のもので、このリポジトリには無い。2026-11-14 の A1 で別のリポジトリ `sskrc/ai-chat` へ分けたが、2026-11-20 に ai-chat を廃止して RAG-System へ戻した (RAG-System の `ai-chat-move-back-2026-11-20.md`)。チャットの移転先として `sskrc/ai-chat` を案内しない (sskrc/ai-router#6)。AI-Router の中にあった `chat/` の木と、ターン API (`router/src/turns`)・短いトークン・`[turns]`・`[harness]` は A1 で消した ([docs/AI/prs/chat-product-split-a1-2026-11-14.md](docs/AI/prs/chat-product-split-a1-2026-11-14.md))。AI-Router は GPU とモデルの基盤だけで、エージェントを持たない。`chat/` を作り直さない (番人 `the_chat_is_not_in_ai_router`)。 チャットの道具・ハーネスの文書 (ここにあった `docs/AI_Chat.md`) も今は RAG-System の `docs/AI_Chat.md`・`docs/chat-harness.md` にある ([docs/AI/prs/docs-cleanup-v2-2026-11-15.md](docs/AI/prs/docs-cleanup-v2-2026-11-15.md) で ai-chat へ移し、そこから RAG-System へ戻った)。AI-Router の文書には、チャットのことを「チャットは RAG-System のもの」の 1 節と、AI-Router が出す互換 API の事実だけを書く。
