@@ -103,6 +103,15 @@ A1 で AI-Router からチャットの機能を外した版です (記録 [docs/
 - AI-Router のサーバー: `app` の型のトークンの方針が `video-gen`・`mesh-gen` を許す (`index` は許さない。**すでに作ったトークンの方針は、`apply-config` で当て直すまで変わらない**)。`kind: "video"`・`"mesh"` のジョブは、方針が許さないトークンには `403 service_not_allowed` です。行に `router_mode` (`openai` の行だけ) が増えた。
 - **順番 (破壊的)**: v0.4.0 以前の `ai-router-client` は、`ServiceKind` の知らない値 (`video-gen`・`mesh-gen`) を含む `capabilities` を読めない (知らない値を読み飛ばさない)。新しいクライアントは古い AI-Router の答えを読める。**取り込む側 (RAG-System。当時は ai-chat も) を先に v0.5.0 に替えてから、AI-Router を入れ替える**。
 
+### v0.14.0 の変更 (v0.13.0 から)
+
+曲・カバーに品質の段 `quality` を足し、YuE2 の推奨 (カバーの既定の `plan`・楽譜の形) を約束に書いた版です (sskrc/ai-router#27。記録 [docs/AI/prs/music-gen-quality-2026-12-14.md](docs/AI/prs/music-gen-quality-2026-12-14.md))。
+
+- エンジンの約束 (`music-gen`): `GET /api/ai/music` に `qualities` (省いてよい。受ける段 `draft`・`standard`・`high`) が増えた。`POST /api/ai/generate` の `quality` は、`qualities` を言うエンジンにだけ、頼まれたときだけ付く (付けないときは欄が無いので、今のエンジンは変えなくてよい)。参照音声付きで `plan: null` なら、楽譜を扱うエンジンの既定は `melody` (`only_score` の採譜も)。`melody` に渡した楽譜のコード記号は、エンジンが外してよい。楽譜は `abc-yue2` (ABC) だけで、MIDI・JSON は渡せない。
+- AI-Router のサーバー: `POST /v1/jobs` の `music`・`cover` の `params.quality`。約束の段でなければ `400 invalid_quality`、行のエンジンが言わない段は `400 quality_not_supported`。行を名指さない依頼は、その段を言う行へ回る。`GET /v1/engines` の `music.engines[].capabilities.qualities` (言わなければ `[]`)。YuE2-Turbo は言わない。
+- `ai-contract`: `MusicQuality` (`parse`)・`MusicCapabilities::qualities` (serde の既定は空)・`takes_quality`。**`MusicCapabilities` を欄を全部書いて作るところには `qualities` を足す** (`..MusicCapabilities::yue2_turbo()` で作るところはそのまま)。古いクライアントは新しい欄を読み飛ばす。
+- **取り込む側 (RAG-System) の注意**: YuE2-V100 は、参照音声付きで `plan` を省いたときの既定を `full` から `melody` にした。カバーの `only_score` で採譜するとき、`plan` を省くとコード記号の無い楽譜になる。和音も要るなら `plan: "full"` を送る。
+
 ### v0.13.0 の変更 (v0.12.0 から)
 
 ACE-Step を専用の種類 `ace-step` にし、呼び手が曲のエンジンを種類で名指せるようにした版です (sskrc/ai-router#26・sskrc/RAG-System-2#40。記録 [docs/AI/prs/ace-step-service-2026-12-12.md](docs/AI/prs/ace-step-service-2026-12-12.md))。
