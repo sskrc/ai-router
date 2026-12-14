@@ -455,6 +455,42 @@ async fn an_engine_of_seconds_and_no_scores_makes_a_sound_alone() {
     assert_eq!(sung.names(), ["music-1.wav"]);
 }
 
+/// A quality (sskrc/ai-router#27; music-gen-yue2-recommendations-2026-12-14.md): one of the
+/// protocol's steps, to an engine that says it takes it, sent as asked; none asked, no field sent.
+/// Refused before the engine is asked when the step is not the protocol's or the engine says none,
+/// for a song and a cover alike.
+#[tokio::test]
+async fn a_quality_is_asked_only_of_an_engine_that_takes_it() {
+    let r = rig().await;
+    let token = r.env.token("app", WIDE_FILES);
+    let cover = |quality: &str| json!({"kind": "cover", "engine": "music-gen", "model": "music", "params": {"tags": "pop", "lyrics": "la", "quality": quality}});
+    for (job, code) in [
+        (music(json!({"tags": "pop", "lyrics": "la", "quality": "best"})), "invalid_quality"),
+        (music(json!({"tags": "pop", "lyrics": "la", "quality": "high"})), "quality_not_supported"),
+    ] {
+        assert_eq!(r.env.job(&token, job.clone(), None).await.code(), code, "{job}");
+    }
+    let mut caps = ai_router_core::ai_service_client::mock::yue2_music();
+    caps["qualities"] = json!(["draft", "high"]);
+    caps["audio_input"] = json!(true);
+    r.engine.set(Behavior { music: Some(caps), polls_to_finish: 1, ..Behavior::default() });
+    assert_eq!(r.env.job(&token, music(json!({"tags": "pop", "lyrics": "la", "quality": "standard"})), None).await.code(), "quality_not_supported", "a step it does not name");
+    assert_eq!(r.env.job(&token, cover("best"), Some(("song.wav", &song()))).await.code(), "invalid_quality");
+    assert_eq!(r.engine.requests("generate"), 0, "none of them reached the engine");
+
+    let done = run(&r, &token, music(json!({"tags": "pop", "lyrics": "la", "quality": "High"})), None).await;
+    assert!(done.is_done(), "{:?}", done.events());
+    assert_eq!(r.engine.last_body("generate").unwrap()["quality"], "high");
+    settled(&r).await;
+    let plain = run(&r, &token, music(json!({"tags": "pop", "lyrics": "la"})), None).await;
+    assert!(plain.is_done(), "{:?}", plain.events());
+    assert!(r.engine.last_body("generate").unwrap().get("quality").is_none(), "none asked, none sent");
+    settled(&r).await;
+    let covered = run(&r, &token, cover("draft"), Some(("song.wav", &song()))).await;
+    assert!(covered.is_done(), "{:?}", covered.events());
+    assert_eq!(r.engine.last_body("generate").unwrap()["quality"], "draft");
+}
+
 // ------------------------------------------------------------- cover
 
 #[tokio::test]

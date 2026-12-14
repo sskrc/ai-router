@@ -16,7 +16,7 @@ use std::path::Path;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 // What a music engine makes lives in the contract.
-pub use ai_contract::music::{MusicCapabilities, MusicLength, MusicPlan, ScoreDialect};
+pub use ai_contract::music::{MusicCapabilities, MusicLength, MusicPlan, MusicQuality, ScoreDialect};
 
 /// How long an engine may take to take a job.
 const START_TIMEOUT: Duration = Duration::from_secs(120);
@@ -34,6 +34,8 @@ pub struct MusicAskWire {
     pub only_score: bool,
     /// Songs from one request (YuE2-Turbo's `n`); 1 elsewhere.
     pub candidates: u8,
+    /// Only to an engine that says it takes it (`qualities`).
+    pub quality: Option<MusicQuality>,
 }
 
 /// One song of a finished job, to fetch.
@@ -132,6 +134,7 @@ impl MusicEngine {
                     plan: ask.plan,
                     score: ask.score.clone(),
                     only_score: ask.only_score,
+                    quality: ask.quality,
                 };
                 tokio::select! {
                     job = service.generate_music(&request, START_TIMEOUT) => Ok(job?.id),
@@ -140,8 +143,8 @@ impl MusicEngine {
             }
             Self::Turbo(turbo) => {
                 let lyrics = ask.lyrics.clone().ok_or("YuE2-Turbo makes no song without lyrics")?;
-                if ask.only_score || ask.duration.is_some() {
-                    return Err("YuE2-Turbo makes no score alone and no asked length".to_string());
+                if ask.only_score || ask.duration.is_some() || ask.quality.is_some() {
+                    return Err("YuE2-Turbo makes no score alone, no asked length and no asked quality".to_string());
                 }
                 let request = TurboRequest {
                     n: ask.candidates,
@@ -179,6 +182,7 @@ impl MusicEngine {
                     plan: ask.plan,
                     score: None,
                     only_score: ask.only_score,
+                    quality: ask.quality,
                 };
                 tokio::select! {
                     job = service.generate_music_with_audio(&request, audio, START_TIMEOUT) => Ok(job?.id),
@@ -187,6 +191,9 @@ impl MusicEngine {
             }
             Self::Turbo(turbo) => {
                 let lyrics = ask.lyrics.clone().ok_or("a cover takes lyrics")?;
+                if ask.quality.is_some() {
+                    return Err("YuE2-Turbo takes no asked quality".to_string());
+                }
                 let cover = TurboCover { style: ask.tags.clone(), lyrics, seed: u64::from(ask.seed) };
                 Ok(turbo.cover(audio, &cover, key, cancel).await?.id)
             }
@@ -295,6 +302,7 @@ mod tests {
             score: None,
             only_score: false,
             candidates: 1,
+            quality: None,
         }
     }
 
@@ -316,9 +324,10 @@ mod tests {
         let capabilities = service.music_capabilities(Duration::from_secs(5)).await.unwrap();
         assert_eq!(capabilities.length, MusicLength::Lyrics);
         assert_eq!(capabilities.score, Some(ScoreDialect::AbcYue2));
-        // What the engine leaves out is the protocol's: the shortest piece is 5 seconds.
+        // What the engine leaves out is the protocol's: the shortest piece is 5 seconds, and no qualities.
         let mut said = yue2_music();
         said["min_seconds"] = serde_json::json!(5);
+        said["qualities"] = serde_json::json!([]);
         assert_eq!(serde_json::to_value(&capabilities).unwrap(), said);
         engine.set(Behavior { music: None, ..Behavior::default() });
         assert!(service.music_capabilities(Duration::from_secs(5)).await.is_err());
@@ -387,5 +396,30 @@ mod tests {
         engine.set(Behavior::default());
         assert!(protocol.start_cover(&recording, &cover, "key", &cancel).await.is_err(), "no recording taken");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A quality goes only to an engine that says it takes it; the body to one that says none has
+    /// no such field (it would refuse it), and YuE2-Turbo, which has none, is never told one in
+    /// silence (sskrc/ai-router#27).
+    #[tokio::test]
+    async fn a_quality_goes_only_to_an_engine_that_takes_it() {
+        let engine = MockEngine::start().await;
+        let turbo = MockTurbo::start("a-key-of-sixteen-chars").await;
+        let protocol = MusicEngine::Protocol(AiService::new(engine.client(), &engine.url, None));
+        let fast = MusicEngine::Turbo(Yue2Turbo::new(turbo.client(), &turbo.url, Some(turbo.key())));
+        let cancel = CancellationToken::new();
+
+        protocol.start(&ask(None), "key", &cancel).await.unwrap();
+        let sent = engine.last_body("generate").unwrap();
+        assert!(sent.get("quality").is_none(), "no field when none is asked: {sent}");
+
+        let high = MusicAskWire { quality: Some(MusicQuality::High), ..ask(None) };
+        assert!(protocol.start(&high, "key", &cancel).await.is_err(), "an engine that says no qualities refuses one");
+        let mut caps = yue2_music();
+        caps["qualities"] = serde_json::json!(["draft", "standard", "high"]);
+        engine.set(Behavior { music: Some(caps), ..Behavior::default() });
+        protocol.start(&high, "key", &cancel).await.unwrap();
+        assert_eq!(engine.last_body("generate").unwrap()["quality"], "high");
+        assert!(fast.start(&high, "key", &cancel).await.is_err(), "Turbo takes no quality");
     }
 }

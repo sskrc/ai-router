@@ -46,9 +46,10 @@ YuE2-Turbo の API そのもので話すエンジンは、別の種類 [yue2-tur
 - plans: 受ける plan ("full", "melody", "off")。score が null なら空配列。
 - instrumental: lyrics が null の要求を受けて歌の無い曲を作れるか。false のエンジンには lyrics: null は送られない。
 - audio_input: 録音を受けて、その音から作り直せるか (カバー)。true のエンジンには、カバーの依頼が multipart で届く (下の POST /api/ai/generate)。
+- qualities: 省いてよい。受ける quality の段 ("draft", "standard", "high" のどれか)。省く・空なら、AI-Router は quality の欄を送らない。
 
 ## POST /api/ai/generate
-リクエスト (JSON。AI-Router は下の欄を全部送る。無い値は null):
+リクエスト (JSON。AI-Router は下の欄を全部送る。無い値は null。quality だけは、付けないときは欄が無い):
   {"tags": "j-pop, female vocal, piano", "lyrics": "[verse]\nla la", "duration": null, "seed": 42, "plan": "full", "score": null, "only_score": false}
 - tags: 1 から 2000 字 (ジャンル・楽器・声・言語・テンポ)。
 - lyrics: 16000 字まで。null は instrumental が true のエンジンにだけ送る。
@@ -57,7 +58,9 @@ YuE2-Turbo の API そのもので話すエンジンは、別の種類 [yue2-tur
 - plan: plans のどれか、または null (エンジンの既定)。楽譜を扱わないエンジンには null。
 - score: 楽譜の文字列 (64000 字まで) か null。渡されたらエンジンは楽譜を自分で書かずにこれに従う。plan が "full" か "melody" のときだけ。
 - only_score: true なら楽譜だけを作り、音を作らない。score ありや plan "off" とは組めない。
-録音つきの依頼 (カバー。audio_input が true のエンジンにだけ届く) は multipart で送る: 欄 `options` に上の JSON を文字列で、欄 `audio` に録音のファイル (AI-Router は 24kHz モノラル FLAC にして送る)。録音はエンジンが採譜し、曲はその楽譜に従う。録音つきの依頼に score は入らない (入っていたら 400 invalid_request で断る)。応答とジョブの形は同じで、outputs の score は採譜した楽譜。
+- quality: qualities を言ったエンジンにだけ、呼び手が頼んだときだけ付く。"draft" = 速さを取る、"standard" = いつもの作り方 (付かないのと同じ)、"high" = 時間をかけて質を取る。段を何に当てるか (ステップ数・サンプラーなど) はエンジンが決める。qualities に無い段は 400 invalid_request。
+- score は abc-yue2 (ABC) の文字列だけ。MIDI・JSON は来ない。plan "melody" に score が来たら、楽譜のコード記号 ("Am7" など) を外して使ってよい。それ以外で楽譜を直さない。
+録音つきの依頼 (カバー。audio_input が true のエンジンにだけ届く) は multipart で送る: 欄 `options` に上の JSON を文字列で、欄 `audio` に録音のファイル (AI-Router は 24kHz モノラル FLAC にして送る)。録音はエンジンが採譜し、曲はその楽譜に従う。録音つきで plan が null なら、楽譜を扱うエンジンの既定は "melody" (旋律だけを取り、伴奏に自由度を残す。only_score の採譜も同じ)。録音つきの依頼に score は入らない (入っていたら 400 invalid_request で断る)。応答とジョブの形は同じで、outputs の score は採譜した楽譜。
 受けない組み合わせは 400 invalid_request で断る (`lyrics` の空文字・空白だけ・知らない欄もこれ)。楽譜が方言に合わない・その楽譜からは作れないときは 400 invalid_score (エンジンは入口の検査 (`K:` の行・`V: Vocal` が無い・NUL) だけでよい。ノードの中で落ちたものは failed のジョブにしてよい)。黙って別の値に変えてはいけない。
 応答: 202 {"job": {"id": "...", "state": "queued", "progress": null, "outputs": []}}
 
@@ -99,7 +102,7 @@ YuE2-Turbo の API そのもので話すエンジンは、別の種類 [yue2-tur
 
 - 呼び手が `POST /v1/jobs` の `kind: "music"` で頼むと、AI-Router は行を選び、GPU の順番を取ってから (最大 30 分待つ)、まず `GET /api/ai/music` で何を受けるかを読み、その範囲の要求だけをエンジンに送ります (範囲外の組み合わせは呼び手に 400 を返し、エンジンには届きません)。
 - 曲の音と楽譜は、AI-Router がファイルとして預かります。
-- 呼び手が `engine` を言わなければ、`music-gen` と `yue2-turbo` のどちらの行でも使われます。`engine: "music-gen"` と言えばこの種類の行だけです。
+- 呼び手が `engine` を言わなければ、`music-gen` と `yue2-turbo` のどちらの行でも使われます。`quality` を頼む依頼は、その段を `qualities` で言う行へ回ります (YuE2-Turbo の行は言いません)。`engine: "music-gen"` と言えばこの種類の行だけです。
 - `music-gen` の行はいくつでも置けます。`engine` も行も名指さない依頼は、曲の行 (`music-gen`・`ace-step`・`yue2-turbo`) のうち、巡回で読んだ能力でその依頼ができる行へ回ります (`duration` の有無と範囲・歌詞なし・`plan`・楽譜・`only_score`・カバー)。`engine: "music-gen"` は `music-gen` の行だけです (`ace-step` の行は入りません)。`GET /v1/engines` の `music` は種類ごとに 1 つで (`service` が `music-gen`)、同じ種類の行の能力を合わせた「どれかの行ができること」です (`length` が行で違えば `capped`)。合わせた能力は、どの行にもできない組み合わせも含みます (歌詞が要る行と秒が要る行が並ぶときの、歌詞も `duration` も無い依頼など)。そういう依頼は、行の 1 つが上の表の 400 で断ります。
 - 1 回の依頼で作る曲は 1 つです (`candidates` が 2 以上の依頼は、`music-gen` では呼び手に 400 `candidates_not_supported`)。カバー (録音から作り直す) は YuE2-Turbo と、`audio_input: true` を名乗る music-gen の行が作ります (エンジンを名指さないカバーは、従来どおり YuE2-Turbo の行です)。歌詞なしのカバーは、instrumental な music-gen の行だけです。
 
@@ -155,6 +158,7 @@ AI-Router が送る前に確かめること (呼び手には 400 で返り、エ
 | `plan` が `plans` に無い | `plan_not_supported` |
 | `score` があるのに `score` が `null` のエンジン / 空・64,000 字超 | `score_not_supported` / `invalid_score` |
 | `only_score` なのに楽譜を扱わない | `only_score_not_supported` |
+| `quality` が `draft`・`standard`・`high` のどれでもない / `qualities` に無い | `invalid_quality` / `quality_not_supported` |
 
 そのうえで、エンジンは次の組み合わせを `400 invalid_request` で断ります (`mock.rs` の見本の振る舞い。`length` と `duration` の不一致、`instrumental: false` の `lyrics: null`、楽譜を扱わないエンジンへの `plan`/`score`/`only_score`、`score` または `only_score` と `plan: "off"`、`only_score` と `score` の同時)。楽譜が方言に合わないときは `400 invalid_score` (AI-Router は楽譜が方言として読めるかを確かめません。長さだけ確かめます)。
 

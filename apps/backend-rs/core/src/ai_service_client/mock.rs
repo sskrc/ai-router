@@ -367,6 +367,18 @@ fn music_job(engine: &Engine, body: &Value) -> Response {
         return new_job(engine, vec![("music".to_string(), "audio/wav", audio(engine, wav_bytes(seconds * 100)))]);
     };
     let bad = |message: &str| refuse(StatusCode::BAD_REQUEST, "invalid_request", message);
+    // A field it does not know is refused, never dropped: so is `quality` to an engine that says
+    // none (music-gen-yue2-recommendations-2026-12-14.md).
+    const FIELDS: [&str; 8] = ["tags", "lyrics", "duration", "seed", "plan", "score", "only_score", "quality"];
+    if body.as_object().is_none_or(|fields| fields.keys().any(|field| !FIELDS.contains(&field.as_str()))) {
+        return bad("an unknown field");
+    }
+    if let Some(quality) = body.get("quality") {
+        let said = music["qualities"].as_array().is_some_and(|qualities| qualities.contains(quality));
+        if !said {
+            return bad("a quality this engine does not take");
+        }
+    }
     // `lyrics` takes no seconds, `duration` needs them, `capped` takes them or not.
     let fits = match music["length"].as_str() {
         Some("lyrics") => body["duration"].is_null(),

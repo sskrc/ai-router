@@ -237,6 +237,8 @@ fn what_a_request_needs_is_what_the_register_checks() {
     short.max_duration = Some(90);
     let seconds = |seconds| Need::Song(SongNeed { seconds: Some(seconds), ..SongNeed::default() });
     assert!(music.takes(&short, seconds(90)) && !music.takes(&short, seconds(91)));
+    let quality = |quality| Need::Song(SongNeed { seconds: Some(30), quality: Some(quality), ..SongNeed::default() });
+    assert!(!music.takes(&short, quality(MusicQuality::Standard)), "an engine that says no qualities takes none");
 }
 
 /// A YuE2 row (`music-gen`: scores and covers, stopped at the seconds asked, words required) and an
@@ -249,11 +251,13 @@ async fn songs_go_to_the_music_row_that_makes_them() {
     let yue2 = MockEngine::start().await;
     let ace = MockEngine::start().await;
     yue2.set(Behavior {
-        music: Some(json!({"length": "capped", "max_seconds": 300, "score": "abc-yue2", "plans": ["full", "melody", "off"], "instrumental": false, "audio_input": true})),
+        music: Some(json!({"length": "capped", "max_seconds": 300, "score": "abc-yue2", "plans": ["full", "melody", "off"], "instrumental": false, "audio_input": true, "qualities": ["standard", "high"]})),
         polls_to_finish: 1,
         ..Behavior::default()
     });
-    ace.set(Behavior { music: Some(ace_step_music()), polls_to_finish: 1, ..Behavior::default() });
+    let mut ace_caps = ace_step_music();
+    ace_caps["qualities"] = json!(["draft", "standard"]);
+    ace.set(Behavior { music: Some(ace_caps), polls_to_finish: 1, ..Behavior::default() });
     let env = Env::new(json!([
         {"service": "music-gen", "url": yue2.url, "id": "yue2", "group": "v100", "max_duration": 300},
         {"service": "ace-step", "url": ace.url, "id": "ace", "group": "v100b", "max_duration": 240, "license_note": "ACE-Step 1.5 (MIT)"}
@@ -263,8 +267,8 @@ async fn songs_go_to_the_music_row_that_makes_them() {
     let music = env.get(&token, "/v1/engines").await.json()["music"]["engines"].clone();
     let kinds: Vec<(&str, &str, u64)> = music.as_array().unwrap().iter().map(|engine| (engine["service"].as_str().unwrap(), engine["family"].as_str().unwrap(), engine["limit_seconds"].as_u64().unwrap())).collect();
     assert_eq!(kinds, [("music-gen", "music-gen", 300), ("ace-step", "music-gen", 240)], "one entry a kind, in the table's order");
-    assert_eq!(music[0]["capabilities"]["score"], "abc-yue2");
-    assert_eq!(music[1]["capabilities"], json!({"length": "duration", "max_seconds": 240, "min_seconds": 10, "score": null, "plans": [], "instrumental": true, "audio_input": false}));
+    assert_eq!((&music[0]["capabilities"]["score"], &music[0]["capabilities"]["qualities"]), (&json!("abc-yue2"), &json!(["standard", "high"])));
+    assert_eq!(music[1]["capabilities"], json!({"length": "duration", "max_seconds": 240, "min_seconds": 10, "score": null, "plans": [], "instrumental": true, "audio_input": false, "qualities": ["draft", "standard"]}));
     let read: ai_router_client::engines::MusicEngines = serde_json::from_value(json!({"engines": music})).unwrap();
     assert_eq!(read.of(Family::MusicGen).map(|engine| engine.service.as_str()), Some("music-gen"), "a client that asks by the family reads the kind music-gen");
     assert_eq!(read.of_service("ace-step").map(|engine| engine.capabilities.min_seconds), Some(10));
@@ -276,6 +280,9 @@ async fn songs_go_to_the_music_row_that_makes_them() {
         (json!({"kind": "music", "params": {"tags": "pop", "lyrics": "la", "duration": 260}}), None, "yue2"),
         (json!({"kind": "music", "params": {"tags": "pop", "lyrics": "la", "duration": 8}}), None, "yue2"),
         (json!({"kind": "music", "params": {"tags": "pop", "duration": 30, "only_score": true, "lyrics": "la"}}), None, "yue2"),
+        // A quality only one of them takes (sskrc/ai-router#27), where both would make the song.
+        (json!({"kind": "music", "params": {"tags": "pop", "lyrics": "la", "duration": 30, "quality": "high"}}), None, "yue2"),
+        (json!({"kind": "music", "params": {"tags": "pop", "lyrics": "la", "duration": 30, "quality": "draft"}}), None, "ace"),
         (json!({"kind": "cover", "engine": "music-gen", "params": {"tags": "rock", "lyrics": "la"}}), Some(("song.wav", sound.as_slice())), "yue2"),
         // Named by its kind: that kind's rows, whatever the other would take.
         (json!({"kind": "music", "engine": "ace-step", "params": {"tags": "pop", "lyrics": "la", "duration": 30}}), None, "ace"),
@@ -293,6 +300,7 @@ async fn songs_go_to_the_music_row_that_makes_them() {
         (json!({"kind": "music", "engine": "ace-step", "params": {"tags": "pop", "lyrics": "la"}}), "duration_required"),
         (json!({"kind": "music", "engine": "ace-step", "params": {"tags": "pop", "lyrics": "la", "duration": 30, "plan": "full"}}), "plan_not_supported"),
         (json!({"kind": "music", "engine": "music-gen", "params": {"tags": "pop", "duration": 30}}), "lyrics_required"),
+        (json!({"kind": "music", "engine": "music-gen", "params": {"tags": "pop", "lyrics": "la", "quality": "draft"}}), "quality_not_supported"),
         (json!({"kind": "music", "engine": "no-such-engine", "params": {"tags": "pop", "duration": 30}}), "invalid_engine"),
     ] {
         assert_eq!(env.job(&token, spec.clone(), None).await.code(), code, "{spec}");

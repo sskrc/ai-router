@@ -19,7 +19,7 @@ use crate::liveness::{Probes, Reach};
 use crate::policy::{Policy, ServiceKind};
 use ai_router_client::engines::{BackgroundRemovalEngines, ClipEngines, DialogueEngines, Engines, ImageEngines, MeshEngines, MusicEngine, MusicEngines, SeparationEngines, SpeechEngines, SpeechParam, Trellis2Engines, UpscaleEngines, UpscaleModel, VideoEngines};
 use ai_router_core::ai_service_client::heavy::{BackgroundRemovalModel, CutOutput, EngineAbout, ImageCapabilities, SeparationModel, Voice, JOB_OUTPUTS_MAX};
-use ai_router_core::ai_service_client::music::{MusicCapabilities, MusicEngine as MusicClient, MusicLength, MusicPlan};
+use ai_router_core::ai_service_client::music::{MusicCapabilities, MusicEngine as MusicClient, MusicLength, MusicPlan, MusicQuality};
 use ai_router_core::ai_service_client::haru_server::{self, HaruServer};
 use ai_router_core::ai_service_client::speech::{SettingRange, SpeechEngine, INTONATION, PHONEME_LENGTH, PITCH, SPEED, VOLUME};
 use ai_router_core::ai_service_client::{hyperflow, trellis2, triposr, tts_wrapper, AiService};
@@ -104,6 +104,8 @@ pub struct SongNeed {
     pub candidates: bool,
     /// It gives a recording to make a song of.
     pub cover: bool,
+    /// The quality it asks for (music-gen-yue2-recommendations-2026-12-14.md).
+    pub quality: Option<MusicQuality>,
 }
 
 impl SongNeed {
@@ -120,6 +122,7 @@ impl SongNeed {
             && (!self.score || capabilities.scores())
             && (!self.candidates || family == Family::Yue2Turbo)
             && (!self.cover || capabilities.audio_input)
+            && self.quality.is_none_or(|quality| capabilities.takes_quality(quality))
     }
 }
 

@@ -115,6 +115,10 @@ pub struct MusicRequest {
     pub score: Option<String>,
     /// Only the score, no sound.
     pub only_score: bool,
+    /// How much time to spend, to an engine that says it takes it; never sent
+    /// otherwise, since an engine refuses a field it does not know.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quality: Option<super::music::MusicQuality>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -943,7 +947,7 @@ mod tests {
         let engine = MockEngine::start().await;
         let service = service(&engine);
         engine.set(Behavior { longer_than_said: true, music: Some(super::super::mock::timed_music()), ..Behavior::default() });
-        let request = MusicRequest { tags: "piano".to_string(), lyrics: None, duration: Some(30), seed: 1, plan: None, score: None, only_score: false };
+        let request = MusicRequest { tags: "piano".to_string(), lyrics: None, duration: Some(30), seed: 1, plan: None, score: None, only_score: false, quality: None };
         let job = service.generate_music(&request, QUICK).await.unwrap();
         let done = service.await_job(&job.id, &CancellationToken::new(), JOB_MAX_WAIT, |_| {}).await.unwrap();
         let dir = Dir::new();
@@ -1023,7 +1027,7 @@ mod tests {
         let dir = Dir::new();
         let dest = dir.0.join("music.wav");
         let job = service
-            .generate_music(&MusicRequest { tags: "calm".to_string(), lyrics: Some("la".to_string()), duration: None, seed: 1, plan: None, score: None, only_score: false }, QUICK)
+            .generate_music(&MusicRequest { tags: "calm".to_string(), lyrics: Some("la".to_string()), duration: None, seed: 1, plan: None, score: None, only_score: false, quality: None }, QUICK)
             .await
             .unwrap();
         let done = service.await_job(&job.id, &CancellationToken::new(), JOB_MAX_WAIT, |_| {}).await.unwrap();

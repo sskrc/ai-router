@@ -44,7 +44,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use axum::Extension;
 use ai_router_core::ai_service_client::heavy::{JOB_OUTPUTS_MAX, MUSIC_LYRICS_MAX_CHARS, MUSIC_TAGS_MAX_CHARS, SCORE_MAX_CHARS};
-use ai_router_core::ai_service_client::music::{MusicAskWire, MusicEngine, MusicLength, MusicPlan};
+use ai_router_core::ai_service_client::music::{MusicAskWire, MusicCapabilities, MusicEngine, MusicLength, MusicPlan, MusicQuality};
 use ai_router_core::ai_service_client::{AiService, ImageRequest, SeparationOptions};
 use ai_router_core::ai_services::Family;
 use crate::upscale_models::{ImageUpscaleModelSpec, IMAGE_UPSCALE_MODELS};
@@ -103,6 +103,8 @@ struct MusicParams {
     only_score: Option<bool>,
     #[serde(default)]
     candidates: Option<u8>,
+    #[serde(default)]
+    quality: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -121,6 +123,8 @@ struct CoverParams {
     plan: Option<String>,
     #[serde(default)]
     only_score: Option<bool>,
+    #[serde(default)]
+    quality: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -169,6 +173,7 @@ fn need_of(kind: Kind, params: Option<&Value>) -> Option<Need<'_>> {
             score: params.get("score").is_some_and(Value::is_string) || only_score_of(params),
             candidates: params.get("candidates").and_then(Value::as_u64).is_some_and(|count| count > 1),
             cover: false,
+            quality: quality_of(params),
         })),
         // A cover takes no seconds, and its words may be left out (an instrumental, or a score alone).
         Kind::Cover => Some(Need::Song(SongNeed {
@@ -176,6 +181,7 @@ fn need_of(kind: Kind, params: Option<&Value>) -> Option<Need<'_>> {
             plan: plan_of(params),
             score: only_score_of(params),
             cover: true,
+            quality: quality_of(params),
             ..SongNeed::default()
         })),
         Kind::Image => {
@@ -189,6 +195,23 @@ fn need_of(kind: Kind, params: Option<&Value>) -> Option<Need<'_>> {
 
 fn plan_of(params: &Value) -> Option<MusicPlan> {
     params.get("plan").and_then(Value::as_str).and_then(MusicPlan::parse)
+}
+
+fn quality_of(params: &Value) -> Option<MusicQuality> {
+    params.get("quality").and_then(Value::as_str).and_then(MusicQuality::parse)
+}
+
+/// The quality a song asks for, if any: one of the protocol's steps, which the row's engine
+/// says it takes (music-gen-yue2-recommendations-2026-12-14.md).
+fn check_quality(asked: Option<&str>, abilities: &MusicCapabilities) -> Result<Option<MusicQuality>, ApiError> {
+    let Some(text) = asked.map(str::trim).filter(|text| !text.is_empty()) else {
+        return Ok(None);
+    };
+    let quality = MusicQuality::parse(text).ok_or_else(|| invalid("invalid_quality"))?;
+    if !abilities.takes_quality(quality) {
+        return Err(invalid("quality_not_supported"));
+    }
+    Ok(Some(quality))
 }
 
 fn only_score_of(params: &Value) -> bool {
@@ -307,6 +330,7 @@ async fn music_ask(state: &AppState, call: &Call, params: MusicParams) -> Result
     if only_score && !abilities.scores() {
         return Err(invalid("only_score_not_supported"));
     }
+    let quality = check_quality(params.quality.as_deref(), &abilities)?;
     // An instrumental from a score the caller wrote: the score's sung
     // melody is moved to its instrument voice first, as the protocol has
     // it (the engine is given no lyrics to sing it by).
@@ -314,7 +338,7 @@ async fn music_ask(state: &AppState, call: &Call, params: MusicParams) -> Result
         (None, Some(score)) => Some(ai_router_core::music_score::instrumental(&score)),
         (_, score) => score,
     };
-    Ok(MusicAskWire { tags: params.tags, lyrics: params.lyrics, duration: params.duration, seed: seed_of(params.seed), plan, score, only_score, candidates })
+    Ok(MusicAskWire { tags: params.tags, lyrics: params.lyrics, duration: params.duration, seed: seed_of(params.seed), plan, score, only_score, candidates, quality })
 }
 
 /// A cover as the engine of `call`'s row can make it: the engine must take
@@ -357,7 +381,8 @@ async fn cover_ask(state: &AppState, call: &Call, params: CoverParams) -> Result
         None if only_score || abilities.instrumental => None,
         None => return Err(invalid("lyrics_required")),
     };
-    Ok(MusicAskWire { tags, lyrics, duration: None, seed: seed_of(params.seed), plan, score: None, only_score, candidates: 1 })
+    let quality = check_quality(params.quality.as_deref(), &abilities)?;
+    Ok(MusicAskWire { tags, lyrics, duration: None, seed: seed_of(params.seed), plan, score: None, only_score, candidates: 1, quality })
 }
 
 fn image_request(call: &Call, params: ImageParams) -> Result<ImageRequest, ApiError> {

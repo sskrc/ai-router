@@ -33,6 +33,32 @@ impl MusicPlan {
     }
 }
 
+/// How much time an engine spends on a piece, by a step it names: what each
+/// step does (YuE2's sampling steps, ACE-Step's) is the engine's own, the
+/// backend never sees its name (music-gen-yue2-recommendations-2026-12-14.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum MusicQuality {
+    /// Sooner, at some cost to the sound.
+    Draft,
+    /// The engine's usual: the same as asking none.
+    Standard,
+    /// Longer, for a better sound.
+    High,
+}
+
+impl MusicQuality {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "draft" => Some(Self::Draft),
+            "standard" => Some(Self::Standard),
+            "high" => Some(Self::High),
+            _ => None,
+        }
+    }
+}
+
 /// What decides a piece's length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
@@ -96,6 +122,10 @@ pub struct MusicCapabilities {
     /// transcribed and the piece follows its score.
     #[serde(default)]
     pub audio_input: bool,
+    /// The qualities it may be asked for; none (an engine that does not say):
+    /// it is asked none, and the field is not sent to it.
+    #[serde(default)]
+    pub qualities: Vec<MusicQuality>,
 }
 
 impl MusicCapabilities {
@@ -111,6 +141,7 @@ impl MusicCapabilities {
             plans: vec![MusicPlan::Full, MusicPlan::Melody, MusicPlan::Off],
             instrumental: false,
             audio_input: true,
+            qualities: Vec::new(),
         }
     }
 
@@ -125,7 +156,8 @@ impl MusicCapabilities {
         if self.score.is_none() {
             self.plans.clear();
         }
-        self.plans.dedup();
+        dedup(&mut self.plans);
+        dedup(&mut self.qualities);
         Ok(self)
     }
 
@@ -146,16 +178,41 @@ impl MusicCapabilities {
     /// on is `capped` (seconds may be given or left out), since a request is
     /// given to a row that makes it (ace-step-music-gen-2026-12-12.md).
     pub fn joined(&self, other: &Self) -> Self {
-        let mut plans = self.plans.clone();
-        plans.extend(other.plans.iter().copied().filter(|plan| !self.plans.contains(plan)));
         Self {
             length: if self.length == other.length { self.length } else { MusicLength::Capped },
             max_seconds: self.max_seconds.max(other.max_seconds),
             min_seconds: self.min_seconds.min(other.min_seconds),
             score: self.score.or(other.score),
-            plans,
+            plans: union(&self.plans, &other.plans),
             instrumental: self.instrumental || other.instrumental,
             audio_input: self.audio_input || other.audio_input,
+            qualities: union(&self.qualities, &other.qualities),
+        }
+    }
+
+    /// Whether it may be asked for `quality`.
+    pub fn takes_quality(&self, quality: MusicQuality) -> bool {
+        self.qualities.contains(&quality)
+    }
+}
+
+/// What either of two lists has, each once, `mine` first.
+fn union<T: Copy + PartialEq>(mine: &[T], theirs: &[T]) -> Vec<T> {
+    let mut all = mine.to_vec();
+    dedup_into(&mut all, theirs);
+    all
+}
+
+/// `items` with each kept once, in the order first seen.
+fn dedup<T: Copy + PartialEq>(items: &mut Vec<T>) {
+    let all = std::mem::take(items);
+    dedup_into(items, &all);
+}
+
+fn dedup_into<T: Copy + PartialEq>(items: &mut Vec<T>, more: &[T]) {
+    for item in more {
+        if !items.contains(item) {
+            items.push(*item);
         }
     }
 }
@@ -187,10 +244,26 @@ mod tests {
         let scores = read(r#"{"length": "capped", "max_seconds": 360, "score": "abc-yue2", "plans": ["full", "melody", "off"], "instrumental": false, "audio_input": true}"#).unwrap();
         let seconds = read(r#"{"length": "duration", "max_seconds": 240, "min_seconds": 10, "score": null, "plans": [], "instrumental": true}"#).unwrap();
         let joined = scores.joined(&seconds);
-        assert_eq!(joined, MusicCapabilities { length: MusicLength::Capped, max_seconds: 360, min_seconds: 5, score: Some(ScoreDialect::AbcYue2), plans: vec![MusicPlan::Full, MusicPlan::Melody, MusicPlan::Off], instrumental: true, audio_input: true });
+        assert_eq!(joined, MusicCapabilities { length: MusicLength::Capped, max_seconds: 360, min_seconds: 5, score: Some(ScoreDialect::AbcYue2), plans: vec![MusicPlan::Full, MusicPlan::Melody, MusicPlan::Off], instrumental: true, audio_input: true, qualities: Vec::new() });
         assert_eq!(seconds.joined(&scores), joined, "in either order");
         assert_eq!(seconds.joined(&seconds), seconds, "one engine's alone is its own");
         let lyrics = MusicCapabilities { length: MusicLength::Lyrics, ..scores.clone() };
         assert_eq!(lyrics.joined(&seconds).length, MusicLength::Capped);
+    }
+
+    /// The qualities an engine says (sskrc/ai-router#27): none when it says none, each once, and the
+    /// rows of a family together take what some row takes.
+    #[test]
+    fn the_qualities_are_what_the_engine_says() {
+        let silent = read(r#"{"length": "capped", "max_seconds": 360, "score": "abc-yue2", "plans": ["full"]}"#).unwrap();
+        assert!(silent.qualities.is_empty() && !silent.takes_quality(MusicQuality::Standard));
+        let yue2 = read(r#"{"length": "capped", "max_seconds": 360, "score": "abc-yue2", "plans": ["full", "full"], "qualities": ["draft", "high", "draft", "standard"]}"#).unwrap();
+        assert_eq!((yue2.plans.clone(), yue2.qualities.clone()), (vec![MusicPlan::Full], vec![MusicQuality::Draft, MusicQuality::High, MusicQuality::Standard]));
+        assert!(read(r#"{"length": "capped", "max_seconds": 360, "score": null, "qualities": ["best"]}"#).is_err(), "a step the protocol has not is no answer, as a plan it has not");
+        let ace = read(r#"{"length": "duration", "max_seconds": 240, "score": null, "qualities": ["standard"]}"#).unwrap();
+        assert_eq!(silent.joined(&yue2).qualities, yue2.qualities);
+        assert_eq!(ace.joined(&yue2).qualities, vec![MusicQuality::Standard, MusicQuality::Draft, MusicQuality::High]);
+        assert!(MusicCapabilities::yue2_turbo().qualities.is_empty(), "YuE2-Turbo's API has no such field");
+        assert_eq!((MusicQuality::parse(" High "), MusicQuality::parse("best")), (Some(MusicQuality::High), None));
     }
 }
