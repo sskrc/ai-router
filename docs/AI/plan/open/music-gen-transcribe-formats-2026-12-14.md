@@ -22,6 +22,6 @@
 | T3 | `router`: `CoverParams::score_format`・`SongNeed`・`job_runner` のファイル名 | ✅ |
 | T4 | 試験 (契約・core・呼び手・行の選び方・偽りの出力) | ✅ |
 | T5 | 文書 (約束・`backends/music-gen.md`・`ai-router.md`・`api/reference.md`)。前に足した「約束の外の道は呼ばない」の文を直す | ✅ |
-| T6 | `cargo test --workspace`、commit・push、`ai-router-dev` に入れ、dev の YuE2-V100 で `json`・`midi`・`all` を 1 回ずつ通す | |
+| T6 | `cargo test --workspace`、commit・push、`ai-router-dev` に入れ、dev の YuE2-V100 で `json`・`midi`・`all` を 1 回ずつ通す | ✅ |
 | T7 | Release v0.15.0、#27 に答えを直して書く | |
 | T8 | RAG-System: v0.15.0 を取り込み、`transcribe_music` に `format`・説明に限界・MIDI はファイルとして・dev を新しくする | |

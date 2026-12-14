@@ -18,4 +18,12 @@
 
 ## 入れたこと
 
-(dev に入れたあと書く)
+- 2026-12-14 12:35:33、`f567f01` を `ai-router-dev` でビルドし (`ai_router`・`ai_router_image`)、`ai-router` を再起動した。`/healthz` は `{"status":"ok","version":"0.14.0"}` (版は v0.15.0 の Release で上げる)。`journalctl -u ai-router` に error・panic は無い。
+- 本物の YuE2-V100 (dev の `music-gen` の行) で、`rag-system-dev` から `POST /v1/jobs` (`kind: cover`、`only_score: true`) を流した。音は ffmpeg で作った 12 秒の正弦波 (旋律 C-E-G-E と C・G の持続音)。
+  | `score_format` | 出てきたもの | 中身 |
+  | --- | --- | --- |
+  | `all` | `score-1.abc` (245 B)・`score-1.json` (1,827 B)・`score-1.mid` (292 B)、`done` | ABC は 2 声 (Vocal・Ins)、Ins に C4E4\|G4E4。JSON は `duration` 12.0・`keys` C:major・`chords` C:maj・`structure` verse・`notes` 12 個 (60・64・67・64 の繰り返し、track Ins)。MIDI は `MThd` で始まり、key・chord・section をメタイベントに持つ |
+  | `json` | `score-1.json` だけ、`done` | `all` の JSON と同じ大きさ |
+  | `midi` | `score-1.mid` だけ、`done` | `audio/midi`、292 B |
+- 断る側: `only_score` の無い `score_format: midi` (タグつき) と `score_format: pdf` は、どちらも GPU に届く前に 400 `invalid_score_format`。
+- `/v1/engines` は YuE2-V100 の行で `score_formats: ["all","abc","json","midi"]`、ACE-Step の行で `[]`。

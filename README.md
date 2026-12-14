@@ -103,6 +103,16 @@ A1 で AI-Router からチャットの機能を外した版です (記録 [docs/
 - AI-Router のサーバー: `app` の型のトークンの方針が `video-gen`・`mesh-gen` を許す (`index` は許さない。**すでに作ったトークンの方針は、`apply-config` で当て直すまで変わらない**)。`kind: "video"`・`"mesh"` のジョブは、方針が許さないトークンには `403 service_not_allowed` です。行に `router_mode` (`openai` の行だけ) が増えた。
 - **順番 (破壊的)**: v0.4.0 以前の `ai-router-client` は、`ServiceKind` の知らない値 (`video-gen`・`mesh-gen`) を含む `capabilities` を読めない (知らない値を読み飛ばさない)。新しいクライアントは古い AI-Router の答えを読める。**取り込む側 (RAG-System。当時は ai-chat も) を先に v0.5.0 に替えてから、AI-Router を入れ替える**。
 
+### v0.15.0 の変更 (v0.14.0 から)
+
+録音の採譜を ABC のほかに JSON (音符・拍・調・コード・構成) と MIDI でも受け取れるようにした版です (sskrc/ai-router#27。記録 [docs/AI/prs/music-gen-transcribe-formats-2026-12-14.md](docs/AI/prs/music-gen-transcribe-formats-2026-12-14.md))。
+
+- エンジンの約束 (`music-gen`): 採譜の道 `GET /api/ai/transcribe` (受ける `formats`)・`POST /api/ai/transcribe` (multipart の `audio`・`mode`・`format`) を、約束の**省いてよい**部分にした。言わないエンジン (GET が 2xx でない) は今までどおり ABC だけ。出力は名前でなく形 (`Content-Type` と先頭のバイト) で見分ける。JSON・MIDI はそれぞれ 8 MiB まで。
+- AI-Router のサーバー: `POST /v1/jobs` の `cover` の `params.score_format` (`abc`・`json`・`midi`・`all`。`only_score: true` のときだけ)。約束の値でないか `only_score` が無ければ `400 invalid_score_format`、行のエンジンが言わない形は `400 score_format_not_supported`。行を名指さない依頼は、その形を言う行へ回る。出てくるファイルは `score-{n}.abc` (`text/vnd.abc`)・`score-{n}.json` (`application/json`)・`score-{n}.mid` (`audio/midi`)。`abc` か省いたときは今までどおり。`GET /v1/engines` の `music.engines[].capabilities.score_formats` (言わなければ `[]`)。
+- `ai-contract`: `ScoreFormat` (`parse`・`as_str`・`ALL`)・`MusicCapabilities::score_formats` (serde の既定は空。知らない値は読み飛ばす)・`writes_score_as`・`OutputShape::{Events, Midi}`・`OutputShape::of_score`・`SCORE_EVENTS_MAX_BYTES`。**`MusicCapabilities` を欄を全部書いて作るところには `score_formats` を足す。`OutputShape` を `_` 無しで全部挙げる `match` は止まる。**
+- `ai-router-core`: `AiService::transcribe_recording`・`fetch_events`・`fetch_midi`、`MusicAskWire::score_format`、`MusicSong::{events, midi}`。**これらを欄を全部書いて作るところは欄を足す。**
+- **取り込む側 (RAG-System) の注意**: 採譜の出力が `.abc` だけとは限らなくなった。`.json`・`.mid` も楽譜として扱う (MIDI は `audio/*` だが曲の音ではない)。YuE2-V100 の採譜は SheetSage2 の旋律 2 本 (Vocal・Ins)・コード・調・構成・拍で、ベース・ドラムは無い。
+
 ### v0.14.0 の変更 (v0.13.0 から)
 
 曲・カバーに品質の段 `quality` を足し、YuE2 の推奨 (カバーの既定の `plan`・楽譜の形) を約束に書いた版です (sskrc/ai-router#27。記録 [docs/AI/prs/music-gen-quality-2026-12-14.md](docs/AI/prs/music-gen-quality-2026-12-14.md))。
