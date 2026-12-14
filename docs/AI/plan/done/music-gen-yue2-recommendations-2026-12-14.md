@@ -1,6 +1,6 @@
 # music-gen の約束を YuE2 の推奨に合わせる (2026-12-14)
 
-調査は [music-gen-yue2-recommendations-2026-12-14.md](../../research/open/music-gen-yue2-recommendations-2026-12-14.md)。sskrc/ai-router#27。
+調査は [music-gen-yue2-recommendations-2026-12-14.md](../../research/done/music-gen-yue2-recommendations-2026-12-14.md)。sskrc/ai-router#27。
 
 issue の 4 つの相談への答え。
 
@@ -39,5 +39,5 @@ issue の 4 つの相談への答え。
 | Q3 | `router`: `MusicParams`・`CoverParams` の `quality`、`invalid_quality`・`quality_not_supported`、`SongNeed` の `quality` | ✅ |
 | Q4 | 試験: 契約 (読み・和)・送る本体 (言うエンジンだけに付く・言わないエンジンには欄が無い)・呼び手の 400・行の選び方 | ✅ |
 | Q5 | 文書: 約束 (品質・カバーの既定・`melody` と `score`・楽譜の形・約束の外の道)・`backends/music-gen.md`・`ai-router.md`・`api/reference.md` | ✅ |
-| Q6 | `cargo test --workspace`、commit・push、`ai-router-dev` に入れる | |
-| Q7 | Release (minor)、README に取り込む側の注意、#27 に答える | |
+| Q6 | `cargo test --workspace`、commit・push、`ai-router-dev` に入れる | ✅ |
+| Q7 | Release (minor)、README に取り込む側の注意、#27 に答える | ✅ |

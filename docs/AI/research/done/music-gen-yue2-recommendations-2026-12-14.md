@@ -1,6 +1,6 @@
 # music-gen の約束と YuE2 の推奨のずれ (2026-12-14)
 
-sskrc/ai-router#27 (YuE2 バックエンド `sskrc/YuE2-V100` の側から、YuE2・SheetSage2 の推奨に照らした検証)。方針は [music-gen-yue2-recommendations-2026-12-14.md](../../plan/open/music-gen-yue2-recommendations-2026-12-14.md)。
+sskrc/ai-router#27 (YuE2 バックエンド `sskrc/YuE2-V100` の側から、YuE2・SheetSage2 の推奨に照らした検証)。方針は [music-gen-yue2-recommendations-2026-12-14.md](../../plan/done/music-gen-yue2-recommendations-2026-12-14.md)。
 
 ## 出どころ
 

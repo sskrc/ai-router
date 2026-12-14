@@ -1,6 +1,6 @@
 # music-gen に品質の段 `quality` を足し、YuE2 の推奨を約束に書いた (2026-12-14)
 
-sskrc/ai-router#27。調査は [music-gen-yue2-recommendations-2026-12-14.md](../research/open/music-gen-yue2-recommendations-2026-12-14.md)、方針は [music-gen-yue2-recommendations-2026-12-14.md](../plan/open/music-gen-yue2-recommendations-2026-12-14.md)。
+sskrc/ai-router#27。調査は [music-gen-yue2-recommendations-2026-12-14.md](../research/done/music-gen-yue2-recommendations-2026-12-14.md)、方針は [music-gen-yue2-recommendations-2026-12-14.md](../plan/done/music-gen-yue2-recommendations-2026-12-14.md)。
 
 ## issue の 4 つへの答え
 
@@ -32,4 +32,8 @@ sskrc/ai-router#27。調査は [music-gen-yue2-recommendations-2026-12-14.md](..
 
 ## 入れたこと
 
-(dev に入れたあと書く)
+- 2026-12-14 11:08:33 (JST)、`ai-router-dev` に `d12dec8` を入れた。`ai_router`・`ai_router_image` と core の bin (`embedding_service`・`whisper_service`・`ai_convert_run`。契約と core が変わったため) を `ai-dev-build` でビルドし、`ai-router`・`ai-embedding`・`ai-whisper` を再起動。`active`、`/healthz` は `{"status":"ok","version":"0.13.0"}`、journal に warning 以上は無い。
+- 版を上げたあと 11:12:34 に `73ae5fe` (v0.14.0) を同じように入れ直した。`/healthz` は `{"status":"ok","version":"0.14.0"}`。記録は [release-v0-14-0-2026-12-14.md](release-v0-14-0-2026-12-14.md)。
+- 管理画面は変わっていない (`package.json` の版の数字だけ)。
+- dev の `music-gen` の行の先 (V100 の YuE2-V100) は `qualities` をまだ言わないので、AI-Router は `quality` を送らない。送る本体は前と同じ。
+- sskrc/ai-router#27 に答えと YuE2-V100 がすることを書いた。
