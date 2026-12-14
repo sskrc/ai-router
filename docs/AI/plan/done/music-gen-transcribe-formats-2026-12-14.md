@@ -1,6 +1,6 @@
 # 採譜の MIDI・JSON を約束と呼び手の API に入れる (2026-12-14)
 
-調査は [music-gen-transcribe-formats-2026-12-14.md](../../research/open/music-gen-transcribe-formats-2026-12-14.md)。sskrc/ai-router#27 の相談 3 の答えを覆す (前の方針は [music-gen-yue2-recommendations-2026-12-14.md](../done/music-gen-yue2-recommendations-2026-12-14.md) の 3)。
+調査は [music-gen-transcribe-formats-2026-12-14.md](../../research/done/music-gen-transcribe-formats-2026-12-14.md)。sskrc/ai-router#27 の相談 3 の答えを覆す (前の方針は [music-gen-yue2-recommendations-2026-12-14.md](../done/music-gen-yue2-recommendations-2026-12-14.md) の 3)。
 
 ## 方針
 
@@ -23,5 +23,5 @@
 | T4 | 試験 (契約・core・呼び手・行の選び方・偽りの出力) | ✅ |
 | T5 | 文書 (約束・`backends/music-gen.md`・`ai-router.md`・`api/reference.md`)。前に足した「約束の外の道は呼ばない」の文を直す | ✅ |
 | T6 | `cargo test --workspace`、commit・push、`ai-router-dev` に入れ、dev の YuE2-V100 で `json`・`midi`・`all` を 1 回ずつ通す | ✅ |
-| T7 | Release v0.15.0、#27 に答えを直して書く | |
-| T8 | RAG-System: v0.15.0 を取り込み、`transcribe_music` に `format`・説明に限界・MIDI はファイルとして・dev を新しくする | |
+| T7 | Release v0.15.0、#27 に答えを直して書く | ✅ |
+| T8 | RAG-System: v0.15.0 を取り込み、`transcribe_music` に `format`・説明に限界・MIDI はファイルとして・dev を新しくする | ✅ |

@@ -1,6 +1,6 @@
 # 録音の採譜を MIDI・JSON にも書けるようにした (2026-12-14)
 
-利用者の指示 (12-14): 「MIDI と JSON の採譜も取り込んで」。sskrc/ai-router#27 の相談 3 で「約束に入れない」とした答え (`music-gen-quality-2026-12-14.md`) を覆した。調査は [music-gen-transcribe-formats-2026-12-14.md](../research/open/music-gen-transcribe-formats-2026-12-14.md)、方針は [music-gen-transcribe-formats-2026-12-14.md](../plan/open/music-gen-transcribe-formats-2026-12-14.md)。
+利用者の指示 (12-14): 「MIDI と JSON の採譜も取り込んで」。sskrc/ai-router#27 の相談 3 で「約束に入れない」とした答え (`music-gen-quality-2026-12-14.md`) を覆した。調査は [music-gen-transcribe-formats-2026-12-14.md](../research/done/music-gen-transcribe-formats-2026-12-14.md)、方針は [music-gen-transcribe-formats-2026-12-14.md](../plan/done/music-gen-transcribe-formats-2026-12-14.md)。
 
 ## 変えたもの
 
@@ -27,3 +27,7 @@
   | `midi` | `score-1.mid` だけ、`done` | `audio/midi`、292 B |
 - 断る側: `only_score` の無い `score_format: midi` (タグつき) と `score_format: pdf` は、どちらも GPU に届く前に 400 `invalid_score_format`。
 - `/v1/engines` は YuE2-V100 の行で `score_formats: ["all","abc","json","midi"]`、ACE-Step の行で `[]`。
+
+## 取り込む側
+
+RAG-System は v0.15.0 を取り込み、チャットの採譜 `transcribe_music` に `format` を足した (向こうの `music-chat-transcribe-formats-2026-12-14.md`、`52ee7d56`・`a317e40c`)。`rag-system-dev` は入れ替えた。

@@ -1,6 +1,6 @@
 # 採譜の MIDI・JSON (YuE2-V100 の `/api/ai/transcribe`) (2026-12-14)
 
-利用者の指示 (12-14): 「MIDI と JSON の採譜も取り込んで」。sskrc/ai-router#27 の相談 3 で「約束に入れない」と答えたものを覆す。前の調査は [music-gen-yue2-recommendations-2026-12-14.md](../done/music-gen-yue2-recommendations-2026-12-14.md)。方針は [music-gen-transcribe-formats-2026-12-14.md](../../plan/open/music-gen-transcribe-formats-2026-12-14.md)。
+利用者の指示 (12-14): 「MIDI と JSON の採譜も取り込んで」。sskrc/ai-router#27 の相談 3 で「約束に入れない」と答えたものを覆す。前の調査は [music-gen-yue2-recommendations-2026-12-14.md](../done/music-gen-yue2-recommendations-2026-12-14.md)。方針は [music-gen-transcribe-formats-2026-12-14.md](../../plan/done/music-gen-transcribe-formats-2026-12-14.md)。
 
 ## エンジンの道 (YuE2-V100 `88014be` の `webui/ai_api.py` と README)
 
