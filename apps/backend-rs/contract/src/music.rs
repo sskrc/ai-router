@@ -59,6 +59,46 @@ impl MusicQuality {
     }
 }
 
+/// What a score of a recording is written as (music-gen-transcribe-formats-2026-12-14.md): YuE2's
+/// ABC, the events heard before they are folded into it (JSON), a MIDI file of those events, or all
+/// three. ABC alone is asked the protocol's way (`POST /api/ai/generate` with `only_score`); the
+/// others of an engine that says it makes them (`GET /api/ai/transcribe`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum ScoreFormat {
+    Abc,
+    Json,
+    Midi,
+    All,
+}
+
+impl ScoreFormat {
+    pub const ALL: [ScoreFormat; 4] = [ScoreFormat::Abc, ScoreFormat::Json, ScoreFormat::Midi, ScoreFormat::All];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Abc => "abc",
+            Self::Json => "json",
+            Self::Midi => "midi",
+            Self::All => "all",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim().to_ascii_lowercase();
+        Self::ALL.into_iter().find(|format| format.as_str() == text)
+    }
+
+    /// The formats an engine names, those this protocol knows, each once: a name it does not know
+    /// is left out, not the whole answer (`all` came after the others).
+    pub fn read_said(said: &[String]) -> Vec<Self> {
+        let mut formats = Vec::new();
+        dedup_into(&mut formats, &said.iter().filter_map(|name| Self::parse(name)).collect::<Vec<_>>());
+        formats
+    }
+}
+
 /// What decides a piece's length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
@@ -126,6 +166,16 @@ pub struct MusicCapabilities {
     /// it is asked none, and the field is not sent to it.
     #[serde(default)]
     pub qualities: Vec<MusicQuality>,
+    /// What it writes a score of a recording as besides the protocol's own ABC (`GET
+    /// /api/ai/transcribe`'s `formats`); AI-Router fills it, an engine that has no such way has
+    /// none. Read loosely: a format it does not know is dropped.
+    #[serde(default, deserialize_with = "loose_formats")]
+    pub score_formats: Vec<ScoreFormat>,
+}
+
+fn loose_formats<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<ScoreFormat>, D::Error> {
+    let said = Vec::<String>::deserialize(deserializer)?;
+    Ok(ScoreFormat::read_said(&said))
 }
 
 impl MusicCapabilities {
@@ -142,6 +192,7 @@ impl MusicCapabilities {
             instrumental: false,
             audio_input: true,
             qualities: Vec::new(),
+            score_formats: Vec::new(),
         }
     }
 
@@ -158,6 +209,7 @@ impl MusicCapabilities {
         }
         dedup(&mut self.plans);
         dedup(&mut self.qualities);
+        dedup(&mut self.score_formats);
         Ok(self)
     }
 
@@ -187,6 +239,16 @@ impl MusicCapabilities {
             instrumental: self.instrumental || other.instrumental,
             audio_input: self.audio_input || other.audio_input,
             qualities: union(&self.qualities, &other.qualities),
+            score_formats: union(&self.score_formats, &other.score_formats),
+        }
+    }
+
+    /// Whether a score of a recording may be asked of it as `format`: ABC the protocol's way where
+    /// it takes a recording and makes scores, the others where it said it writes them.
+    pub fn writes_score_as(&self, format: ScoreFormat) -> bool {
+        match format {
+            ScoreFormat::Abc => self.audio_input && self.scores(),
+            other => self.score_formats.contains(&other),
         }
     }
 
@@ -244,7 +306,7 @@ mod tests {
         let scores = read(r#"{"length": "capped", "max_seconds": 360, "score": "abc-yue2", "plans": ["full", "melody", "off"], "instrumental": false, "audio_input": true}"#).unwrap();
         let seconds = read(r#"{"length": "duration", "max_seconds": 240, "min_seconds": 10, "score": null, "plans": [], "instrumental": true}"#).unwrap();
         let joined = scores.joined(&seconds);
-        assert_eq!(joined, MusicCapabilities { length: MusicLength::Capped, max_seconds: 360, min_seconds: 5, score: Some(ScoreDialect::AbcYue2), plans: vec![MusicPlan::Full, MusicPlan::Melody, MusicPlan::Off], instrumental: true, audio_input: true, qualities: Vec::new() });
+        assert_eq!(joined, MusicCapabilities { length: MusicLength::Capped, max_seconds: 360, min_seconds: 5, score: Some(ScoreDialect::AbcYue2), plans: vec![MusicPlan::Full, MusicPlan::Melody, MusicPlan::Off], instrumental: true, audio_input: true, qualities: Vec::new(), score_formats: Vec::new() });
         assert_eq!(seconds.joined(&scores), joined, "in either order");
         assert_eq!(seconds.joined(&seconds), seconds, "one engine's alone is its own");
         let lyrics = MusicCapabilities { length: MusicLength::Lyrics, ..scores.clone() };
@@ -265,5 +327,24 @@ mod tests {
         assert_eq!(ace.joined(&yue2).qualities, vec![MusicQuality::Standard, MusicQuality::Draft, MusicQuality::High]);
         assert!(MusicCapabilities::yue2_turbo().qualities.is_empty(), "YuE2-Turbo's API has no such field");
         assert_eq!((MusicQuality::parse(" High "), MusicQuality::parse("best")), (Some(MusicQuality::High), None));
+    }
+
+    /// The formats an engine's way of transcribing says (music-gen-transcribe-formats-2026-12-14.md):
+    /// what it does not know is dropped, not the answer; ABC is the protocol's way of any engine
+    /// that takes a recording and makes scores.
+    #[test]
+    fn the_score_formats_are_read_loosely() {
+        let said = |names: &[&str]| ScoreFormat::read_said(&names.iter().map(|name| name.to_string()).collect::<Vec<_>>());
+        assert_eq!(said(&["all", "abc", "json", "midi"]), vec![ScoreFormat::All, ScoreFormat::Abc, ScoreFormat::Json, ScoreFormat::Midi]);
+        assert_eq!(said(&["midi", "musicxml", "MIDI"]), vec![ScoreFormat::Midi]);
+        let caps: MusicCapabilities = serde_json::from_str(r#"{"length": "capped", "max_seconds": 300, "score": "abc-yue2", "plans": ["full"], "audio_input": true, "score_formats": ["json", "png"]}"#).unwrap();
+        assert_eq!(caps.score_formats, vec![ScoreFormat::Json]);
+        assert!(caps.writes_score_as(ScoreFormat::Abc) && caps.writes_score_as(ScoreFormat::Json) && !caps.writes_score_as(ScoreFormat::Midi));
+        let deaf = MusicCapabilities { audio_input: false, ..caps.clone() };
+        assert!(!deaf.writes_score_as(ScoreFormat::Abc));
+        let none = read(r#"{"length": "capped", "max_seconds": 360, "score": "abc-yue2"}"#).unwrap();
+        assert!(none.score_formats.is_empty());
+        assert_eq!(none.joined(&caps).score_formats, vec![ScoreFormat::Json]);
+        assert_eq!(ScoreFormat::parse(" Midi "), Some(ScoreFormat::Midi));
     }
 }

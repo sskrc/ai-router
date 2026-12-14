@@ -31,6 +31,8 @@ YuE2-Turbo の API そのもので話すエンジンは、別の種類 [yue2-tur
 | GET /api/ai/jobs/{id} | ジョブの様子。200 <ジョブ> (job の入れ物は付けない) |
 | GET /api/ai/jobs/{id}/outputs/{index} | 終わったジョブの出力 index (0 から) の本体 |
 | DELETE /api/ai/jobs/{id} | ジョブを消す。走っていれば GPU の仕事をその場で止めて捨てる。204。無ければ 404 |
+| GET /api/ai/transcribe | 省いてよい (無ければ 404)。録音の採譜で書ける形 (下)。モデルを載せてはいけない |
+| POST /api/ai/transcribe | 省いてよい。録音を採譜するジョブを作る (下)。202 {"job": <ジョブ>} |
 
 ## GET /api/ai/status
 200 の JSON。loaded (bool、必須) と busy (bool) を入れる。vram_bytes (載っていて分かるときだけ整数、他は null) と model (文字列) は任意。
@@ -63,6 +65,14 @@ YuE2-Turbo の API そのもので話すエンジンは、別の種類 [yue2-tur
 録音つきの依頼 (カバー。audio_input が true のエンジンにだけ届く) は multipart で送る: 欄 `options` に上の JSON を文字列で、欄 `audio` に録音のファイル (AI-Router は 24kHz モノラル FLAC にして送る)。録音はエンジンが採譜し、曲はその楽譜に従う。録音つきで plan が null なら、楽譜を扱うエンジンの既定は "melody" (旋律だけを取り、伴奏に自由度を残す。only_score の採譜も同じ)。録音つきの依頼に score は入らない (入っていたら 400 invalid_request で断る)。応答とジョブの形は同じで、outputs の score は採譜した楽譜。
 受けない組み合わせは 400 invalid_request で断る (`lyrics` の空文字・空白だけ・知らない欄もこれ)。楽譜が方言に合わない・その楽譜からは作れないときは 400 invalid_score (エンジンは入口の検査 (`K:` の行・`V: Vocal` が無い・NUL) だけでよい。ノードの中で落ちたものは failed のジョブにしてよい)。黙って別の値に変えてはいけない。
 応答: 202 {"job": {"id": "...", "state": "queued", "progress": null, "outputs": []}}
+
+## 採譜 (省いてよい。録音を MIDI・JSON にも起こせるエンジンだけ)
+GET /api/ai/transcribe:
+  {"score": "abc-yue2", "modes": ["melody", "full"], "formats": ["all", "abc", "json", "midi"], "input": "multipart/form-data", "max_bytes": 67108864, "max_files": 8}
+- AI-Router が読むのは formats だけ ("abc", "json", "midi", "all" のうち書けるもの。知らない値は読み飛ばされる)。
+POST /api/ai/transcribe (multipart): 欄 audio (録音 1 つ。AI-Router は 24kHz モノラル FLAC で送る)、mode ("melody" か "full"。ABC にだけ効く)、format ("abc", "json", "midi", "all")。AI-Router は mode と format をいつも送る。
+- 出力は content_type で見分けられる (名前は何でもよい): ABC は "text/vnd.abc; charset=utf-8"、イベントは "application/json" (UTF-8 のオブジェクトで notes が配列。8 MiB まで)、MIDI は "audio/midi" (MThd で始まる。8 MiB まで)。format "all" なら 3 つ。
+- 録音の ABC だけなら、この道は要らない (POST /api/ai/generate の only_score: true を使う)。
 
 ## ジョブの形
   {"id": "4f0c2a9e", "state": "running", "progress": 0.42, "stage": "composing", "error": null, "outputs": [], "warnings": []}
@@ -112,6 +122,8 @@ YuE2-Turbo の API そのもので話すエンジンは、別の種類 [yue2-tur
 | --- | --- | --- |
 | `GET /api/ai/status` | 15 秒ごとの巡回 (待ち 2 秒)。GPU の予算の読み (待ち 3 秒、10 秒ごと) | 200 の JSON |
 | `GET /api/ai/music` | 巡回のたび (待ち 5 秒)。曲の依頼のたび (待ち 30 秒) | 200 の JSON |
+| `GET /api/ai/transcribe` | `GET /api/ai/music` に続けて (同じ待ち)。省いてよい | 200 の JSON か 404 |
+| `POST /api/ai/transcribe` | カバーの `only_score` で `score_format` が `json`・`midi`・`all` のとき (待ち 120 秒) | 202 `{"job": ...}` |
 | `POST /api/ai/generate` | 曲の依頼ごと (待ち 120 秒) | 202 `{"job": ...}` |
 | `GET /api/ai/jobs/{id}` | 1 秒ごと (各回の待ち 30 秒) | 200 ジョブ |
 | `GET /api/ai/jobs/{id}/outputs/{index}` | `done` のあと。音は待ち 600 秒、楽譜は 60 秒 | 200 |
@@ -159,6 +171,7 @@ AI-Router が送る前に確かめること (呼び手には 400 で返り、エ
 | `score` があるのに `score` が `null` のエンジン / 空・64,000 字超 | `score_not_supported` / `invalid_score` |
 | `only_score` なのに楽譜を扱わない | `only_score_not_supported` |
 | `quality` が `draft`・`standard`・`high` のどれでもない / `qualities` に無い | `invalid_quality` / `quality_not_supported` |
+| カバーの `score_format` が `abc`・`json`・`midi`・`all` のどれでもない・`only_score` でない / 採譜の道 (`GET /api/ai/transcribe`) が言わない形 | `invalid_score_format` / `score_format_not_supported` |
 
 そのうえで、エンジンは次の組み合わせを `400 invalid_request` で断ります (`mock.rs` の見本の振る舞い。`length` と `duration` の不一致、`instrumental: false` の `lyrics: null`、楽譜を扱わないエンジンへの `plan`/`score`/`only_score`、`score` または `only_score` と `plan: "off"`、`only_score` と `score` の同時)。楽譜が方言に合わないときは `400 invalid_score` (AI-Router は楽譜が方言として読めるかを確かめません。長さだけ確かめます)。
 

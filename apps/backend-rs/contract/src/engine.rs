@@ -16,6 +16,9 @@ pub const IMAGE_OUTPUT_MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const MUSIC_OUTPUT_MAX_BYTES: u64 = 512 * 1024 * 1024;
 /// The most one score may be: 64,000 characters of four bytes.
 pub const SCORE_OUTPUT_MAX_BYTES: u64 = 256 * 1024;
+/// The most the events of a recording (JSON) or their MIDI file may be (YuE2-V100's own limit,
+/// music-gen-transcribe-formats-2026-12-14.md).
+pub const SCORE_EVENTS_MAX_BYTES: u64 = 8 * 1024 * 1024;
 /// The music protocols' text limits (`music-gen` and YuE2-Turbo's alike).
 pub const MUSIC_TAGS_MAX_CHARS: usize = 2_000;
 pub const MUSIC_LYRICS_MAX_CHARS: usize = 16_000;
@@ -144,6 +147,11 @@ pub enum OutputShape {
     Png,
     /// A score: ABC as text (`text/vnd.abc`, or plain text), UTF-8.
     Score,
+    /// The events a recording was heard as (`application/json`): an object, read whole after it is
+    /// fetched (music-gen-transcribe-formats-2026-12-14.md).
+    Events,
+    /// A standard MIDI file (`audio/midi`).
+    Midi,
 }
 
 impl OutputShape {
@@ -162,6 +170,19 @@ impl OutputShape {
             }
             OutputShape::Png => essence == "image/png" && head.starts_with(b"\x89PNG\r\n\x1a\n"),
             OutputShape::Score => matches!(essence.as_str(), "text/vnd.abc" | "text/plain") && !head.contains(&0),
+            OutputShape::Events => essence == "application/json" && head.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'{'),
+            OutputShape::Midi => matches!(essence.as_str(), "audio/midi" | "audio/x-midi" | "audio/mid") && head.starts_with(b"MThd"),
+        }
+    }
+
+    /// The shape of an output of `content_type`, of those a score of a recording comes as.
+    pub fn of_score(content_type: &str) -> Option<Self> {
+        let essence = content_type.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+        match essence.as_str() {
+            "text/vnd.abc" | "text/plain" => Some(Self::Score),
+            "application/json" => Some(Self::Events),
+            "audio/midi" | "audio/x-midi" | "audio/mid" => Some(Self::Midi),
+            _ => None,
         }
     }
 }

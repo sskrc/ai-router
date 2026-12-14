@@ -117,6 +117,7 @@
 | 画像 1 枚 | 64 MiB |
 | 音楽 1 曲 | 512 MiB |
 | 楽譜 1 つ | 256 KiB |
+| 採譜のイベント (JSON) 1 つ・MIDI 1 つ | 8 MiB |
 | 分離の stem 1 つ | 送った WAV の 2 倍 + 1 MiB (32 bit の WAV で返してよい) |
 | ジョブの出力の数 | 16 |
 
@@ -246,7 +247,29 @@
   - `music`: 音。形は WAV・FLAC・MP3・Ogg のどれか。`only_score` のときは無い。
   - `score`: 楽譜。`text/vnd.abc; charset=utf-8`。楽譜を扱うエンジンで `plan` が `off` でないときは、必ず付ける。
 - 曲や楽譜が上限で切れたら、ジョブの `warnings` に `{"code": "truncated", "message": "..."}` を入れます。
-- エンジンは、この約束の外の道を持ってかまいません (YuE2-V100 の `POST /api/ai/transcribe` は、音声を ABC・SheetSage2 の生のイベントの JSON・MIDI に起こします)。バックエンドは約束の外の道を呼びません。AI-Router の採譜は、参照音声付きの `only_score: true` (ABC) だけです。
+- 採譜の道 (下の「採譜の道」) は省いてよい部分です。それ以外の、この約束の外の道をエンジンが持つのはかまいませんが、バックエンドは呼びません。
+
+### 採譜の道 (`music-gen`、省いてよい)
+
+録音を楽譜に起こすだけの道です。ABC だけなら、参照音声付きの `POST /api/ai/generate` の `only_score: true` で足ります (上)。この道は、ABC に畳む前の**イベント (JSON)** と、それを書いた **MIDI** を作るためのものです。形は `sskrc/YuE2-V100` (`88014be`) の道そのものです。方針は AI-Router の `docs/AI/plan/` の music-gen-transcribe-formats-2026-12-14.md。
+
+- `GET /api/ai/transcribe` → `200` 下の形。**この要求でモデルを載せてはいけません** (巡回が `GET /api/ai/music` に続けて聞きます)。道が無ければ `404` (そのエンジンには頼みません)。
+
+  ```json
+  { "score": "abc-yue2", "modes": ["melody", "full"], "formats": ["all", "abc", "json", "midi"], "input": "multipart/form-data", "max_bytes": 67108864, "max_files": 8 }
+  ```
+
+  バックエンドが読むのは `formats` だけです。知らない値は読み飛ばします (答え全体は捨てません)。ほかの欄 (`defaults` など) はあってよく、読みません。
+- `POST /api/ai/transcribe` (`multipart/form-data`) → `202 {"job": <ジョブ>}`。ジョブの様子・出力・消すは、ほかのジョブと同じ道です。欄:
+  - `audio`: 録音のファイル 1 つ (バックエンドは 24 kHz・モノラルの FLAC にして 1 つだけ送ります)。
+  - `mode`: `melody` (旋律だけ) か `full` (旋律とコード記号)。ABC にだけ効きます。バックエンドは呼び手の `plan`、無ければ `full` を**いつも**送ります。
+  - `format`: `abc`・`json`・`midi`・`all` (3 つとも)。バックエンドは**いつも**送ります (エンジンの既定は当てにしません)。
+- 出力は、名前でなく **`content_type` で見分けます** (YuE2-V100 は `format: midi` の 1 つも `score` と名づけます)。
+  - `text/vnd.abc; charset=utf-8`: ABC の楽譜 (上の楽譜と同じ確かめ、256 KiB まで)。
+  - `application/json`: イベント。UTF-8 で、オブジェクトとして読め、`notes` が配列であること。8 MiB まで。YuE2-V100 の形は `{"duration", "beats": [{time, eighth_position, meter}], "keys": [{start, end, key}], "chords": [{start, end, chord}], "structure": [{start, end, label}], "notes": [{start, end, pitch, track}]}` (時刻は秒。同時に鳴る音・重なりを削らない)。バックエンドは中身を直さず、そのまま呼び手に渡します。
+  - `audio/midi`: 標準 MIDI ファイル (`MThd` で始まる)。8 MiB まで。
+  - `format: all` ならこの 3 つ。どれも同じ録音から起こしたものです。
+- 限界: YuE2-V100 の SheetSage2 が起こすのは、旋律 2 本 (`Vocal`・`Ins`)・コード・調・構造・拍だけです。ベース・ドラム・伴奏の和音は、どの形でも出ません。
 
 ### 楽譜の方言 (`abc-yue2`)
 

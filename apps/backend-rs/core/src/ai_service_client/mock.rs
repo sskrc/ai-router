@@ -47,6 +47,9 @@ pub struct Behavior {
     /// Every output's kind carries a parameter (`audio/wav; foo=bar`), in the job and in the
     /// body's header alike.
     pub type_parameters: bool,
+    /// What `GET /api/ai/transcribe` answers (YuE2-V100's way of transcribing,
+    /// music-gen-transcribe-formats-2026-12-14.md); `None`: no such route.
+    pub transcribe: Option<Value>,
 }
 
 impl Default for Behavior {
@@ -63,8 +66,26 @@ impl Default for Behavior {
             no_load: false,
             no_progress: false,
             type_parameters: false,
+            transcribe: None,
         }
     }
+}
+
+/// What YuE2-V100 answers on `GET /api/ai/transcribe` (`88014be`).
+pub fn yue2_transcribe() -> Value {
+    json!({ "score": "abc-yue2", "modes": ["melody", "full"], "formats": ["all", "abc", "json", "midi"], "defaults": {"mode": "full", "format": "all"}, "input": "multipart/form-data", "max_bytes": 67_108_864, "max_files": 8 })
+}
+
+/// The events of a recording as YuE2-V100 writes them (a note of each voice, a chord, the structure).
+pub const SAMPLE_EVENTS: &str = r#"{"duration": 4.0, "beats": [{"time": 0.0, "eighth_position": 0, "meter": [4, 4]}], "keys": [{"start": 0.0, "end": 4.0, "key": "C"}], "chords": [{"start": 0.0, "end": 4.0, "chord": "C"}], "structure": [{"start": 0.0, "end": 4.0, "label": "verse"}], "notes": [{"start": 0.0, "end": 1.0, "pitch": 60, "track": "Vocal"}, {"start": 0.0, "end": 2.0, "pitch": 64, "track": "Ins"}]}"#;
+
+/// A MIDI file of one note (format 1, a track).
+pub fn midi_bytes() -> Vec<u8> {
+    let track = [0x00, 0x90, 60, 90, 0x83, 0x60, 0x80, 60, 0, 0x00, 0xFF, 0x2F, 0x00];
+    let mut bytes = b"MThd\x00\x00\x00\x06\x00\x01\x00\x01\x01\xe0MTrk".to_vec();
+    bytes.extend_from_slice(&(track.len() as u32).to_be_bytes());
+    bytes.extend_from_slice(&track);
+    bytes
 }
 
 
@@ -150,6 +171,7 @@ impl MockEngine {
             .route("/api/ai/models", get(models))
             .route("/api/ai/music", get(music))
             .route("/api/ai/image", get(image_route))
+            .route("/api/ai/transcribe", get(transcribe_route).post(transcribe))
             .route("/api/ai/separate", post(separate))
             .route("/api/ai/generate", post(generate))
             .route("/api/ai/jobs/:id", get(job).delete(delete_job))
@@ -325,6 +347,61 @@ async fn image_route(State(engine): State<Arc<Engine>>, headers: HeaderMap) -> R
         Some(image) => Json(image).into_response(),
         None => refuse(StatusCode::NOT_FOUND, "not_found", "no such route"),
     }
+}
+
+async fn transcribe_route(State(engine): State<Arc<Engine>>, headers: HeaderMap) -> Response {
+    if let Err(refused) = admit(&engine, &headers, "transcribe-info") {
+        return refused;
+    }
+    match engine.behavior.lock().transcribe.clone() {
+        Some(said) => Json(said).into_response(),
+        None => refuse(StatusCode::NOT_FOUND, "not_found", "no such route"),
+    }
+}
+
+/// A transcription as YuE2-V100 makes one: one score for a recording, named `score` whatever it is
+/// written as, or the three (`score`, `events`, `midi`) for `all`. `wrong_magic` makes the MIDI and
+/// the events lie about what they are.
+async fn transcribe(State(engine): State<Arc<Engine>>, headers: HeaderMap, mut form: Multipart) -> Response {
+    if let Err(refused) = admit(&engine, &headers, "transcribe") {
+        return refused;
+    }
+    let behavior = engine.behavior.lock().clone();
+    let Some(said) = behavior.transcribe.clone() else {
+        return refuse(StatusCode::NOT_FOUND, "not_found", "no such route");
+    };
+    let (mut mode, mut format, mut recordings) = (None, None, 0);
+    while let Ok(Some(field)) = form.next_field().await {
+        match field.name() {
+            Some("audio") => {
+                let bytes = field.bytes().await.map(|bytes| bytes.to_vec()).unwrap_or_default();
+                engine.audios.lock().insert("transcribe", bytes);
+                recordings += 1;
+            }
+            Some("mode") => mode = field.text().await.ok(),
+            Some("format") => format = field.text().await.ok(),
+            _ => return refuse(StatusCode::BAD_REQUEST, "invalid_request", "unexpected part"),
+        }
+    }
+    engine.bodies.lock().insert("transcribe", json!({ "mode": mode, "format": format, "recordings": recordings }));
+    let (Some(mode), Some(format)) = (mode.clone(), format.clone()) else {
+        return refuse(StatusCode::BAD_REQUEST, "invalid_request", "mode and format are sent");
+    };
+    let known = |key: &str, value: &str| said[key].as_array().is_some_and(|names| names.iter().any(|name| name == value));
+    if recordings != 1 || !known("modes", &mode) || !known("formats", &format) {
+        return refuse(StatusCode::BAD_REQUEST, "invalid_request", "one recording, a mode and a format it names");
+    }
+    let lying = behavior.wrong_magic;
+    let abc = || ("text/vnd.abc; charset=utf-8", if mode == "melody" { SAMPLE_MELODY } else { SAMPLE_SCORE }.as_bytes().to_vec());
+    let events = || ("application/json", if lying { b"[1, 2, 3]".to_vec() } else { SAMPLE_EVENTS.as_bytes().to_vec() });
+    let midi = || ("audio/midi", if lying { b"RIFF not a midi".to_vec() } else { midi_bytes() });
+    let outputs = match format.as_str() {
+        "abc" => vec![("score".to_string(), abc())],
+        "json" => vec![("score".to_string(), events())],
+        "midi" => vec![("score".to_string(), midi())],
+        _ => vec![("score".to_string(), abc()), ("events".to_string(), events()), ("midi".to_string(), midi())],
+    };
+    new_job(&engine, outputs.into_iter().map(|(name, (kind, bytes))| (name, kind, bytes)).collect())
 }
 
 /// A picture request held to what `GET /api/ai/image` says (an engine that says nothing takes any).

@@ -544,8 +544,48 @@ impl AiService {
     /// does not answer it does not speak the protocol.
     pub async fn music_capabilities(&self, timeout: Duration) -> Result<super::music::MusicCapabilities, String> {
         let response = self.request(reqwest::Method::GET, "api/ai/music").timeout(timeout).send().await.map_err(send_error)?;
-        let capabilities: super::music::MusicCapabilities = json(response).await?;
+        let mut capabilities: super::music::MusicCapabilities = json(response).await?;
+        // What it writes a recording's score as is its way of transcribing's to say, never this answer's.
+        capabilities.score_formats = self.score_formats(timeout).await;
         capabilities.checked()
+    }
+
+    /// `GET /api/ai/transcribe` (`music-gen`, may be left out): the formats the engine writes a
+    /// recording's score as on its own way (music-gen-transcribe-formats-2026-12-14.md). None when
+    /// it has no such way, or does not answer it as the protocol has it: it still makes music.
+    async fn score_formats(&self, timeout: Duration) -> Vec<ai_contract::music::ScoreFormat> {
+        #[derive(serde::Deserialize)]
+        struct Said {
+            #[serde(default)]
+            formats: Vec<String>,
+        }
+        let Ok(response) = self.request(reqwest::Method::GET, "api/ai/transcribe").timeout(timeout).send().await else {
+            return Vec::new();
+        };
+        if !response.status().is_success() {
+            return Vec::new();
+        }
+        json::<Said>(response).await.map(|said| ai_contract::music::ScoreFormat::read_said(&said.formats)).unwrap_or_default()
+    }
+
+    /// `POST /api/ai/transcribe` (`music-gen`, an engine that said it, `score_formats`): a job
+    /// writing the score of the recording at `audio` as `format`, its ABC planned as `mode`
+    /// (`melody` or `full`; the events and the MIDI are of everything heard). Both always sent:
+    /// the engine's own defaults have changed (music-gen-transcribe-formats-2026-12-14.md).
+    pub async fn transcribe_recording(&self, audio: &Path, mode: super::music::MusicPlan, format: ai_contract::music::ScoreFormat, timeout: Duration) -> Result<RemoteJob, String> {
+        if mode == super::music::MusicPlan::Off {
+            return Err("a score is planned as melody or full".to_string());
+        }
+        let file = tokio::fs::File::open(audio).await.map_err(|error| format!("failed to open the audio: {error}"))?;
+        let (name, mime) = audio_part(audio);
+        let part = reqwest::multipart::Part::stream(reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(file)))
+            .file_name(name)
+            .mime_str(mime)
+            .map_err(|error| error.to_string())?;
+        let form = reqwest::multipart::Form::new().part("audio", part).text("mode", mode.as_str()).text("format", format.as_str());
+        let response =
+            self.request(reqwest::Method::POST, "api/ai/transcribe").multipart(form).timeout(timeout).send().await.map_err(send_error)?;
+        Self::started(response).await
     }
 
     /// `POST /api/ai/generate` (`music-gen`): a job making one piece of

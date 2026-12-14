@@ -562,6 +562,52 @@ async fn a_cover_with_only_score_transcribes_without_tags_or_lyrics() {
     assert!(body["lyrics"].is_null());
 }
 
+/// A score of a recording written as events (JSON) and MIDI (music-gen-transcribe-formats-2026-12-14.md):
+/// asked of an engine whose way of transcribing says it, with the mode and the format; the files are
+/// named by what they are. ABC stays the protocol's way, and what no engine said is refused before
+/// the engine is asked; outputs that lie about their kind fail the job.
+#[tokio::test]
+async fn a_recording_is_written_as_json_and_midi_by_an_engine_that_says_it() {
+    let r = rig().await;
+    let caps = json!({"length": "capped", "max_seconds": 300, "score": "abc-yue2", "plans": ["full", "melody", "off"], "instrumental": true, "audio_input": true});
+    r.engine.set(Behavior { music: Some(caps.clone()), polls_to_finish: 1, ..Behavior::default() });
+    let token = r.env.token("app", WIDE_FILES);
+    let sound = song();
+    let cover = |params: Value| json!({"kind": "cover", "engine": "music-gen", "model": "music", "params": params});
+    for (params, code) in [
+        (json!({"only_score": true, "score_format": "json"}), "score_format_not_supported"),
+        (json!({"only_score": true, "score_format": "musicxml"}), "invalid_score_format"),
+        (json!({"tags": "rock", "lyrics": "la", "score_format": "abc"}), "invalid_score_format"),
+    ] {
+        assert_eq!(r.env.job(&token, cover(params.clone()), Some(("song.wav", &sound))).await.code(), code, "{params}");
+    }
+    assert_eq!(r.engine.requests("generate") + r.engine.requests("transcribe"), 0, "none reached the engine");
+    // ABC asked by name is the protocol's way, as before.
+    let abc = run(&r, &token, cover(json!({"only_score": true, "score_format": "abc", "plan": "full"})), Some(("song.wav", &sound))).await;
+    assert_eq!(abc.names(), ["score-1.abc"]);
+    assert_eq!(r.engine.requests("transcribe"), 0);
+    settled(&r).await;
+
+    let transcribing = |wrong_magic| Behavior { music: Some(caps.clone()), transcribe: Some(ai_router_core::ai_service_client::mock::yue2_transcribe()), polls_to_finish: 1, wrong_magic, ..Behavior::default() };
+    r.engine.set(transcribing(false));
+    let all = run(&r, &token, cover(json!({"only_score": true, "score_format": "all"})), Some(("song.wav", &sound))).await;
+    assert!(all.is_done(), "{:?}", all.events());
+    assert_eq!(all.names(), ["score-1.abc", "score-1.json", "score-1.mid"]);
+    let types: Vec<_> = all.files().iter().map(|file| file.header("content-type").unwrap().to_string()).collect();
+    assert_eq!(types, ["text/vnd.abc", "application/json", "audio/midi"]);
+    assert!(serde_json::from_slice::<Value>(&all.files()[1].body).unwrap()["notes"].is_array());
+    assert!(all.files()[2].body.starts_with(b"MThd"));
+    assert_eq!(r.engine.last_body("transcribe").unwrap(), json!({"mode": "full", "format": "all", "recordings": 1}), "mode and format always sent");
+    settled(&r).await;
+    let midi = run(&r, &token, cover(json!({"only_score": true, "score_format": "midi", "plan": "melody"})), Some(("song.wav", &sound))).await;
+    assert_eq!(midi.names(), ["score-1.mid"], "named score by the engine, a MIDI file by its kind");
+    assert_eq!(r.engine.last_body("transcribe").unwrap()["mode"], "melody");
+    settled(&r).await;
+    r.engine.set(transcribing(true));
+    let lie = run(&r, &token, cover(json!({"only_score": true, "score_format": "midi"})), Some(("song.wav", &sound))).await;
+    assert_eq!(lie.failure().as_deref(), Some("engine_failed"), "{:?}", lie.events());
+}
+
 #[tokio::test]
 async fn a_cover_allows_empty_lyrics_when_lyrics_are_not_required() {
     let r = rig().await;

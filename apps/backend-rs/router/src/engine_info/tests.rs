@@ -239,6 +239,8 @@ fn what_a_request_needs_is_what_the_register_checks() {
     assert!(music.takes(&short, seconds(90)) && !music.takes(&short, seconds(91)));
     let quality = |quality| Need::Song(SongNeed { seconds: Some(30), quality: Some(quality), ..SongNeed::default() });
     assert!(!music.takes(&short, quality(MusicQuality::Standard)), "an engine that says no qualities takes none");
+    let midi = Need::Song(SongNeed { cover: true, score: true, score_format: Some(ScoreFormat::Midi), ..SongNeed::default() });
+    assert!(!music.takes(&short, midi), "an engine that has no way of transcribing writes no MIDI");
 }
 
 /// A YuE2 row (`music-gen`: scores and covers, stopped at the seconds asked, words required) and an
@@ -252,6 +254,7 @@ async fn songs_go_to_the_music_row_that_makes_them() {
     let ace = MockEngine::start().await;
     yue2.set(Behavior {
         music: Some(json!({"length": "capped", "max_seconds": 300, "score": "abc-yue2", "plans": ["full", "melody", "off"], "instrumental": false, "audio_input": true, "qualities": ["standard", "high"]})),
+        transcribe: Some(ai_router_core::ai_service_client::mock::yue2_transcribe()),
         polls_to_finish: 1,
         ..Behavior::default()
     });
@@ -268,7 +271,8 @@ async fn songs_go_to_the_music_row_that_makes_them() {
     let kinds: Vec<(&str, &str, u64)> = music.as_array().unwrap().iter().map(|engine| (engine["service"].as_str().unwrap(), engine["family"].as_str().unwrap(), engine["limit_seconds"].as_u64().unwrap())).collect();
     assert_eq!(kinds, [("music-gen", "music-gen", 300), ("ace-step", "music-gen", 240)], "one entry a kind, in the table's order");
     assert_eq!((&music[0]["capabilities"]["score"], &music[0]["capabilities"]["qualities"]), (&json!("abc-yue2"), &json!(["standard", "high"])));
-    assert_eq!(music[1]["capabilities"], json!({"length": "duration", "max_seconds": 240, "min_seconds": 10, "score": null, "plans": [], "instrumental": true, "audio_input": false, "qualities": ["draft", "standard"]}));
+    assert_eq!(music[1]["capabilities"], json!({"length": "duration", "max_seconds": 240, "min_seconds": 10, "score": null, "plans": [], "instrumental": true, "audio_input": false, "qualities": ["draft", "standard"], "score_formats": []}));
+    assert_eq!(music[0]["capabilities"]["score_formats"], json!(["all", "abc", "json", "midi"]), "what YuE2's way of transcribing said");
     let read: ai_router_client::engines::MusicEngines = serde_json::from_value(json!({"engines": music})).unwrap();
     assert_eq!(read.of(Family::MusicGen).map(|engine| engine.service.as_str()), Some("music-gen"), "a client that asks by the family reads the kind music-gen");
     assert_eq!(read.of_service("ace-step").map(|engine| engine.capabilities.min_seconds), Some(10));

@@ -625,6 +625,7 @@ async fn music(state: &AppState, row: &AiEndpoint, cancel: &CancellationToken) -
         only_score: false,
         candidates: 1,
         quality: None,
+        score_format: None,
     };
     if let Some(service) = engine.loadable() {
         load(service, row, cancel).await?;

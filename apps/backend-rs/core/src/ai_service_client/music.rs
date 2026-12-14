@@ -8,7 +8,7 @@
 //! works with one [`MusicEngine`] and never looks at which it is: the
 //! family of the row picks it here, once.
 
-use super::heavy::{MusicRequest, OutputShape, RemoteOutput, SCORE_OUTPUT_MAX_BYTES};
+use super::heavy::{MusicRequest, OutputShape, RemoteOutput, SCORE_EVENTS_MAX_BYTES, SCORE_OUTPUT_MAX_BYTES};
 use super::yue2_turbo::{TurboCover, TurboJob, TurboRequest, Yue2Turbo};
 use super::AiService;
 use crate::ai_services::Family;
@@ -16,7 +16,7 @@ use std::path::Path;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 // What a music engine makes lives in the contract.
-pub use ai_contract::music::{MusicCapabilities, MusicLength, MusicPlan, MusicQuality, ScoreDialect};
+pub use ai_contract::music::{MusicCapabilities, MusicLength, MusicPlan, MusicQuality, ScoreDialect, ScoreFormat};
 
 /// How long an engine may take to take a job.
 const START_TIMEOUT: Duration = Duration::from_secs(120);
@@ -36,6 +36,9 @@ pub struct MusicAskWire {
     pub candidates: u8,
     /// Only to an engine that says it takes it (`qualities`).
     pub quality: Option<MusicQuality>,
+    /// A score of a recording alone written as these, on the engine's way of transcribing
+    /// (`score_formats`); `None`: ABC, the protocol's way (music-gen-transcribe-formats-2026-12-14.md).
+    pub score_format: Option<ScoreFormat>,
 }
 
 /// One song of a finished job, to fetch.
@@ -47,6 +50,10 @@ pub struct MusicSong {
     pub seed: Option<u64>,
     pub audio: Option<SongPart>,
     pub score: Option<SongPart>,
+    /// The events a recording was heard as (JSON), of a transcription that wrote them.
+    pub events: Option<SongPart>,
+    /// Those events as a MIDI file.
+    pub midi: Option<SongPart>,
     pub truncated: bool,
 }
 
@@ -174,6 +181,17 @@ impl MusicEngine {
                 if ask.score.is_some() {
                     return Err("a cover is made from the recording, not a score".to_string());
                 }
+                if let Some(format) = ask.score_format {
+                    // A score alone, on the engine's way of transcribing; its ABC as full, unless asked.
+                    if !ask.only_score {
+                        return Err("a score format is of a score alone".to_string());
+                    }
+                    let mode = ask.plan.unwrap_or(MusicPlan::Full);
+                    return tokio::select! {
+                        job = service.transcribe_recording(audio, mode, format, START_TIMEOUT) => Ok(job?.id),
+                        _ = cancel.cancelled() => Err("cancelled".to_string()),
+                    };
+                }
                 let request = MusicRequest {
                     tags: ask.tags.clone(),
                     lyrics: ask.lyrics.clone(),
@@ -191,7 +209,7 @@ impl MusicEngine {
             }
             Self::Turbo(turbo) => {
                 let lyrics = ask.lyrics.clone().ok_or("a cover takes lyrics")?;
-                if ask.quality.is_some() {
+                if ask.quality.is_some() || ask.score_format.is_some() {
                     return Err("YuE2-Turbo takes no asked quality".to_string());
                 }
                 let cover = TurboCover { style: ask.tags.clone(), lyrics, seed: u64::from(ask.seed) };
@@ -209,14 +227,24 @@ impl MusicEngine {
                 let done = service
                     .await_job(id, cancel, max_wait, |job| on_progress(MusicProgress { fraction: job.progress, stage: job.stage.clone() }))
                     .await?;
-                let part = |name: &str| {
-                    done.outputs
-                        .iter()
-                        .position(|output| output.name == name)
-                        .map(|index| SongPart::Output { job: done.id.clone(), index, output: done.outputs[index].clone() })
+                let part = |found: &dyn Fn(&RemoteOutput) -> bool| {
+                    done.outputs.iter().position(found).map(|index| SongPart::Output { job: done.id.clone(), index, output: done.outputs[index].clone() })
                 };
+                // The sound by its name; a score by its kind, since a transcription names it as it
+                // likes (`score` is a MIDI file when that alone was asked:
+                // music-gen-transcribe-formats-2026-12-14.md).
+                let shaped = |shape: OutputShape| move |output: &RemoteOutput| output.name != "music" && OutputShape::of_score(&output.content_type) == Some(shape);
                 let truncated = done.warnings.iter().any(|warning| warning.code == "truncated");
-                Ok(MusicDone { songs: vec![MusicSong { index: 0, seed: None, audio: part("music"), score: part("score"), truncated }], failures: Vec::new() })
+                let song = MusicSong {
+                    index: 0,
+                    seed: None,
+                    audio: part(&|output: &RemoteOutput| output.name == "music"),
+                    score: part(&shaped(OutputShape::Score)),
+                    events: part(&shaped(OutputShape::Events)),
+                    midi: part(&shaped(OutputShape::Midi)),
+                    truncated,
+                };
+                Ok(MusicDone { songs: vec![song], failures: Vec::new() })
             }
             Self::Turbo(turbo) => {
                 let done = turbo.await_job(id, cancel, max_wait, |job| on_progress(MusicProgress { fraction: None, stage: job.stage.clone() })).await?;
@@ -254,6 +282,35 @@ impl MusicEngine {
         }
     }
 
+    /// The events a recording was heard as (`events`), written to `dest`: JSON of an object whose
+    /// `notes` are a list, at most [`SCORE_EVENTS_MAX_BYTES`].
+    pub async fn fetch_events(&self, part: &SongPart, dest: &Path) -> Result<(), String> {
+        self.fetch_written(part, OutputShape::Events, dest).await?;
+        let bytes = tokio::fs::read(dest).await.map_err(|error| format!("failed to read the events: {error}"))?;
+        let read: Result<serde_json::Value, _> = serde_json::from_slice(&bytes);
+        if !read.as_ref().is_ok_and(|events| events.get("notes").is_some_and(serde_json::Value::is_array)) {
+            let _ = tokio::fs::remove_file(dest).await;
+            return Err("the engine's events are not an object of notes".to_string());
+        }
+        Ok(())
+    }
+
+    /// The MIDI file of a recording's events (`midi`), written to `dest`, at most
+    /// [`SCORE_EVENTS_MAX_BYTES`].
+    pub async fn fetch_midi(&self, part: &SongPart, dest: &Path) -> Result<(), String> {
+        self.fetch_written(part, OutputShape::Midi, dest).await
+    }
+
+    async fn fetch_written(&self, part: &SongPart, shape: OutputShape, dest: &Path) -> Result<(), String> {
+        const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
+        match (self, part) {
+            (Self::Protocol(service), SongPart::Output { job, index, output }) => {
+                service.fetch_job_output(job, *index, output, shape, dest, SCORE_EVENTS_MAX_BYTES, FETCH_TIMEOUT).await.map(|_| ())
+            }
+            _ => Err("only a music-gen engine writes these".to_string()),
+        }
+    }
+
     /// Done with the job `id`: a `music-gen` engine lets its outputs go.
     /// YuE2-Turbo keeps a job until its own retention is over.
     pub async fn finish(&self, id: &str) {
@@ -276,6 +333,8 @@ fn turbo_done(done: &TurboJob) -> MusicDone {
                 seed: song.seed,
                 audio: Some(SongPart::Turbo { song: song.id.clone() }),
                 score: has_score.then(|| SongPart::Turbo { song: song.id.clone() }),
+                events: None,
+                midi: None,
                 truncated: song.truncated(),
             });
         } else {
@@ -303,6 +362,7 @@ mod tests {
             only_score: false,
             candidates: 1,
             quality: None,
+            score_format: None,
         }
     }
 
@@ -328,6 +388,7 @@ mod tests {
         let mut said = yue2_music();
         said["min_seconds"] = serde_json::json!(5);
         said["qualities"] = serde_json::json!([]);
+        said["score_formats"] = serde_json::json!([]);
         assert_eq!(serde_json::to_value(&capabilities).unwrap(), said);
         engine.set(Behavior { music: None, ..Behavior::default() });
         assert!(service.music_capabilities(Duration::from_secs(5)).await.is_err());
@@ -421,5 +482,59 @@ mod tests {
         protocol.start(&high, "key", &cancel).await.unwrap();
         assert_eq!(engine.last_body("generate").unwrap()["quality"], "high");
         assert!(fast.start(&high, "key", &cancel).await.is_err(), "Turbo takes no quality");
+    }
+
+    /// A score of a recording written as events (JSON) or MIDI, on the engine's way of transcribing
+    /// (music-gen-transcribe-formats-2026-12-14.md): what it writes comes from `GET
+    /// /api/ai/transcribe`, the mode and the format are always sent, the outputs are told apart by
+    /// their kind whatever they are named, and what lies about its kind is not kept.
+    #[tokio::test]
+    async fn a_recording_is_written_as_events_and_midi() {
+        let engine = MockEngine::start().await;
+        let service = AiService::new(engine.client(), &engine.url, None);
+        assert!(service.music_capabilities(Duration::from_secs(5)).await.unwrap().score_formats.is_empty(), "no such way, none said");
+        let mut caps = yue2_music();
+        caps["audio_input"] = serde_json::json!(true);
+        caps["score_formats"] = serde_json::json!(["midi"]);
+        engine.set(Behavior { music: Some(caps.clone()), transcribe: Some(super::super::mock::yue2_transcribe()), ..Behavior::default() });
+        let said = service.music_capabilities(Duration::from_secs(5)).await.unwrap();
+        assert_eq!(said.score_formats, vec![ScoreFormat::All, ScoreFormat::Abc, ScoreFormat::Json, ScoreFormat::Midi], "the way of transcribing says, not the music answer");
+
+        let protocol = MusicEngine::Protocol(service);
+        let cancel = CancellationToken::new();
+        let dir = std::env::temp_dir().join(format!("ai-router-transcribe-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let recording = dir.join("recording.flac");
+        std::fs::write(&recording, b"fLaC-fake").unwrap();
+        let ask = |format: ScoreFormat, plan: Option<MusicPlan>| MusicAskWire { lyrics: None, only_score: true, score_format: Some(format), ..ask(plan) };
+
+        let id = protocol.start_cover(&recording, &ask(ScoreFormat::All, None), "key", &cancel).await.unwrap();
+        assert_eq!(engine.last_body("transcribe").unwrap(), serde_json::json!({"mode": "full", "format": "all", "recordings": 1}));
+        assert_eq!(engine.last_audio("transcribe").unwrap(), b"fLaC-fake".to_vec());
+        let done = protocol.await_done(&id, &cancel, |_| {}).await.unwrap();
+        let song = &done.songs[0];
+        assert!(song.audio.is_none() && song.score.is_some() && song.events.is_some() && song.midi.is_some());
+        assert!(protocol.fetch_score(song.score.as_ref().unwrap()).await.unwrap().starts_with("X:1"));
+        protocol.fetch_events(song.events.as_ref().unwrap(), &dir.join("events.json")).await.unwrap();
+        protocol.fetch_midi(song.midi.as_ref().unwrap(), &dir.join("score.mid")).await.unwrap();
+        assert!(std::fs::read(dir.join("score.mid")).unwrap().starts_with(b"MThd"));
+
+        // One format alone is named `score` by the engine: it is still what its kind says.
+        let id = protocol.start_cover(&recording, &ask(ScoreFormat::Midi, Some(MusicPlan::Melody)), "key", &cancel).await.unwrap();
+        assert_eq!(engine.last_body("transcribe").unwrap()["mode"], "melody");
+        let done = protocol.await_done(&id, &cancel, |_| {}).await.unwrap();
+        assert!(done.songs[0].score.is_none() && done.songs[0].events.is_none() && done.songs[0].midi.is_some());
+
+        // What lies about its kind is not kept: a MIDI that is not one, events that are not an object.
+        engine.set(Behavior { music: Some(caps), transcribe: Some(super::super::mock::yue2_transcribe()), wrong_magic: true, ..Behavior::default() });
+        let id = protocol.start_cover(&recording, &ask(ScoreFormat::All, None), "key", &cancel).await.unwrap();
+        let done = protocol.await_done(&id, &cancel, |_| {}).await.unwrap();
+        let song = &done.songs[0];
+        assert!(protocol.fetch_midi(song.midi.as_ref().unwrap(), &dir.join("lie.mid")).await.is_err());
+        assert!(protocol.fetch_events(song.events.as_ref().unwrap(), &dir.join("lie.json")).await.is_err());
+        assert!(!dir.join("lie.mid").exists() && !dir.join("lie.json").exists(), "nothing of a lie is left");
+
+        assert!(protocol.start_cover(&recording, &MusicAskWire { only_score: false, ..ask(ScoreFormat::Json, None) }, "key", &cancel).await.is_err(), "a format is of a score alone");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

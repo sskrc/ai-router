@@ -372,6 +372,17 @@ async fn songs_of(state: &AppState, call: &Call, run: &Run, engine: &MusicEngine
             std::fs::write(temp.path(), text.as_bytes()).map_err(|_| Failure::Code("internal"))?;
             outputs.push(keep(state, call, temp, &format!("score-{number}.abc"), "text/vnd.abc", cancel).await?);
         }
+        // What a recording was heard as, and its MIDI file (music-gen-transcribe-formats-2026-12-14.md).
+        if let Some(part) = &song.events {
+            let temp = Temp::new(state)?;
+            engine.fetch_events(part, temp.path()).await.map_err(|error| engine_failed(call, &error))?;
+            outputs.push(keep(state, call, temp, &format!("score-{number}.json"), "application/json", cancel).await?);
+        }
+        if let Some(part) = &song.midi {
+            let temp = Temp::new(state)?;
+            engine.fetch_midi(part, temp.path()).await.map_err(|error| engine_failed(call, &error))?;
+            outputs.push(keep(state, call, temp, &format!("score-{number}.mid"), "audio/midi", cancel).await?);
+        }
         if song.truncated && !warnings.iter().any(|code| code == "truncated") {
             warnings.push("truncated".to_string());
         }
