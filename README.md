@@ -228,3 +228,7 @@ Release を作るとき: `pnpm install --frozen-lockfile` のあと `scripts/pac
 ## 作業記録
 
 `docs/AI/` に調査・方針・修正内容を置きます (規約は [CLAUDE.md](CLAUDE.md))。分ける前の記録のうち、このリポジトリのコードのコメントが名指すものは、元のリポジトリからの写しとして `docs/AI/` に入っています。インストーラを持ってきた記録は [docs/AI/prs/installer-2026-11-07.md](docs/AI/prs/installer-2026-11-07.md) です。
+
+## ライセンス
+
+[MIT](LICENSE) です。モデルの重みや、AI-Router が呼び出すエンジンは含みません。それらのライセンスは、上の「ライセンスと規約」のとおり、運用者が確かめます。
