@@ -18,5 +18,5 @@ RAG-System の側の方針は `chat-tool-drafts-router-2026-12-21.md` (plan)。
 | 段 | 中身 | 状態 |
 | --- | --- | --- |
 | 1 | `extensions::Draft`・`ChatRequest::drafted`・`anthropic_wire` の読み取りと出来事・`completion` の `Forward::tool_draft` と `with_drafted`。試験 | ✅ (2026-12-21) |
-| 2 | Release `v0.16.0` を切る | |
-| 3 | ai-router-dev に入れる (利用者が決める) | |
+| 2 | Release `v0.16.0` を切る | ✅ (2026-12-21、記録 [release-v0-16-0-2026-12-21.md](../../prs/release-v0-16-0-2026-12-21.md)) |
+| 3 | dev の AI-Router に入れる (利用者が決める。RAG-System の側は v0.16.0 を取り込み済み、実画面の確かめは向こうの user-actions の U88) | |
