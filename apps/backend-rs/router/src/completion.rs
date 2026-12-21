@@ -51,6 +51,7 @@ use parking_lot::Mutex;
 use ai_router_core::arbiter::gpu::LeaseClass;
 use ai_router_core::config::LlmModel;
 use llm_wire::llm::{AssistantReply, ContextUsage, LlmClient, LlmHttp, LlmProvider, LlmRow, ModelCatalog, ReplySink, WIRE_BLOCKS};
+use llm_wire::tool_draft::{DraftThrottle, Drafted, ToolDraft};
 use ai_router_core::llm_bundles::choose_member;
 use llm_wire::llm_call::{CallField, CallOptions, ToolChoice};
 use ai_router_core::llm_slots::{Caller, LlmSlot, LlmSlots, Patience, NOTICE_AFTER};
@@ -511,7 +512,10 @@ async fn serve_noted(state: AppState, principal: Principal, headers: HeaderMap, 
         .with_thinking(request.ask)
         .with_thinking_level(request.level)
         .with_options(request.options.clone())
-        .with_system_messages(system_messages);
+        .with_system_messages(system_messages)
+        // The calls the caller asked to see as they are written (`eager_input_streaming`):
+        // the row is asked to stream them too, and their drafts are told (tool-draft-events-2026-12-21.md).
+        .with_drafted(Drafted::of(std::mem::take(&mut request.drafted)));
     let tools = (!request.tools.is_empty()).then(|| std::mem::take(&mut request.tools));
     let mut held = Held { _permit: permit, _picked: picked, window: under_window };
     // The server tool's part of the request: its searches run between the
@@ -710,7 +714,7 @@ async fn serve_noted(state: AppState, principal: Principal, headers: HeaderMap, 
                 let sender = sender.clone();
                 async move { sender.closed().await }
             };
-            let mut sink = Forward { sender: sender.clone(), loading: loading_open.clone() };
+            let mut sink = Forward { sender: sender.clone(), loading: loading_open.clone(), drafts: DraftThrottle::default() };
             let (sent, sent_tools) = step_input(&mut messages, &mut tools, searching);
             let finished = client.chat(&serving.catalog, sent, sent_tools, true, &mut sink, stop).await;
             // A step that said nothing (a tool call alone) is as loaded as one that did.
@@ -784,6 +788,7 @@ async fn serve_noted(state: AppState, principal: Principal, headers: HeaderMap, 
                 Some(Piece::Thinking(text)) => events.writer.thinking(&text),
                 Some(Piece::Step(reply)) => events.writer.step(&reply),
                 Some(Piece::Block(block)) => events.writer.block(&block),
+                Some(Piece::Draft(draft)) => events.writer.draft(&draft),
                 Some(Piece::Prompt(tokens)) => {
                     events.writer.prompt_read(tokens);
                     Vec::new()
@@ -847,6 +852,8 @@ enum Piece {
     Step(AssistantReply),
     /// A block the router made: a search's results.
     Block(Value),
+    /// How far a call of a tool the request drafts is written.
+    Draft(extensions::Draft),
     Done(AssistantReply),
     /// The row failed: its code (`upstream_said`).
     Failed(&'static str),
@@ -878,6 +885,8 @@ struct Forward {
     sender: mpsc::Sender<Piece>,
     /// The caller was told the model loads: said over with the first thing the model says.
     loading: Arc<AtomicBool>,
+    /// The drafts let through: a few a second for each call, not one a token.
+    drafts: DraftThrottle,
 }
 
 impl Forward {
@@ -902,6 +911,16 @@ impl ReplySink for Forward {
     async fn prompt_read(&mut self, usage: ContextUsage) {
         self.loaded().await;
         let _ = self.sender.send(Piece::Prompt(usage.prompt_tokens)).await;
+    }
+
+    /// Only for the tools the request drafts (`LlmClient::with_drafted`).
+    async fn tool_draft(&mut self, draft: &ToolDraft) {
+        self.loaded().await;
+        if !self.drafts.allows(draft, std::time::Instant::now()) {
+            return;
+        }
+        let told = extensions::Draft { index: draft.index, tool: draft.tool.clone(), target: draft.target.clone(), lines: draft.lines as u64, bytes: draft.bytes as u64 };
+        let _ = self.sender.send(Piece::Draft(told)).await;
     }
 }
 

@@ -32,6 +32,10 @@ pub const IGNORED: &str = "x-ai-ignored";
 /// The event (Anthropic's form) and the comment (OpenAI's) that tells a wait,
 /// before the answer's first piece ([`Wait`]).
 pub const WAIT_EVENT: &str = "ai_router_wait";
+/// The event (Anthropic's form) that tells how far the model has written a
+/// call of a tool the request marked `eager_input_streaming`, while the
+/// router still holds the call ([`Draft`], tool-draft-events-2026-12-21.md).
+pub const TOOL_DRAFT_EVENT: &str = "ai_router_tool_draft";
 
 /// A class as [`PRIORITY`] and a job's `priority` take it.
 pub fn class_name(class: LeaseClass) -> &'static str {
@@ -138,6 +142,49 @@ impl Wait {
     }
 }
 
+/// A call the model is still writing ([`TOOL_DRAFT_EVENT`]): which tool,
+/// the file it names once that is read whole, and the newlines and bytes of
+/// its arguments so far. The arguments themselves are not told: the call
+/// comes whole, as ever, when its step ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Draft {
+    /// The call's place among the step's calls, as the row numbered it.
+    pub index: u64,
+    pub tool: String,
+    /// The value of the call's `target`, `path` or `file`.
+    pub target: Option<String>,
+    pub lines: u64,
+    pub bytes: u64,
+}
+
+impl Draft {
+    /// The event's JSON:
+    /// `{"type": "ai_router_tool_draft", "index": 0, "tool": "write_file", "target": "/a.md", "lines": 12, "bytes": 340}`.
+    pub fn data(&self) -> Value {
+        let mut data = serde_json::json!({"type": TOOL_DRAFT_EVENT, "index": self.index, "tool": self.tool, "lines": self.lines, "bytes": self.bytes});
+        if let Some(target) = &self.target {
+            data["target"] = serde_json::json!(target);
+        }
+        data
+    }
+
+    /// The draft an event of the stream tells of; none for any other event,
+    /// or one with no tool.
+    pub fn of(event: &Value) -> Option<Self> {
+        if event.get("type").and_then(Value::as_str) != Some(TOOL_DRAFT_EVENT) {
+            return None;
+        }
+        let tool = event.get("tool").and_then(Value::as_str).filter(|tool| !tool.is_empty())?;
+        Some(Self {
+            index: event.get("index").and_then(Value::as_u64).unwrap_or(0),
+            tool: tool.to_string(),
+            target: event.get("target").and_then(Value::as_str).filter(|target| !target.is_empty()).map(str::to_string),
+            lines: event.get("lines").and_then(Value::as_u64).unwrap_or(0),
+            bytes: event.get("bytes").and_then(Value::as_u64).unwrap_or(0),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,5 +217,17 @@ mod tests {
         assert_eq!(Wait::of(&json!({"type": "ai_router_wait", "stage": "queue", "ahead": 1, "done": false})), Some(Wait { stage: WaitStage::Queue, ahead: 1, done: false }));
         assert_eq!(Wait::of(&json!({"type": "ai_router_wait", "stage": "loading", "done": true})), Some(Wait { stage: WaitStage::Loading, ahead: 0, done: true }));
         assert_eq!(Wait::of(&json!({"type": "message_start", "message": {}})), None);
+    }
+
+    #[test]
+    fn a_draft_is_read_back_as_it_was_written() {
+        let named = Draft { index: 1, tool: "write_file".into(), target: Some("/a.md".into()), lines: 12, bytes: 340 };
+        assert_eq!(Draft::of(&named.data()), Some(named.clone()));
+        let unnamed = Draft { target: None, ..named };
+        assert!(unnamed.data().get("target").is_none());
+        assert_eq!(Draft::of(&unnamed.data()), Some(unnamed));
+        assert_eq!(Draft::of(&json!({"type": "ai_router_tool_draft", "lines": 3})), None, "no tool, no draft");
+        assert_eq!(Draft::of(&json!({"type": "ai_router_wait", "tool": "x"})), None);
+        assert_eq!(Wait::of(&json!({"type": "ai_router_tool_draft", "tool": "x"})), None);
     }
 }

@@ -404,6 +404,18 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 公式の Python の SDK (`openai` 2.48・`anthropic` 0.125) が、どちらの知らせも読み飛ばし、返事を同じに読むことを手で確かめました (2026-11-07。OpenAI の形に名前の付いた出来事を置くと、SDK が壊れた chunk を渡すことも)。試験 (`apps/backend-rs/router/src/completion/tests/extensions.rs`) は、SDK の読み方をまねて同じことを見ます。
 
+**書いている呼び出しの知らせ** (v0.16.0、[tool-draft-events-2026-12-21.md](AI/prs/tool-draft-events-2026-12-21.md)): Anthropic の形の要求が道具に `eager_input_streaming: true` を付けると、モデルがその道具の呼び出しを書いている間、出来事 `event: ai_router_tool_draft` が流れます。中身は数だけです。
+
+```json
+{"type": "ai_router_tool_draft", "index": 0, "tool": "write_file", "target": "/a.md", "lines": 12, "bytes": 340}
+```
+
+- `index` は段の中の呼び出しの番号 (行が付けたもの)、`lines` と `bytes` はそれまでに書いた引数の文字列の改行の数とバイト数です。`target` は、引数の `target`・`path`・`file` の値を読み終えてから付きます。
+- 引数そのものは流しません。呼び出しは今までどおり、段の終わりに丸ごと出ます (行の答えを読み終えてから、呼び出しの id と引数を決めるため)。
+- 1 つの呼び出しにつき 1 秒に 4 回までに間引きます。行が引数を断片で流さないとき (Ollama の形など) は、出ないか、終わりに 1 回だけです。
+- Anthropic の行には、同じ道具に `eager_input_streaming` を付けて送ります。OpenAI の形の要求には、付ける標準の欄が無いので出ません。
+- Rust の呼び手は `ai_router_client::extensions::Draft::of` で読みます (`llm_wire::anthropic_compat::send_message` は、知らない出来事を `ReplySink::other_event` に渡します)。
+
 **失敗の形**: 知らせを 1 つでも出したあとは、状態 200 とヘッダはもう送ってあります。そのあと枠を待ちきれなかった (`rows_busy`)・モデルを載せられなかった (`model_busy`)・行が失敗した (`upstream_error`) ときは、その形のストリームの誤りの出来事で言います (OpenAI は `data: {"error": {…}}` と `data: [DONE]`、Anthropic は `event: error`)。知らせを出していなければ、今までどおり HTTP の 503・502 です。見出しの値が使えないときは、待つ前に 400 (`invalid_end_user`・`invalid_wait_events`) で断ります。どの誤りも名や行の名前を言いません。
 
 #### クラスと上限

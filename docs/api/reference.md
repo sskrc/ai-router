@@ -216,6 +216,7 @@ curl -fsS -H "Authorization: Bearer $AI_ROUTER_TOKEN" $AI_ROUTER_URL/v1/capabili
 `stream: true` のチャットは、OpenAI の形は `chat.completion.chunk` の SSE と最後の `data: [DONE]` (`stream_options.include_usage: true` で最後に使用量)、Anthropic の形は `message_start` から `message_stop` の出来事です。
 
 - 道具の呼び出しは、引数が全部そろってから、本文のあとに 1 つずつ出ます (引数の途中は流れません)。
+- Anthropic の形で `eager_input_streaming: true` を付けた道具は、モデルが呼び出しを書いている間、`event: ai_router_tool_draft` で書いた量を知らせます: `{"type":"ai_router_tool_draft","index":0,"tool":"write_file","target":"/a.md","lines":12,"bytes":340}`。`target` は引数の `target`・`path`・`file` を読み終えてから付きます。引数そのものは流れず、呼び出しは今までどおり段の終わりに丸ごと出ます。1 つの呼び出しにつき 1 秒に 4 回までです。標準の SDK は読み飛ばします。OpenAI の形では出ません (v0.16.0)。
 - ヘッダ `X-AI-Class` は最初のバイトの前に付きます。
 - 呼び手が接続を切ると、行への呼び出しも止まり、枠と同時実行の数は返ります。
 - `X-AI-Wait-Events: 1` を付けると、待つ間の知らせが流れます。`stage` が `slot` (行の枠)・`queue` (GPU の順番。モデルを切り替える待ち)・`loading` (モデルの読み込み)。OpenAI の形は SSE のコメント行 `: ai_router_wait {"type":"ai_router_wait","stage":"queue","ahead":2,"done":false}`、Anthropic の形は `event: ai_router_wait`。標準の SDK は読み飛ばします。状態が変わるたびに出し、各 stage の待ちが終われば `"done":true` を 1 回出します (`loading` は `ahead` を持たず、モデルが最初の言葉を言うところまで)。検索のあとの段で待つときも出ます。付けない要求の流れは変わりません。音・画像の同期の API (`/v1/audio/*`・`/v1/images/generations`・OCR ほか) は、本文が音・画像なので待ちの知らせを流しません。

@@ -421,6 +421,50 @@ async fn every_family_in_reaches_every_family_out() {
     }
 }
 
+/// A call of a tool marked `eager_input_streaming` is told as it is written
+/// (`ai_router_tool_draft`: counts, not the arguments), before the call itself
+/// comes whole; a tool not marked, and the OpenAI family, are told nothing
+/// (tool-draft-events-2026-12-21.md).
+#[tokio::test]
+async fn a_call_asked_to_be_drafted_is_told_as_it_is_written() {
+    let (openai, anthropic) = (Fake::new(), Fake::new());
+    let rows = json!([
+        row("openai", &openai_upstream(openai.clone()).await, "oa", "g1", json!({})),
+        row("anthropic", &anthropic_upstream(anthropic.clone()).await, "an", "g2", json!({})),
+    ]);
+    let env = env(rows, json!([]), WIDE);
+    let drafted = |row_id: &str| {
+        let mut request = request_in(Dialect::Anthropic, row_id, true);
+        request["tools"][0]["eager_input_streaming"] = json!(true);
+        request
+    };
+    for (row_id, upstream) in [("oa", &openai), ("an", &anthropic)] {
+        let (status, _, body) = call(&env.app, &env.token, "/v1/messages", &[], drafted(row_id)).await;
+        assert_eq!(status, StatusCode::OK, "{row_id}: {body}");
+        let events = sse_events(&body);
+        let drafts: Vec<_> = events.iter().filter(|(name, _)| name == "ai_router_tool_draft").collect();
+        assert!(!drafts.is_empty(), "{row_id}: {body}");
+        for (_, data) in &drafts {
+            let draft = ai_router_client::extensions::Draft::of(data).unwrap_or_else(|| panic!("{row_id}: {data}"));
+            assert_eq!(draft.tool, "look", "{row_id}");
+            assert!(data.get("partial_json").is_none() && data.get("input").is_none(), "the arguments are not told: {data}");
+        }
+        let first_draft = events.iter().position(|(name, _)| name == "ai_router_tool_draft").unwrap();
+        let call_opens = events.iter().position(|(name, data)| name == "content_block_start" && data["content_block"]["type"] == "tool_use").unwrap();
+        assert!(first_draft < call_opens, "{row_id}: told before the call comes: {body}");
+        assert_eq!(answer_of(Dialect::Anthropic, true, &body).1, vec![("look".to_string(), json!({"x": 1}))], "the call itself is as ever");
+        let sent = upstream.requests().last().cloned().unwrap();
+        if row_id == "an" {
+            assert_eq!(sent["tools"][0]["eager_input_streaming"], true, "an Anthropic row is asked to stream the call too");
+        }
+    }
+    // Not marked, or asked in the OpenAI family: no draft.
+    let (_, _, plain) = call(&env.app, &env.token, "/v1/messages", &[], request_in(Dialect::Anthropic, "oa", true)).await;
+    assert!(!plain.contains("ai_router_tool_draft"), "{plain}");
+    let (_, _, openai_family) = call(&env.app, &env.token, "/v1/chat/completions", &[], request_in(Dialect::OpenAi, "oa", true)).await;
+    assert!(!openai_family.contains("ai_router_tool_draft"), "{openai_family}");
+}
+
 /// A usage report goes out the way each family gives it.
 #[tokio::test]
 async fn usage_and_the_end_of_the_reply_are_reported() {

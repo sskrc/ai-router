@@ -35,7 +35,7 @@
 //! (`ChatRequest::settle_system`).
 
 use crate::api::ApiError;
-use ai_router_client::extensions::WAIT_EVENT;
+use ai_router_client::extensions::{Draft, TOOL_DRAFT_EVENT, WAIT_EVENT};
 use crate::chat_request::{
     call_id, check_tool_choice, given, image_of_data_url, invalid, level_named, random_hex, read_end_user, read_max_tokens, read_sampling, read_stop, schema_format, usage_of,
     wait_data, ChatRequest, StreamWriter,
@@ -173,6 +173,9 @@ pub fn parse(body: &Value) -> Result<ChatRequest, ApiError> {
                 function["description"] = json!(description);
             }
             defined.push(json!({"type": "function", "function": function}));
+            if tool.get("eager_input_streaming").and_then(Value::as_bool) == Some(true) {
+                request.drafted.push(name.to_string());
+            }
         }
         // A tool of the caller's may not take the server tool's name: the model's calls would be both.
         let named_search = defined.iter().filter(|tool| tool["function"]["name"] == web_search::NAME).count();
@@ -804,6 +807,12 @@ impl StreamWriter for Stream {
     /// SDKs pass over a name they do not know.
     fn wait(&mut self, stage: ai_router_client::extensions::WaitStage, ahead: Option<usize>, done: bool) -> Vec<String> {
         vec![event(WAIT_EVENT, wait_data(stage, ahead, done))]
+    }
+
+    /// An event of its own name, as a wait is: the call itself comes whole
+    /// when its step ends ([`Self::calls`]).
+    fn draft(&mut self, draft: &Draft) -> Vec<String> {
+        vec![event(TOOL_DRAFT_EVENT, draft.data())]
     }
 
     fn prompt_read(&mut self, tokens: u64) {

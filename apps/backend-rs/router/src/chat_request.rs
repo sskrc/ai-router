@@ -65,6 +65,10 @@ pub struct ChatRequest {
     /// Anthropic: what of `messages` and `thinking_blocks` only a row sent the
     /// system messages in their place reads ([`Self::settle_system`]).
     pub in_place_only: InPlaceOnly,
+    /// Anthropic: the caller's tools marked `eager_input_streaming`. A streamed
+    /// reply tells how far each call of them is written (`ai_router_tool_draft`,
+    /// tool-draft-events-2026-12-21.md).
+    pub drafted: Vec<String>,
 }
 
 /// What of a request only a row that is sent the system messages in their
@@ -104,6 +108,7 @@ impl ChatRequest {
             web_search: None,
             searches: Default::default(),
             in_place_only: InPlaceOnly::default(),
+            drafted: Vec::new(),
         }
     }
 
@@ -286,6 +291,11 @@ pub trait StreamWriter: Send {
     }
     /// A block the router made, sent whole (a search's results).
     fn block(&mut self, _block: &Value) -> Vec<String> {
+        Vec::new()
+    }
+    /// How far a call the request asked to see drafted is written: an event of
+    /// the family that has one (Anthropic's), nothing in the other.
+    fn draft(&mut self, _draft: &extensions::Draft) -> Vec<String> {
         Vec::new()
     }
     /// The reply is whole: close what is open and say how it ended.
