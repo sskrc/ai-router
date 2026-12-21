@@ -103,6 +103,14 @@ A1 で AI-Router からチャットの機能を外した版です (記録 [docs/
 - AI-Router のサーバー: `app` の型のトークンの方針が `video-gen`・`mesh-gen` を許す (`index` は許さない。**すでに作ったトークンの方針は、`apply-config` で当て直すまで変わらない**)。`kind: "video"`・`"mesh"` のジョブは、方針が許さないトークンには `403 service_not_allowed` です。行に `router_mode` (`openai` の行だけ) が増えた。
 - **順番 (破壊的)**: v0.4.0 以前の `ai-router-client` は、`ServiceKind` の知らない値 (`video-gen`・`mesh-gen`) を含む `capabilities` を読めない (知らない値を読み飛ばさない)。新しいクライアントは古い AI-Router の答えを読める。**取り込む側 (RAG-System。当時は ai-chat も) を先に v0.5.0 に替えてから、AI-Router を入れ替える**。
 
+### v0.16.0 の変更 (v0.15.0 から)
+
+書いている途中の道具の呼び出しの量を、流れの中で知らせるようにした版です (記録 [docs/AI/prs/tool-draft-events-2026-12-21.md](docs/AI/prs/tool-draft-events-2026-12-21.md))。
+
+- AI-Router のサーバー: Anthropic の形 (`POST /v1/messages`) の流れる要求で、`eager_input_streaming: true` を付けた道具の呼び出しを、モデルが書いている間に出来事 `event: ai_router_tool_draft` (`index`・`tool`・`target`・`lines`・`bytes`) で知らせる。引数そのものは流さず、呼び出しは今までどおり段の終わりに丸ごと出す。1 つの呼び出しにつき 1 秒に 4 回まで。Anthropic の行には同じ道具に `eager_input_streaming` を付けて送る。OpenAI の形の要求には出ない。標準の SDK は知らない出来事を読み飛ばす。
+- `ai-router-client`: `extensions::TOOL_DRAFT_EVENT` と `extensions::Draft` (`data`・`of`)。
+- **取り込む側 (RAG-System) の注意**: `llm_wire::anthropic_compat::send_message` は、この出来事を `ReplySink::other_event` に渡す。`Draft::of` で読んで下書きにする。呼び出しが丸ごと届いたときに `llm-wire` 自身が作る下書きは、番号の付け方が違う (ブロックの番号) ので、AI-Router が知らせた流れでは捨てる。
+
 ### v0.15.0 の変更 (v0.14.0 から)
 
 録音の採譜を ABC のほかに JSON (音符・拍・調・コード・構成) と MIDI でも受け取れるようにした版です (sskrc/ai-router#27。記録 [docs/AI/prs/music-gen-transcribe-formats-2026-12-14.md](docs/AI/prs/music-gen-transcribe-formats-2026-12-14.md))。
