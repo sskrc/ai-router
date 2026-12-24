@@ -2,7 +2,7 @@
 
 RAG-System のチャットで、`write_file` やデザインの道具 (`design_create`・`design_update`) を書いている間の「N 行」が出ない
 (利用者の報告、2026-12-21)。RAG-System の側の調査は `chat-tool-drafts-router-2026-12-21.md` (research)。方針は
-[tool-draft-events-2026-12-21.md](../../plan/open/tool-draft-events-2026-12-21.md) (plan)。
+[tool-draft-events-2026-12-21.md](../../plan/done/tool-draft-events-2026-12-21.md) (plan)。
 
 ## 見たこと
 
