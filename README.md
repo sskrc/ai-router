@@ -103,6 +103,13 @@ A1 で AI-Router からチャットの機能を外した版です (記録 [docs/
 - AI-Router のサーバー: `app` の型のトークンの方針が `video-gen`・`mesh-gen` を許す (`index` は許さない。**すでに作ったトークンの方針は、`apply-config` で当て直すまで変わらない**)。`kind: "video"`・`"mesh"` のジョブは、方針が許さないトークンには `403 service_not_allowed` です。行に `router_mode` (`openai` の行だけ) が増えた。
 - **順番 (破壊的)**: v0.4.0 以前の `ai-router-client` は、`ServiceKind` の知らない値 (`video-gen`・`mesh-gen`) を含む `capabilities` を読めない (知らない値を読み飛ばさない)。新しいクライアントは古い AI-Router の答えを読める。**取り込む側 (RAG-System。当時は ai-chat も) を先に v0.5.0 に替えてから、AI-Router を入れ替える**。
 
+### v0.16.1 の変更 (v0.16.0 から)
+
+管理画面の直しだけの版です (記録 [docs/AI/prs/admin-token-copy-http-2027-01-02.md](docs/AI/prs/admin-token-copy-http-2027-01-02.md))。
+
+- 管理画面: http で別の機械から開いたとき、新しいトークンのコピーボタンが効かなかったのを直した。
+- **取り込む側 (RAG-System) の注意**: 直す所は無い。API・型・クライアントは v0.16.0 と同じで、版の数字だけが変わる。
+
 ### v0.16.0 の変更 (v0.15.0 から)
 
 書いている途中の道具の呼び出しの量を、流れの中で知らせるようにした版です (記録 [docs/AI/prs/tool-draft-events-2026-12-21.md](docs/AI/prs/tool-draft-events-2026-12-21.md))。
