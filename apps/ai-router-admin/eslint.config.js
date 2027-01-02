@@ -21,6 +21,12 @@ export default defineConfig([
       'react-hooks/set-state-in-effect': 'error',
       'react-hooks/unsupported-syntax': 'error',
       'react-refresh/only-export-components': 'error',
+      // Missing on a page served over plain http from another machine.
+      'no-restricted-syntax': ['error', {
+        selector: "MemberExpression[property.name='clipboard'][object.name='navigator'], MemberExpression[property.name='clipboard'][object.property.name='navigator']",
+        message: 'Copy with components/copy.ts (useCopy, copyText): navigator.clipboard is missing over plain http.',
+      }],
     },
   },
+  { files: ['src/components/copy.ts'], rules: { 'no-restricted-syntax': 'off' } },
 ])

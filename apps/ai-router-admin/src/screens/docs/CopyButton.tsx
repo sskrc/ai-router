@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { Check, Copy, TriangleAlert } from 'lucide-react'
-import { useCopy } from './copy'
+import { useCopy } from '../../components/copy'
 import styles from './CopyButton.module.css'
 
 interface Props {

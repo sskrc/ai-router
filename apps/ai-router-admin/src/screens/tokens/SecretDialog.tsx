@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react'
+import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Check, Copy, TriangleAlert } from 'lucide-react'
+import { useCopy } from '../../components/copy'
 import Dialog from '../../components/Dialog'
 import styles from './SecretDialog.module.css'
 
@@ -12,17 +13,16 @@ import styles from './SecretDialog.module.css'
 const SecretDialog: React.FC<{ name: string; secret: string; onClose: () => void }> = ({ name, secret, onClose }) => {
   const { t } = useTranslation()
   const field = useRef<HTMLInputElement>(null)
-  const [copied, setCopied] = useState(false)
+  const { state, copy } = useCopy()
 
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(secret)
-      setCopied(true)
-    } catch {
-      // Not a secure context, or refused: select it, so Ctrl+C takes it.
-      field.current?.select()
-    }
+  const onCopy = async () => {
+    // When neither way worked, the token is left selected, so Ctrl+C takes it.
+    if (await copy(secret)) return
+    field.current?.focus()
+    field.current?.select()
   }
+  const Icon = state === 'copied' ? Check : state === 'failed' ? TriangleAlert : Copy
+  const said = state === 'copied' ? t('admin.tokens.copied') : state === 'failed' ? t('admin.docs.copy.failed') : ''
 
   return (
     <Dialog
@@ -37,9 +37,9 @@ const SecretDialog: React.FC<{ name: string; secret: string; onClose: () => void
       </p>
       <div className={styles.row}>
         <input ref={field} className={`ui-input ${styles.secret}`} readOnly value={secret} aria-label={t('admin.tokens.secretField')} spellCheck={false} onFocus={(event) => event.currentTarget.select()} />
-        <button type="button" className="ui-secondary-action" onClick={() => void copy()}>
-          {copied ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
-          {copied ? t('admin.tokens.copied') : t('admin.tokens.copy')}
+        <button type="button" className="ui-secondary-action" data-copy-state={state} onClick={() => void onCopy()}>
+          <Icon size={16} aria-hidden="true" />
+          {said || t('admin.tokens.copy')}
         </button>
       </div>
       <p className="ui-field-hint">{t('admin.tokens.secretUse')}</p>

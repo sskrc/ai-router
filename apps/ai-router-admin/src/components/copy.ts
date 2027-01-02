@@ -58,8 +58,8 @@ export type CopyState = 'idle' | 'copied' | 'failed'
 /** How long "copied" stays on a button. */
 export const COPY_FEEDBACK_MS = 2200
 
-/** A copy button's state: `copy(text)` tries, and the state says how it went for a moment. */
-export const useCopy = (): { state: CopyState; copy: (text: string) => Promise<void> } => {
+/** A copy button's state: `copy(text)` tries and answers whether it worked, and the state says so for a moment. */
+export const useCopy = (): { state: CopyState; copy: (text: string) => Promise<boolean> } => {
   const [state, setState] = useState<CopyState>('idle')
   const timer = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(timer.current), [])
@@ -68,6 +68,7 @@ export const useCopy = (): { state: CopyState; copy: (text: string) => Promise<v
     setState(ok ? 'copied' : 'failed')
     window.clearTimeout(timer.current)
     timer.current = window.setTimeout(() => setState('idle'), COPY_FEEDBACK_MS)
+    return ok
   }, [])
   return { state, copy }
 }
